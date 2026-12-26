@@ -1,0 +1,166 @@
+//! Steam's local cache of store data, read only to tell games from tools and
+//! apps. The format is undocumented, so anything unexpected counts as unknown.
+use super::vdf::{self, Reader};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+/// The kind of each app in `wanted`, in lowercase: "game", "tool", "application"...
+pub fn kinds(appcache: &Path, wanted: &HashSet<u32>) -> HashMap<u32, String> {
+    let mut kinds = HashMap::new();
+    if let Ok(bytes) = std::fs::read(appcache.join("appinfo.vdf")) {
+        single_file(&bytes, wanted, &mut kinds);
+    }
+    // Newer Steam versions split the cache over a folder of files. A single file
+    // next to it is a leftover, so the folder has the last word.
+    for file in std::fs::read_dir(appcache.join("appinfo")).into_iter().flatten().flatten() {
+        if let Ok(bytes) = std::fs::read(file.path()) {
+            split_file(&bytes, wanted, &mut kinds);
+        }
+    }
+    kinds
+}
+
+fn kind(data: &[u8], keys: Option<&[&str]>) -> Option<String> {
+    let info = vdf::parse_binary(data, keys)?;
+    Some(info.at(&["appinfo", "common", "type"])?.as_str()?.to_lowercase())
+}
+
+fn key_table(bytes: &[u8]) -> Vec<&str> {
+    // An unreadable key still has to take up its place in the table.
+    bytes.split(|&b| b == 0).map(|key| std::str::from_utf8(key).unwrap_or_default()).collect()
+}
+
+/// Apps one after the other: id, length, a fixed header, then the data.
+fn single_file(bytes: &[u8], wanted: &HashSet<u32>, kinds: &mut HashMap<u32, String>) -> Option<()> {
+    let mut reader = Reader(bytes);
+    let magic = reader.u32()?;
+    let _universe = reader.u32()?;
+    let (header, keys) = match magic {
+        0x0756_4427 => (40, None),
+        0x0756_4428 => (60, None),
+        0x0756_4429 => {
+            let start = usize::try_from(reader.u64()?).ok()?;
+            // The table opens with its length, which the split does not need.
+            (60, Some(key_table(bytes.get(start..)?.get(4..)?)))
+        }
+        _ => return None,
+    };
+    loop {
+        let id = reader.u32()?;
+        if id == 0 {
+            return Some(());
+        }
+        let len = reader.u32()? as usize;
+        let app = reader.take(len)?;
+        if wanted.contains(&id)
+            && let Some(kind) = app.get(header..).and_then(|data| kind(data, keys.as_deref()))
+        {
+            kinds.insert(id, kind);
+        }
+    }
+}
+
+/// An index of apps, then the key table, then the data the index points into,
+/// where each app starts with a checksum.
+fn split_file(bytes: &[u8], wanted: &HashSet<u32>, kinds: &mut HashMap<u32, String>) -> Option<()> {
+    const CHECKSUM: usize = 20;
+    let mut reader = Reader(bytes);
+    if reader.u32()? != 0x0756_442a {
+        return None;
+    }
+    reader.take(12)?;
+    let apps = reader.u32()? as usize;
+    let index_len = reader.u32()? as usize;
+    let _key_count = reader.u32()?;
+    let keys_len = reader.u32()? as usize;
+    reader.take(12)?;
+    let mut index = Reader(reader.take(index_len)?);
+    let keys = key_table(reader.take(keys_len)?);
+    let data = reader.0;
+
+    for _ in 0..apps {
+        let id = index.u32()?;
+        let start = index.u32()? as usize;
+        let len = index.u32()? as usize;
+        let extra_len = index.u32()? as usize;
+        index.take(extra_len)?;
+        if wanted.contains(&id)
+            && let Some(app) = data.get(start..).and_then(|rest| rest.get(..len))
+            && let Some(kind) = app.get(CHECKSUM..).and_then(|data| kind(data, Some(&keys)))
+        {
+            kinds.insert(id, kind);
+        }
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEYS: &[u8] = b"appinfo\0common\0type\0";
+
+    /// `appinfo { common { type <kind> } }` with keys taken from [`KEYS`].
+    fn app_data(kind: &str) -> Vec<u8> {
+        let mut data = b"\x00\0\0\0\0\x00\x01\0\0\0\x01\x02\0\0\0".to_vec();
+        data.extend(kind.as_bytes());
+        data.extend(b"\0\x08\x08\x08");
+        data
+    }
+
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    fn split_fixture() -> Vec<u8> {
+        let [game, app] = ["Game", "Application"].map(|kind| [vec![7; 20], app_data(kind)].concat());
+        let mut index = Vec::new();
+        for (id, start, len, extra) in [(10, 0, game.len(), 68), (20, game.len(), app.len(), 64)] {
+            index.extend(words(&[id, start as u32, len as u32, extra as u32]));
+            index.extend(vec![0; extra]);
+        }
+        let data = [game, app].concat();
+        let mut file =
+            words(&[0x0756_442a, 1, 0, 256, 2, index.len() as u32, 3, KEYS.len() as u32, data.len() as u32, 0, 0]);
+        file.extend(index);
+        file.extend(KEYS);
+        file.extend(data);
+        file
+    }
+
+    #[test]
+    fn reads_split_cache() {
+        let mut kinds = HashMap::new();
+        split_file(&split_fixture(), &HashSet::from([10, 20, 30]), &mut kinds).unwrap();
+        assert_eq!(kinds, HashMap::from([(10, "game".into()), (20, "application".into())]));
+    }
+
+    #[test]
+    fn reads_single_cache() {
+        let mut apps = Vec::new();
+        for (id, kind) in [(10, "Game"), (20, "Tool")] {
+            let data = app_data(kind);
+            apps.extend(words(&[id, 60 + data.len() as u32]));
+            apps.extend([0; 60]);
+            apps.extend(data);
+        }
+        apps.extend(words(&[0]));
+        let mut file = words(&[0x0756_4429, 1, 16 + apps.len() as u32, 0]);
+        file.extend(apps);
+        file.extend(words(&[3]));
+        file.extend(KEYS);
+
+        let mut kinds = HashMap::new();
+        single_file(&file, &HashSet::from([20]), &mut kinds).unwrap();
+        assert_eq!(kinds, HashMap::from([(20, "tool".into())]));
+    }
+
+    #[test]
+    fn survives_cut_off_files() {
+        let file = split_fixture();
+        for len in 0..file.len() {
+            split_file(&file[..len], &HashSet::from([10, 20]), &mut HashMap::new());
+            single_file(&file[..len], &HashSet::from([10, 20]), &mut HashMap::new());
+        }
+    }
+}
