@@ -12,12 +12,23 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 use std::{fs, thread};
 
+mod about;
 mod beat;
+mod links;
+mod listing;
+mod news;
 mod price;
 mod sharp;
+mod store;
+pub mod trailer;
+pub use about::{About, Deck, Extra, Language, Need, Runs, Similar, about, extras, players_online, similar};
 pub use beat::{BEAT_SETUP, BeatTimes, beat_link, beat_ready, beat_times, check_beat};
+pub use links::{Link, links};
+pub(crate) use listing::{Listing, listing};
+pub use news::{Line, News, news, news_pictures};
 pub use price::{money, offers_in, price_country, top_deals_in};
 pub use sharp::{SharpArt, Sharpener, app_key, steam_art};
+pub(crate) use store::{offline, requests, store_facts};
 
 const STEAM: &str = "https://store.steampowered.com";
 const STEAM_ART: &str = "https://shared.steamstatic.com/store_item_assets/steam/apps";
@@ -180,6 +191,7 @@ fn parse_details(appid: u32, app: &Value) -> Details {
         },
         metacritic: score(&app["metacritic"]["score"]),
         trailer_url: (!list(&app["movies"]).is_empty()).then(|| format!("{STEAM}/app/{appid}/")),
+        trailer: trailer::address(app),
         ..Details::default()
     }
 }
@@ -194,17 +206,21 @@ fn sure_appid(game: &Game) -> Result<u32, String> {
     if let Some(id) = game.steam_appid {
         return Ok(id);
     }
+    // These are places to play in, with titles of the user's own.
+    if matches!(game.source, Source::Minecraft | Source::Roblox) {
+        return Err(no_match(game.original_title()));
+    }
     let id = find_appid(game)?;
-    if is_plausible(game, &steam_app(id)?) { Ok(id) } else { Err(no_match(&game.title)) }
+    if is_plausible(game, &steam_app(id)?) { Ok(id) } else { Err(no_match(game.original_title())) }
 }
 
 /// Looks a title up in the Steam store, accepting only one unmistakable match.
 fn find_appid(game: &Game) -> Result<u32, String> {
     let emulated = game.source == Source::Emulated;
     // ROM names carry region tags such as "(USA)".
-    let title = if emulated { without_tags(&game.title) } else { game.title.clone() };
+    let title = if emulated { without_tags(game.original_title()) } else { game.original_title().to_owned() };
     if match_key(&title).is_empty() {
-        return Err(no_match(&game.title));
+        return Err(no_match(game.original_title()));
     }
     let url = format!("{STEAM}/api/storesearch/?term={}&cc=us&l=en", encode(&title));
     let name = format!("search-{:016x}.json", hash(&title));
@@ -214,7 +230,7 @@ fn find_appid(game: &Game) -> Result<u32, String> {
         [index] => number(&found["items"][index]["id"]).map(|id| id as u32),
         _ => None,
     }
-    .ok_or_else(|| no_match(&game.title))
+    .ok_or_else(|| no_match(game.original_title()))
 }
 
 fn no_match(title: &str) -> String {
@@ -498,8 +514,8 @@ pub(crate) fn encode(value: &str) -> String {
 }
 
 /// FNV-1a: stable between versions, so cached names stay valid.
-fn hash(value: &str) -> u64 {
-    value.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+pub(crate) fn hash(value: impl AsRef<[u8]>) -> u64 {
+    value.as_ref().iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 // ---- Anti-cheat ----
@@ -529,6 +545,7 @@ pub(crate) fn agent() -> &'static ureq::Agent {
 }
 
 fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    store::may_ask()?;
     receive(agent().get(url).call(), limit)
 }
 
@@ -612,6 +629,32 @@ fn cached(
     refreshed.or_else(|error| read().ok_or(error))
 }
 
+/// [`cached_json`] for a large text, which takes longer than other answers.
+pub(crate) fn cached_text(
+    name: &str,
+    max_age: Duration,
+    url: &str,
+    limit: u64,
+    usable: impl Fn(&str) -> bool,
+) -> Result<String, String> {
+    const PATIENCE: Duration = Duration::from_secs(90);
+    let path = cache_dir().join(name);
+    let read = || fs::read_to_string(&path).ok().filter(|text| usable(text));
+    if is_fresh(&path, max_age)
+        && let Some(text) = read()
+    {
+        return Ok(text);
+    }
+    let answer = agent().get(url).config().timeout_global(Some(PATIENCE)).build().call();
+    let refreshed = receive(answer, limit).and_then(|bytes| {
+        let text = String::from_utf8(bytes).ok().filter(|text| usable(text));
+        let text = text.ok_or("The service has no information on this.")?;
+        let _ = write_atomic(&path, text.as_bytes());
+        Ok(text)
+    });
+    refreshed.or_else(|error| read().ok_or(error))
+}
+
 fn is_fresh(path: &Path, max_age: Duration) -> bool {
     let modified = fs::metadata(path).and_then(|m| m.modified());
     modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age < max_age))
@@ -639,7 +682,7 @@ fn on_disk(path: &Option<PathBuf>) -> bool {
 }
 
 /// File extension for the formats the interface can show, by magic bytes.
-fn image_extension(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0xFF, 0xD8, 0xFF, ..] => Some("jpg"),
         [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n', ..] => Some("png"),
@@ -716,6 +759,7 @@ mod tests {
             logo: None,
             playtime: None,
             last_played: None,
+            original: None,
         }
     }
 

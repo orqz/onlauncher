@@ -20,6 +20,11 @@ struct Parts {
     root: Entity,
     block: Entity,
     shown: Option<Overlay>,
+    /// Frames until the numbers are built. The rows of the panel are built in the first ones.
+    wait: u8,
+    /// How long the text size has been what it is now.
+    settled: f32,
+    size: u32,
     place: Option<[Spring; 2]>,
     seen: Spring,
 }
@@ -105,22 +110,33 @@ pub fn update(
             500,
             theme::MUTED,
         ));
-        Parts { layout, root, block, shown: None, place: None, seen: Spring::rest(0.0) }
+        Parts { layout, root, block, shown: None, wait: 8, settled: 0.0, size: 0, place: None, seen: Spring::rest(0.0) }
     });
 
     let look = &app.config.overlay;
-    if parts.shown.as_ref() != Some(look) {
+    let on = look.on && app.settings.no_overlay.is_none();
+    parts.wait = parts.wait.saturating_sub(1);
+    // They are many texts, so they are only made when they can be seen.
+    let new = parts.shown.as_ref() != Some(look);
+    let only_size = parts.shown.as_ref().is_some_and(|shown| Overlay { size: look.size, ..shown.clone() } == *look);
+    parts.settled = if std::mem::replace(&mut parts.size, look.size) == look.size { parts.settled + dt } else { 0.0 };
+    let grown = parts.shown.as_ref().map_or(1.0, |shown| text_size(look) / text_size(shown));
+    let mut fresh = false;
+    // While the size is changing, the numbers that are there get larger or smaller. Sharp ones follow after that.
+    if on && parts.wait == 0 && new && (!only_size || parts.settled > 0.15) {
         parts.shown = Some(look.clone());
         commands.entity(parts.block).despawn_related::<Children>().with_children(|block| numbers(block, look));
+        fresh = only_size;
     }
-    let on = look.on && app.settings.no_overlay.is_none();
-    parts.seen.follow(if on { 1.0 } else { 0.0 }, Feel::QUICK, dt);
+    parts.seen.follow(if on && parts.shown.is_some() { 1.0 } else { 0.0 }, Feel::QUICK, dt);
     let Ok(full) = nodes.get(parts.block).map(|node| node.size * node.inverse_scale_factor) else { return };
+    // New numbers are measured after this.
+    let (full, grown) = if fresh { (full * grown, 1.0) } else { (full, grown) };
     if full.x < 1.0 {
         return;
     }
     // On a real screen every number fits into one line. The picture is narrower, so a long line gets smaller.
-    let small = ((width - 52.0) / full.x).min((height - 40.0) / full.y).min(1.0);
+    let small = ((width - 52.0) / full.x).min((height - 40.0) / full.y).min(grown);
     let size = full * small;
     let (across, down) = (on_the_right(look.corner), matches!(look.corner, Corner::BottomLeft | Corner::BottomRight));
     let goal = [if across { width - size.x - 26.0 } else { 26.0 }, if down { height - size.y - 20.0 } else { 20.0 }];
@@ -161,9 +177,13 @@ fn chosen(look: &Overlay) -> Vec<(&'static str, &'static str, &'static str)> {
     all.into_iter().filter(|(shown, _)| *shown).map(|(_, words)| words).collect()
 }
 
+/// The picture is smaller than a screen, so the text is too.
+fn text_size(look: &Overlay) -> f32 {
+    look.size.clamp(10, 96) as f32 * 19.0 / 24.0
+}
+
 fn numbers(block: &mut ChildSpawnerCommands, look: &Overlay) {
-    // The picture is smaller than a screen, so the text is too.
-    let size = look.size.clamp(10, 96) as f32 * 19.0 / 24.0;
+    let size = text_size(look);
     let gap = |part: f32| px((size * part).round());
     if look.detailed || on_the_right(look.corner) {
         let node = Node { column_gap: gap(1.2), ..default() };
@@ -208,9 +228,13 @@ fn numbers(block: &mut ChildSpawnerCommands, look: &Overlay) {
 fn outlined(parent: &mut ChildSpawnerCommands, words: &str, size: f32, bright: bool) {
     let (weight, color) = if bright { (700, theme::WHITE) } else { (600, LABEL) };
     parent.spawn((Node::default(), Pickable::IGNORE)).with_children(|stack| {
-        for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.5)] {
-            let node = Node { position_type: PositionType::Absolute, left: px(x), top: px(y), ..default() };
-            stack.spawn((node, Pickable::IGNORE)).with_child(label(words, size, weight, Color::BLACK.with_alpha(0.55)));
+        // Each one also has a shadow on the other side.
+        for (place, offset) in
+            [(Vec2::new(-1.0, 0.0), Vec2::new(2.0, 0.0)), (Vec2::new(0.0, -1.0), Vec2::new(0.0, 2.5))]
+        {
+            let node = Node { position_type: PositionType::Absolute, left: px(place.x), top: px(place.y), ..default() };
+            let dark = label(words, size, weight, Color::BLACK.with_alpha(0.55));
+            stack.spawn((node, Pickable::IGNORE)).with_child((dark, TextShadow { offset, color: Color::NONE }));
         }
         stack.spawn(label(words, size, weight, color));
     });

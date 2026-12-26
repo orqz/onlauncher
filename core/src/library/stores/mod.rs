@@ -1,17 +1,26 @@
 //! Games installed through other launchers.
+mod amazon;
 mod appinfo;
+mod battlenet;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod epic;
 mod galaxy;
 mod gog;
 mod heroic;
+mod itch;
 #[cfg(target_os = "linux")]
 mod lutris;
+mod prism;
 pub(crate) mod registry;
 mod steam;
 mod ubisoft;
 mod vdf;
 
-pub use steam::{App as SteamApp, mentions_anticheat};
+pub use steam::{
+    App as SteamApp, Update, facts as steam_facts, installed_extras, mentions_anticheat, proton_folders, screenshots,
+    sizes as steam_sizes, update, windows_folder,
+};
 
 use crate::model::*;
 use std::collections::HashSet;
@@ -26,6 +35,12 @@ pub fn scan() -> Vec<Game> {
     #[cfg(target_os = "linux")]
     games.extend(lutris::scan());
     games.extend(ubisoft::scan());
+    games.extend(itch::scan());
+    games.extend(amazon::scan());
+    games.extend(battlenet::scan());
+    games.extend(prism::scan());
+    #[cfg(target_os = "linux")]
+    games.extend(desktop::scan());
     drop_ubisoft_copies(&mut games);
     games
 }
@@ -94,6 +109,7 @@ fn pc_game(id: String, title: String, source: Source, launch: LaunchTarget) -> G
         logo: None,
         playtime: None,
         last_played: None,
+        original: None,
     }
 }
 

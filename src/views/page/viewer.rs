@@ -18,8 +18,8 @@ use std::path::PathBuf;
 
 /// Space between one picture and the next.
 const GAP: f32 = 48.0;
-const WINDOW: f32 = 44.0;
-const ARROW: f32 = 76.0;
+pub const WINDOW: f32 = 44.0;
+pub const ARROW: f32 = 76.0;
 
 struct Parts {
     root: Entity,
@@ -87,8 +87,7 @@ pub fn update(
         };
         let natural = images.get(&image.image).map(|image| image.size_f32()).filter(|size| size.min_element() > 1.0);
         let shape = natural.map_or(SHAPE, |size| size.x / size.y);
-        let full = Vec2::new(window.x.min(window.y * shape), window.y.min(window.x / shape));
-        let full = Rect::from_center_size(window / 2.0, full);
+        let full = whole(window, shape);
         let aside = Vec2::new((index as f32 - memory.at.at) * (full.width().max(window.y) + GAP), 0.0);
         let full = Rect { min: full.min + aside, max: full.max + aside };
         let (place, seen, radius) = match index == memory.chosen {
@@ -117,6 +116,12 @@ pub fn update(
             fade.set_if_neq(Fade(seen));
         }
     }
+}
+
+/// The largest place in the window for something of this shape.
+pub fn whole(window: Vec2, shape: f32) -> Rect {
+    let size = Vec2::new(window.x.min(window.y * shape), window.y.min(window.x / shape));
+    Rect::from_center_size(window / 2.0, size)
 }
 
 fn spawn(commands: &mut Commands, viewer: Entity, motion: &Motion, shots: &[PathBuf], chosen: usize) -> Parts {

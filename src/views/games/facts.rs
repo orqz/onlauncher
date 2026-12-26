@@ -120,9 +120,9 @@ fn fact(commands: &mut Commands, row: Entity, stat: Stat, flow: Flow) -> Entity 
 /// What the home screen says too, and who plays it right now.
 fn facts(app: &App, friends: &Friends, game: &onlauncher_core::Game) -> Vec<Stat> {
     let mut facts = home::stats(app, game);
-    let playing = friends
-        .online()
-        .find(|friend| friend.playing.as_ref().is_some_and(|playing| playing.title.eq_ignore_ascii_case(&game.title)));
+    let playing = friends.online().find(|friend| {
+        friend.playing.as_ref().is_some_and(|playing| playing.title.eq_ignore_ascii_case(game.original_title()))
+    });
     facts.extend(playing.map(|friend| Stat {
         number: None,
         word: friend.name.chars().take(16).collect(),

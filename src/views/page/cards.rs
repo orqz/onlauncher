@@ -103,13 +103,13 @@ pub fn update(
     }
     top.follow(goal, still.feel(Feel::NORMAL), dt);
     let down = motion.down();
-    let place = Vec2::new(0.0, top.at + if still.0 { 0.0 } else { (1.0 - down) * DISTANCE });
+    let place = Vec2::new(0.0, top.at + motion.lift() + if still.0 { 0.0 } else { (1.0 - down) * DISTANCE });
     for layer in [nodes.cards, nodes.covered] {
         if let Ok((mut pose, mut fade, mut visibility)) = layers.get_mut(layer) {
             if pose.at != place {
                 pose.at = place;
             }
-            let seen = (down * 1.7 - 0.7).max(0.0);
+            let seen = (down * 1.7 - 0.7).max(0.0) * motion.second();
             fade.set_if_neq(Fade(seen));
             // What can't be seen can't be clicked either.
             visibility.set_if_neq(if seen > 0.0 { Visibility::Inherited } else { Visibility::Hidden });

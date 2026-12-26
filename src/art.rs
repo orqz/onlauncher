@@ -225,6 +225,21 @@ impl Art {
         }
     }
 
+    /// The way to the graphics card, for pictures that are not files.
+    pub fn card(&self) -> Option<Card> {
+        self.card.clone()
+    }
+
+    /// Shows a picture that is on the graphics card already.
+    pub fn adopt(&mut self, picture: GpuImage, images: &mut Assets<Image>) -> Handle<Image> {
+        let texture_descriptor = picture.texture_descriptor.clone();
+        // Keeps the renderer from making an empty texture of its own.
+        let asset_usage = RenderAssetUsages::MAIN_WORLD;
+        let handle = images.add(Image { data: None, texture_descriptor, asset_usage, ..default() });
+        self.fresh.push((handle.id(), picture));
+        handle
+    }
+
     pub fn is_ready(&self) -> bool {
         !self.pictures.values().any(|entry| entry.state == State::Loading)
     }
@@ -279,7 +294,7 @@ fn fill(place: &mut Option<Handle<Image>>, image: Image, images: &mut Assets<Ima
 
 /// The way to the graphics card from any thread. Bevy would send a whole picture within one frame.
 #[derive(Clone)]
-struct Card {
+pub struct Card {
     device: RenderDevice,
     queue: RenderQueue,
     sampler: Sampler,
@@ -297,15 +312,36 @@ fn connect(mut art: ResMut<Art>, device: Option<Res<RenderDevice>>, queue: Optio
 impl Card {
     fn send(&self, mut image: Image) -> (Image, Option<GpuImage>) {
         let Some(pixels) = image.data.take() else { return (image, None) };
+        let sent = self.make(&image);
+        self.write(&sent, &pixels, REST);
+        // Keeps the renderer from making an empty texture of its own.
+        image.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        (image, Some(sent))
+    }
+
+    /// Room for a picture like this one, without its pixels.
+    pub fn make(&self, image: &Image) -> GpuImage {
         let texture = self.device.create_texture(&image.texture_descriptor);
-        let width = image.width();
+        GpuImage {
+            texture_view: texture.create_view(&TextureViewDescriptor::default()),
+            texture,
+            sampler: self.sampler.clone(),
+            texture_descriptor: image.texture_descriptor.clone(),
+            texture_view_descriptor: None,
+            had_data: true,
+        }
+    }
+
+    /// Sends four bytes per pixel in small pieces, with a rest after each.
+    pub fn write(&self, picture: &GpuImage, pixels: &[u8], rest: Duration) {
+        let width = picture.texture_descriptor.size.width;
         let row = width as usize * 4;
         let rows = (PIECE / row.max(1)).max(1);
         for (piece, pixels) in pixels.chunks(rows * row).enumerate() {
             let turn = self.turn.lock();
             self.queue.write_texture(
                 TexelCopyTextureInfo {
-                    texture: &texture,
+                    texture: &picture.texture,
                     mip_level: 0,
                     origin: Origin3d { x: 0, y: (piece * rows) as u32, z: 0 },
                     aspect: TextureAspect::All,
@@ -314,20 +350,9 @@ impl Card {
                 TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: None },
                 Extent3d { width, height: (pixels.len() / row) as u32, depth_or_array_layers: 1 },
             );
-            std::thread::sleep(REST);
+            std::thread::sleep(rest);
             drop(turn);
         }
-        let sent = GpuImage {
-            texture_view: texture.create_view(&TextureViewDescriptor::default()),
-            texture,
-            sampler: self.sampler.clone(),
-            texture_descriptor: image.texture_descriptor.clone(),
-            texture_view_descriptor: None,
-            had_data: true,
-        };
-        // Keeps the renderer from making an empty texture of its own.
-        image.asset_usage = RenderAssetUsages::MAIN_WORLD;
-        (image, Some(sent))
     }
 }
 

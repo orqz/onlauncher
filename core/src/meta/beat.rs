@@ -165,7 +165,7 @@ fn find_game(game: &Game, keys: &Keys) -> Result<Option<Found>, String> {
             GAME_FIELDS.split(',').map(|f| format!("game.{f}")).collect::<Vec<_>>().join(",")
         );
         let raw = igdb("external_games", &query, keys)?;
-        if let Some(found) = pick_by_steam_id(&game.title, &raw) {
+        if let Some(found) = pick_by_steam_id(game.original_title(), &raw) {
             return Ok(Some(found));
         }
     }
@@ -220,7 +220,7 @@ fn pick_by_title(game: &Game, raw: &Value) -> Option<Found> {
 
 /// ROM names carry region tags such as "(USA)".
 fn search_title(game: &Game) -> String {
-    if game.source == Source::Emulated { without_tags(&game.title) } else { game.title.clone() }
+    if game.source == Source::Emulated { without_tags(game.original_title()) } else { game.original_title().to_owned() }
 }
 
 /// Compares one of our platform names with IGDB's, such as
@@ -308,10 +308,11 @@ fn igdb(endpoint: &str, query: &str, keys: &Keys) -> Result<Value, String> {
 }
 
 fn request(endpoint: &str, query: &str, keys: &Keys) -> Result<Vec<u8>, String> {
+    store::may_ask()?;
     static SESSION: Mutex<Session> = Mutex::new(Session { token: None, last_request: None });
     // Held throughout, so requests go out one at a time.
     let mut session = SESSION.lock().unwrap_or_else(|broken| broken.into_inner());
-    let owner = hash(&format!("{}:{}", keys.id, keys.secret));
+    let owner = hash(format!("{}:{}", keys.id, keys.secret));
     let token = match session.token.take() {
         Some(token) if token.owner == owner && token.expires > Instant::now() => token,
         _ => new_token(keys, owner)?,

@@ -21,6 +21,7 @@ pub enum Icon {
     Star,
     StarFilled,
     Play,
+    Pause,
     Shelf,
     Trailer,
     Check,
@@ -42,6 +43,14 @@ pub enum Icon {
     Power,
     Pulse,
     Link,
+    /// The next five are printed on controllers.
+    Ring,
+    Square,
+    Triangle,
+    View,
+    Menu,
+    /// Tries something again.
+    Again,
 }
 
 /// The icon to draw, and how large in layout units.
@@ -244,7 +253,18 @@ impl Icon {
             Icon::Power => &[Lines(&[(15.0, 4.0), (15.0, 15.0)]), Lines(&RING)],
             Icon::Pulse => &[Lines(&[(3.0, 16.0), (8.5, 16.0), (12.0, 7.0), (18.0, 23.0), (21.5, 16.0), (27.0, 16.0)])],
             Icon::Link => &[Lines(&CHAIN_UP), Lines(&CHAIN_DOWN)],
+            Icon::Ring => &[Circle(15.0, 15.0, 8.5)],
+            Icon::Square => &[Box(7.0, 7.0, 16.0, 16.0, 1.5)],
+            Icon::Triangle => &[Lines(&[(15.0, 5.5), (24.5, 22.0), (5.5, 22.0), (15.0, 5.5)])],
+            Icon::View => &[Box(5.0, 5.0, 14.0, 12.0, 2.0), Lines(&[(24.0, 12.0), (24.0, 24.0), (11.0, 24.0)])],
+            Icon::Menu => &[
+                Lines(&[(6.0, 8.5), (24.0, 8.5)]),
+                Lines(&[(6.0, 15.0), (24.0, 15.0)]),
+                Lines(&[(6.0, 21.5), (24.0, 21.5)]),
+            ],
+            Icon::Again => &[Lines(&RING), Lines(&[(22.2, 12.9), (21.0, 7.5), (26.4, 7.3)])],
             Icon::Play => &[Filled(&[(10.5, 6.5), (24.0, 15.0), (10.5, 23.5), (10.5, 6.5)])],
+            Icon::Pause => &[Lines(&[(10.5, 8.0), (10.5, 22.0)]), Lines(&[(19.5, 8.0), (19.5, 22.0)])],
             Icon::Shelf => &[
                 Lines(&[(6.0, 5.0), (6.0, 25.0)]),
                 Lines(&[(13.0, 5.0), (13.0, 25.0)]),
@@ -341,8 +361,9 @@ mod tests {
     fn icons_have_ink_and_stay_inside() {
         use Icon::*;
         for icon in [
-            Home, Search, Deals, Add, Settings, Star, StarFilled, Play, Shelf, Trailer, Check, Alert, Previous, Next,
-            Out, Folder, Up, Program, Disc, Controller, Minus, Close, Download, Erase, Power, Pulse, Link,
+            Home, Search, Deals, Add, Settings, Star, StarFilled, Play, Pause, Shelf, Trailer, Check, Alert, Previous,
+            Next, Out, Folder, Up, Program, Disc, Controller, Minus, Close, Download, Erase, Power, Pulse, Link, Again,
+            Ring, Square, Triangle, View, Menu,
         ] {
             let size = 40;
             let ink = pixels(icon, size);

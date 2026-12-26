@@ -3,6 +3,7 @@ use crate::{
     art::{Art, Hero},
     aside::{Phase, Trip},
     motion::{Feel, Spring, Still},
+    rest::Rest,
     state::App,
     theme,
     views::Screen,
@@ -21,7 +22,7 @@ use std::path::PathBuf;
 pub const INSET: f32 = 18.0;
 
 /// The meaning of each value is in the shader.
-#[derive(ShaderType, Clone, Copy, Default)]
+#[derive(ShaderType, Clone, Copy, Default, PartialEq)]
 struct Scene {
     screen: Vec4,
     wave: Vec4,
@@ -108,7 +109,9 @@ pub struct Pane {
     pub fade: f32,
 }
 
-pub const PANES: usize = 3;
+pub const PANES: usize = 4;
+/// The last one is for the hours on You. The others go around on the Add screen.
+pub const YOUR_PANE: usize = PANES - 1;
 
 impl Default for Stage {
     fn default() -> Self {
@@ -167,6 +170,8 @@ impl Glass {
 /// The start: a white circle appears, opens up into the window, and everything floats in.
 #[derive(Resource, Default)]
 pub struct Boot {
+    /// Frames so far.
+    frames: usize,
     age: f32,
     /// How large the circle is, how far the window has opened, and how white it still is.
     pub circle: Spring,
@@ -228,7 +233,7 @@ fn setup(mut commands: Commands, mut backdrops: ResMut<Assets<Backdrop>>) {
 
 /// Every screen says anew in each frame what it needs, so nothing of it stays behind when it is gone.
 fn clear(app: Res<App>, mut stage: ResMut<Stage>, mut last: Local<Option<Screen>>) {
-    (stage.shade, stage.blur, stage.veil) = (0.0, 0.0, Vec2::ZERO);
+    (stage.shade, stage.blur, stage.veil, stage.panes) = (0.0, 0.0, Vec2::ZERO, default());
     let screen = Screen::of(&app);
     if last.replace(screen) != Some(screen) {
         stage.other = None;
@@ -248,6 +253,12 @@ fn start(time: Res<Time>, still: Res<Still>, mut boot: ResMut<Boot>) {
     // Capped, so a slow first frame doesn't skip the sequence.
     let dt = time.delta_secs().min(0.033);
     let boot = &mut *boot;
+    boot.frames += 1;
+    // The graphics card gets everything ready in the first frames, which would stop the circle right after it appears.
+    let steady = boot.frames > 4 && time.delta_secs() < 0.05;
+    if boot.age == 0.0 && !steady && boot.frames < 30 {
+        return;
+    }
     boot.age += dt;
     if boot.age > 6.0 {
         return;
@@ -271,6 +282,8 @@ struct Change {
     waiting: bool,
     travel: Vec2,
     closer: Spring,
+    /// Everything about the last frame but its time.
+    looks: Option<Scene>,
 }
 
 fn paint(
@@ -286,6 +299,7 @@ fn paint(
     mut art: ResMut<Art>,
     worker: Res<Worker>,
     mut materials: ResMut<Assets<Backdrop>>,
+    mut rest: ResMut<Rest>,
     mut change: Local<Change>,
 ) {
     let Some(mut material) = materials.get_mut(&glass.window) else { return };
@@ -371,6 +385,15 @@ fn paint(
 
     let whole = material.clone();
     drop(material);
+    // Time alone only makes the art drift, which needs no full rate.
+    let mut looks = Scene { screen: whole.scene.screen.truncate().extend(0.0), ..whole.scene };
+    // Where art spreads from matters only while it does.
+    if spread.at > 0.995 {
+        (looks.wave.x, looks.wave.y) = (0.0, 0.0);
+    }
+    if change.looks.replace(looks) != Some(looks) {
+        rest.stir();
+    }
     if stage.row > 0.0
         && let Some(mut material) = materials.get_mut(&glass.row)
     {

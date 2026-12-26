@@ -22,6 +22,18 @@ use run_key as system;
 #[cfg(not(any(windows, target_os = "macos")))]
 use xdg as system;
 
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) use xdg::{program, quote as desktop_quote};
+/// Other systems have no desktop files.
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn program() -> io::Result<String> {
+    Err(unsupported("Shortcuts only work on Linux so far."))
+}
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn desktop_quote(argument: &str) -> String {
+    argument.to_owned()
+}
+
 /// Passed to onlauncher when the system starts it, so that it can tell this from being opened by hand.
 pub const FLAG: &str = "--autostart";
 

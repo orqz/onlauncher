@@ -38,7 +38,7 @@ pub fn replace(path: &Path, finished: &Path) -> Result<()> {
 }
 
 /// A free name such as `config.broken-1.json`, or one that already holds the same bytes.
-fn spare(path: &Path, bytes: Option<&[u8]>) -> PathBuf {
+pub fn spare(path: &Path, bytes: Option<&[u8]>) -> PathBuf {
     let mut number = 1;
     loop {
         let name = path.with_extension(format!("broken-{number}.json"));

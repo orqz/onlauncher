@@ -2,7 +2,16 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-mod saved;
+mod comfort;
+mod library;
+mod opinion;
+pub(crate) mod saved;
+mod start;
+
+pub use comfort::{Clock, Comfort, is_night};
+pub use library::{Ask, Collection, Company, Library, Mood, OwnArt, Rule, Sort, SpareTime};
+pub use opinion::{Opinion, Rating};
+pub use start::{Gamescope, StartOptions};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Source {
@@ -11,6 +20,12 @@ pub enum Source {
     Gog,
     Ubisoft,
     Lutris,
+    Itch,
+    Amazon,
+    BattleNet,
+    /// An instance of Prism Launcher.
+    Minecraft,
+    Roblox,
     /// Any executable the user added by hand.
     Local,
     /// A ROM or disc image played through an emulator.
@@ -25,6 +40,11 @@ impl Source {
             Source::Gog => "GOG",
             Source::Ubisoft => "Ubisoft",
             Source::Lutris => "Lutris",
+            Source::Itch => "itch.io",
+            Source::Amazon => "Amazon Games",
+            Source::BattleNet => "Battle.net",
+            Source::Minecraft => "Minecraft",
+            Source::Roblox => "Roblox",
             Source::Local => "On this PC",
             Source::Emulated => "Emulated",
         }
@@ -74,6 +94,16 @@ pub struct Game {
     pub playtime: Option<u32>,
     /// Unix seconds.
     pub last_played: Option<u64>,
+    /// The title before the user gave it a name of their own, which `title` then is.
+    #[serde(default)]
+    pub original: Option<String>,
+}
+
+impl Game {
+    /// What the game is really called. For looking it up, and for telling others about it.
+    pub fn original_title(&self) -> &str {
+        self.original.as_deref().unwrap_or(&self.title)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +129,12 @@ pub struct Config {
     pub rom_systems: std::collections::BTreeMap<String, String>,
     /// Game id to shelf.
     pub shelves: std::collections::BTreeMap<String, Shelf>,
+    /// Game id to when it was put on Finished, in Unix seconds. Kept by [`Config::put_on`].
+    pub finished: std::collections::BTreeMap<String, u64>,
+    /// Game id to the user's own rating and note.
+    pub opinions: std::collections::BTreeMap<String, Opinion>,
+    /// Game id to how it is started. Change it with [`Config::set_start`].
+    pub starts: std::collections::BTreeMap<String, StartOptions>,
     /// Game ids.
     pub favourites: std::collections::BTreeSet<String>,
     /// Things fade in place of travelling.
@@ -113,12 +149,49 @@ pub struct Config {
     /// Friend account to the account it was linked to by hand, e.g.
     /// `steam:123`. See [`crate::friends::link`].
     pub friend_links: std::collections::BTreeMap<String, String>,
-    /// Discord application to show the current game through. Nothing is shown without it.
+    /// Another Discord application than the one onlauncher has, for trying things out.
     pub discord_app_id: Option<String>,
+    pub discord: Discord,
     pub overlay: Overlay,
     /// Two-letter country for prices, e.g. "PT". None follows the system.
     pub country: Option<String>,
     pub sound: Sound,
+    pub library: Library,
+    pub comfort: Comfort,
+}
+
+/// What friends may see on the user's Discord profile.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Discord {
+    pub on: bool,
+    /// Games from a store.
+    pub stores: Showing,
+    /// Games for a console.
+    pub emulated: Showing,
+    /// Own programs, games for adults, and games that are set to [`Showing::Nothing`].
+    pub private: Private,
+    /// Also while no game runs.
+    pub browsing: bool,
+    /// Game id to what is shown of that game, whatever its kind.
+    pub games: std::collections::BTreeMap<String, Showing>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Showing {
+    /// Title, picture, where it is from and a link to its store page.
+    #[default]
+    Everything,
+    Title,
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Private {
+    #[default]
+    Nothing,
+    /// "Playing a game", without saying which.
+    Neutral,
 }
 
 /// Text that must not end up in a log.
@@ -234,6 +307,8 @@ pub struct Details {
     pub steam_reviews: Option<u32>,
     /// Page with the trailer, to open in a browser.
     pub trailer_url: Option<String>,
+    /// The trailer itself, for `meta::trailer`.
+    pub trailer: Option<String>,
     /// Downloaded images.
     pub cover: Option<PathBuf>,
     pub hero: Option<PathBuf>,
@@ -260,13 +335,30 @@ pub struct Deal {
     pub image: Option<PathBuf>,
 }
 
-/// `~/.onlauncher`, the same place on every system.
+/// `~/.onlauncher`, the same place on every system. Tests get a folder of their own instead, so they can never
+/// change what the user has.
 pub fn data_dir() -> PathBuf {
+    if cfg!(any(test, feature = "throwaway-home")) {
+        return std::env::temp_dir().join(format!("onlauncher-test-{}", std::process::id())).join(".onlauncher");
+    }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
     PathBuf::from(home.unwrap_or_default()).join(".onlauncher")
 }
 
 impl Config {
+    /// How a game is started, which is the usual way unless the user chose something.
+    pub fn start(&self, id: &str) -> StartOptions {
+        self.starts.get(id).cloned().unwrap_or_default()
+    }
+
+    pub fn set_start(&mut self, id: &str, options: StartOptions) {
+        if options.is_usual() {
+            self.starts.remove(id);
+        } else {
+            self.starts.insert(id.into(), options);
+        }
+    }
+
     pub fn load() -> Self {
         saved::load(&data_dir().join("config.json"))
     }
@@ -280,7 +372,7 @@ impl Config {
 }
 
 /// The settings hold keys, so other users of the PC must not read them.
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     // Permissions are only applied to new files.
     let _ = std::fs::remove_file(path);

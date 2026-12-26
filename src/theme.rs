@@ -14,6 +14,8 @@ pub const PILL_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.006);
 pub const WHITE: Color = Color::WHITE;
 pub const SOFT: Color = Color::srgba(1.0, 1.0, 1.0, 0.72);
 pub const MUTED: Color = Color::srgb(0.663, 0.663, 0.690);
+/// The same on white.
+pub const QUIET_DARK: Color = Color::srgb(0.353, 0.353, 0.384);
 /// Icons that are not chosen.
 pub const FAINT: Color = Color::srgb(0.553, 0.553, 0.580);
 /// Outlines on art and glass, and on white.
@@ -44,7 +46,7 @@ pub fn plugin(app: &mut bevy::app::App) {
 }
 
 /// Sizes and weights in use, the ones seen first at the front. Add yours when a screen uses a new one.
-const STYLES: [(f32, u16); 43] = [
+const STYLES: [(f32, u16); 47] = [
     (30.0, 800),
     (34.0, 700),
     (32.0, 700),
@@ -88,7 +90,14 @@ const STYLES: [(f32, u16); 43] = [
     (22.0, 700),
     (27.0, 600),
     (34.0, 600),
+    (26.0, 700),
+    (19.0, 600),
+    (36.0, 600),
+    (200.0, 800),
 ];
+
+/// Only numbers are ever this large.
+const HUGE: f32 = 150.0;
 
 const LETTERS: [&str; 2] = ["abcdefghijklmnopqrstuvwxyz0123456789.,:'", "ABCDEFGHIJKLMNOPQRSTUVWXYZ-%&+!?…()/€$"];
 
@@ -108,7 +117,8 @@ fn warm_up(
         (*done, *warmed) = (0, scale.0);
     }
     let Some(&(size, weight)) = STYLES.get(*done / LETTERS.len()) else { return };
-    let letters = text(LETTERS[*done % LETTERS.len()], size, weight, Color::NONE);
+    let letters = if size < HUGE { LETTERS[*done % LETTERS.len()] } else { "0123456789" };
+    let letters = text(letters, size, weight, Color::NONE);
     let node = Node { position_type: PositionType::Absolute, ..default() };
     *last = Some(commands.spawn((letters, node, Visibility::Hidden)).id());
     *done += 1;

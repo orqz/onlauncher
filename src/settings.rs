@@ -17,12 +17,13 @@ mod tests;
 pub enum Section {
     #[default]
     General,
+    Comfort,
     Overlay,
     Connections,
 }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::General, Section::Overlay, Section::Connections];
+    pub const ALL: [Section; 4] = [Section::General, Section::Comfort, Section::Overlay, Section::Connections];
 
     pub fn index(self) -> usize {
         self as usize
@@ -48,6 +49,9 @@ pub enum Item {
     Motion,
     Country,
     Quit,
+    Swap,
+    Rumble,
+    Clock,
     Show,
     Style,
     Corner,
@@ -282,6 +286,7 @@ impl Settings {
                 }
                 items
             }
+            Section::Comfort => vec![Item::Swap, Item::Rumble, Item::Clock],
             Section::Overlay => vec![Item::Show, Item::Style, Item::Corner, Item::Size, Item::Numbers],
             Section::Connections => [Service::Steam, Service::Discord, Service::Beat].map(Item::Service).to_vec(),
         }
@@ -350,6 +355,13 @@ impl Settings {
                 None => "Automatic".into(),
             }),
             Item::Quit => Control::Nothing,
+            Item::Swap => Control::Switch(config.comfort.swap),
+            Item::Rumble => Control::Switch(config.comfort.rumble),
+            Item::Clock => Control::List(match config.comfort.clock {
+                Clock::Automatic => "Automatic".into(),
+                Clock::Hours24 => "18:20".into(),
+                Clock::Hours12 => "6:20 PM".into(),
+            }),
             Item::Show if self.no_overlay.is_some() => Control::Nothing,
             Item::Show => Control::Switch(look.on),
             Item::Style => Control::Style(look.detailed),
@@ -402,6 +414,8 @@ impl Settings {
                     (format!("{}, from this computer", countries::name(&code).unwrap_or(&code)), false)
                 }
             },
+            Item::Swap => fine("The two buttons change places on every controller"),
+            Item::Rumble => fine("A short tap when a game starts or something is wrong"),
             Item::Show => match &self.no_overlay {
                 Some(reason) => (reason.clone(), true),
                 None => (format!("{} hides it", overlay::HOTKEY), false),
@@ -444,6 +458,9 @@ pub fn title(item: Item) -> &'static str {
         Item::Motion => "Reduce motion",
         Item::Country => "Country for prices",
         Item::Quit => "Close onlauncher",
+        Item::Swap => "Swap confirm and back",
+        Item::Rumble => "Rumble",
+        Item::Clock => "Clock",
         Item::Show => "Show in games",
         Item::Style => "Style",
         Item::Corner => "Corner",
@@ -487,11 +504,12 @@ impl App {
         }
         if !self.settings.inside {
             return match action {
+                Action::Back if self.back_to_yours() => {}
                 Action::Back => self.tab = Tab::Library,
                 Action::Left => self.menu = true,
                 Action::Up | Action::Down => {
                     let at = self.settings.section.index() as i32 + if action == Action::Up { -1 } else { 1 };
-                    self.show_section(Section::ALL[at.clamp(0, 2) as usize]);
+                    self.show_section(Section::ALL[at.clamp(0, Section::ALL.len() as i32 - 1) as usize]);
                 }
                 Action::Right | Action::Accept => self.settings.inside = true,
                 _ => {}
@@ -519,7 +537,7 @@ impl App {
                     self.set(Spot::Part(item, next));
                 }
             }
-            (Action::Left | Action::Right, Control::List(_)) => self.step_country(action == Action::Right),
+            (Action::Left | Action::Right, Control::List(_)) => self.step_list(item, action == Action::Right),
             (Action::Left | Action::Right, Control::Numbers(_)) if self.move_chip(action) => {}
             (Action::Left, Control::Style(_)) => {}
             (Action::Back | Action::Left, _) => self.settings.leave(),
@@ -608,7 +626,7 @@ impl App {
                         self.settings.chip = at;
                         self.flip_number(at);
                     }
-                    Item::Country => return self.step_country(at == 1),
+                    Item::Country | Item::Clock => return self.step_list(item, at == 1),
                     Item::Service(service) if at == 0 => return self.connect(service),
                     Item::Service(service) => return self.disconnect(service),
                     _ => return,
@@ -642,6 +660,13 @@ impl App {
             }
             Item::Motion => {
                 self.config.reduce_motion = !self.config.reduce_motion;
+                self.cue = Some(Cue::Toggle);
+                self.settings.save_soon(0.0);
+            }
+            Item::Swap | Item::Rumble => {
+                let comfort = &mut self.config.comfort;
+                let switch = if item == Item::Swap { &mut comfort.swap } else { &mut comfort.rumble };
+                *switch = !*switch;
                 self.cue = Some(Cue::Toggle);
                 self.settings.save_soon(0.0);
             }
@@ -680,6 +705,17 @@ impl App {
             self.overlay_changed();
         }
         self.cue = Some(Cue::Move);
+    }
+
+    fn step_list(&mut self, item: Item, on: bool) {
+        if item == Item::Country {
+            return self.step_country(on);
+        }
+        let all = [Clock::Automatic, Clock::Hours24, Clock::Hours12];
+        let at = all.iter().position(|clock| *clock == self.config.comfort.clock).unwrap_or(0);
+        self.config.comfort.clock = all[(at + if on { 1 } else { all.len() - 1 }) % all.len()];
+        self.cue = Some(Cue::Move);
+        self.settings.save_soon(0.4);
     }
 
     fn step_country(&mut self, on: bool) {
@@ -740,7 +776,7 @@ impl App {
         let config = &mut self.config;
         match service {
             Service::Steam => (config.steam_api_key, config.steam_profile) = (first.map(Secret::new), second),
-            Service::Discord => config.discord_app_id = first,
+            Service::Discord => (config.discord.on, config.discord_app_id) = (first.is_some(), first),
             Service::Beat => {
                 (config.twitch_client_id, config.twitch_client_secret) = (first, second.map(Secret::new));
                 self.beat.clear();

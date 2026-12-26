@@ -206,8 +206,8 @@ impl App {
         }
     }
 
-    fn goal(&self) -> Option<Goal> {
-        let person = self.friends.people.get(self.friends.at)?;
+    fn goal(&self, at: usize) -> Option<Goal> {
+        let person = self.friends.people.get(at)?;
         let own = person.game.as_ref().and_then(|id| self.games.iter().position(|game| game.id == *id));
         own.map(Goal::Game).or_else(|| person.link.clone().map(Goal::Page))
     }
@@ -216,7 +216,10 @@ impl App {
     pub fn act_friends(&mut self, action: Action, worker: &Worker) -> bool {
         match action {
             Action::Play | Action::Favourite => return false,
-            Action::Connect => self.open_tab(Tab::Settings, worker),
+            Action::Connect => {
+                self.open_tab(Tab::Settings, worker);
+                self.show_connections();
+            }
             Action::Back | Action::Friends => self.close_friends(),
             // The game list is behind the panel, so a click there is a click beside it.
             Action::Pick(_) | Action::AllGames => self.close_friends(),
@@ -225,11 +228,7 @@ impl App {
             }
             Action::Accept | Action::Friend(_) => {
                 self.tap = Some(Zone::Friends);
-                match self.goal() {
-                    Some(Goal::Game(index)) => self.show_game(index),
-                    Some(Goal::Page(url)) => self.open_url(&url),
-                    None => {}
-                }
+                self.visit(self.friends.at);
             }
             Action::PageStep(step) => {
                 let direction = if step < 0 { Action::Up } else { Action::Down };
@@ -249,6 +248,18 @@ impl App {
         true
     }
 
+    /// Opens the game someone plays, or their page.
+    pub fn visit(&mut self, at: usize) {
+        match self.goal(at) {
+            Some(Goal::Game(index)) => {
+                (self.tab, self.menu) = (Tab::Library, false);
+                self.show_game(index);
+            }
+            Some(Goal::Page(url)) => self.open_url(&url),
+            None => {}
+        }
+    }
+
     /// Opens the page of any game, also one that is not among the picks.
     fn show_game(&mut self, index: usize) {
         self.bring(index);
@@ -259,7 +270,7 @@ impl App {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::{sound::Cue, worker::Msg};
+    use crate::{settings::Section, sound::Cue, worker::Msg};
     use onlauncher_core::{Game, LaunchTarget, Source};
 
     /// Invented friends: so many who play, are here, and are offline.
@@ -349,6 +360,7 @@ pub mod tests {
             logo: None,
             playtime: None,
             last_played: None,
+            original: None,
         }
     }
 
@@ -369,7 +381,7 @@ pub mod tests {
         let mut goals = vec![];
         for at in 0..5 {
             app.friends.at = at;
-            goals.push(app.goal());
+            goals.push(app.goal(app.friends.at));
         }
         let profile = |at: usize| Some(Goal::Page(format!("https://steamcommunity.com/profiles/{at}")));
         let store = Some(Goal::Page("https://store.steampowered.com/app/77/".into()));
@@ -421,7 +433,15 @@ pub mod tests {
         // Without friends there is only the button that connects them.
         app.friends.sync(&Friends::default(), false);
         app.can_connect = true;
-        hear(&mut app, &[(Action::Right, Some(Cue::Move)), (Action::Accept, Some(Cue::Tab))]);
+        hear(&mut app, &[(Action::Right, Some(Cue::Move)), (Action::Accept, Some(Cue::Open))]);
         assert_eq!((app.tab, app.friends.open), (Tab::Settings, false));
+        assert!(app.settings.section == Section::Connections);
+        // The open panel leads to the same place.
+        app.settings.section = Section::General;
+        app.act(Action::Open(Tab::Library), &worker);
+        app.friends.sync(&people(1, 0, 0), true);
+        app.act(Action::Friends, &worker);
+        app.act(Action::Connect, &worker);
+        assert!(!app.friends.open && app.settings.section == Section::Connections);
     }
 }

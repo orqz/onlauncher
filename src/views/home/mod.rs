@@ -171,7 +171,7 @@ fn stage(screens: Query<(&Screen, &Slide)>, launch: Res<Launch>, layout: Res<Lay
 /// What the tag of a game says. A friend in it is worth more than anything else.
 pub(super) fn reason(app: &App, friends: &Friends, game: &Game) -> Option<String> {
     let mut there = friends.online().filter(|friend| {
-        friend.playing.as_ref().is_some_and(|playing| playing.title.eq_ignore_ascii_case(&game.title))
+        friend.playing.as_ref().is_some_and(|playing| playing.title.eq_ignore_ascii_case(game.original_title()))
     });
     match (there.next(), there.count()) {
         (Some(friend), 0) => Some(format!("{} is playing", friend.name.chars().take(16).collect::<String>())),

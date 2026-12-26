@@ -2,26 +2,40 @@
 mod browse;
 mod page;
 mod scout;
+mod watch;
+mod yours;
 
 use crate::{
     friends::Panel,
-    grid::{self, Grid},
+    grid::{self, Grid, Part},
     owned::Stores,
+    quick::{self, Quick},
     settings::{self, Settings},
     sound::Cue,
     worker::{Beat, Msg, Worker, catch},
+    you::{self, You},
 };
 use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
 pub use browse::{Browse, Choice, Known};
-use onlauncher_core::{meta::SharpArt, play::Session, *};
+use onlauncher_core::{
+    history::History,
+    meta::SharpArt,
+    pad::{self, Brand},
+    play::Session,
+    *,
+};
 pub use page::{Below, Button, Page, Strip};
 use std::{
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Instant, SystemTime},
 };
+pub use watch::{Stage, Trailer};
+#[cfg(test)]
+pub use yours::tests as yours_tests;
+pub use yours::{Filter, SESSIONS, Spot};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -30,6 +44,8 @@ pub enum Tab {
     Deals,
     Add,
     Settings,
+    /// Opens from the profile, so it is not in the menu.
+    You,
 }
 
 impl Tab {
@@ -47,6 +63,8 @@ pub enum Zone {
     All,
     /// The button that connects friends, or the open panel.
     Friends,
+    /// At the top right. Opens You.
+    Profile,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -83,10 +101,31 @@ pub enum Action {
     Pick(usize),
     /// Something further down the game page was clicked.
     PickOn(Strip, usize),
+    /// So was something in its third part.
+    Yours(Spot),
     /// A button next to the list of folders was clicked.
     Side(usize),
     /// Something in the settings was clicked.
     Set(settings::Spot),
+    /// Opens You, or goes back from there.
+    You,
+    /// A day in the chart was clicked.
+    Day(usize),
+    /// Opens or closes the filters.
+    View,
+    /// Shows the shelves and collections for a game.
+    PutOn,
+    /// Chooses a game for those who can't.
+    Picker,
+    /// The options of a game.
+    Options,
+    /// Opens or closes the quick menu.
+    Quick,
+    /// Something in the quick menu was clicked.
+    #[allow(dead_code)]
+    QuickAt(quick::Spot),
+    /// Shows all keys.
+    Help,
 }
 
 pub enum Row {
@@ -141,8 +180,10 @@ struct Place {
     searching: bool,
     grid: grid::Spot,
     spot: (Zone, usize, Strip, usize, usize, usize, usize, settings::Focus, usize),
-    /// The friends panel, the game page, and a screenshot.
+    you: you::Spot,
+    /// The friends panel, the game page, and a screenshot or trailer.
     page: (bool, bool, bool),
+    yours: yours::Place,
     question: Option<Question>,
     side: Option<usize>,
     folder: Option<PathBuf>,
@@ -181,7 +222,13 @@ impl Place {
         if left {
             return Some(Cue::Back);
         }
-        if now.spot != self.spot || now.grid != self.grid || now.menu != self.menu || now.side != self.side {
+        if now.spot != self.spot
+            || now.grid != self.grid
+            || now.you != self.you
+            || now.menu != self.menu
+            || now.side != self.side
+            || now.yours != self.yours
+        {
             return Some(if back { Cue::Back } else { Cue::Move });
         }
         matches!(action, Action::Left | Action::Right | Action::Up | Action::Down | Action::Back).then_some(Cue::Edge)
@@ -196,7 +243,10 @@ pub struct App {
     /// How many of `games` are installed.
     pub installed: usize,
     pub stores: Stores,
+    /// What was played through onlauncher, read again with the library.
+    pub history: History,
     pub grid: Grid,
+    pub you: You,
     /// The list on the home screen, as indices into `games`.
     pub shown: Vec<usize>,
     pub selected: usize,
@@ -209,6 +259,7 @@ pub struct App {
     /// There is a button to connect friends with.
     pub can_connect: bool,
     pub friends: Panel,
+    pub quick: Quick,
     /// Game id to why it was picked.
     pub tags: HashMap<String, &'static str>,
     pub page_open: bool,
@@ -218,6 +269,8 @@ pub struct App {
     pub page: Page,
     /// A screenshot fills the screen.
     pub viewing: bool,
+    /// A trailer does.
+    pub trailer: Option<Trailer>,
     pub loading: bool,
     pub scan: Scan,
     pub config: Config,
@@ -267,6 +320,11 @@ pub struct App {
     /// Play was pressed on the game that is already running.
     pub resume: bool,
     pub gamepad: bool,
+    /// The controller that was used last, and what is printed on it.
+    pub pad: Option<Entity>,
+    pub brand: Brand,
+    /// Seconds that each button is down, by `Place`.
+    pub down: [f32; pad::Place::ALL.len()],
     /// Seconds since the selection last moved.
     pub settle: f32,
     /// Goes up whenever the text on screen must be rebuilt.
@@ -281,7 +339,9 @@ impl Default for App {
             games: vec![],
             installed: 0,
             stores: default(),
+            history: default(),
             grid: default(),
+            you: default(),
             shown: vec![],
             selected: 0,
             zone: Zone::List,
@@ -290,12 +350,14 @@ impl Default for App {
             settings: default(),
             can_connect: false,
             friends: default(),
+            quick: default(),
             tags: default(),
             page_open: false,
             strip: Strip::Buttons,
             focus: 0,
             page: default(),
             viewing: false,
+            trailer: None,
             loading: true,
             scan: Scan::Idle,
             details: default(),
@@ -328,6 +390,9 @@ impl Default for App {
             from_page: false,
             resume: false,
             gamepad: true,
+            pad: None,
+            brand: default(),
+            down: default(),
             settle: 0.0,
             revision: 1,
         }
@@ -349,6 +414,7 @@ impl App {
     pub fn current(&self) -> (&[usize], usize) {
         match self.tab {
             Tab::Search => (&self.grid.shown, self.grid.selected),
+            Tab::You => (&self.you.shown, self.you.place),
             _ => (&self.shown, self.selected),
         }
     }
@@ -421,18 +487,59 @@ impl App {
         }
     }
 
+    /// A game is in focus, so that buttons can do something with it.
+    pub fn on_game(&self) -> bool {
+        let here = match self.tab {
+            _ if self.menu || self.launching || self.viewing || self.trailer.is_some() => false,
+            Tab::Library | Tab::Search | Tab::You if self.page_open => !self.in_part_of_yours(),
+            Tab::Library => !self.friends.open && !matches!(self.zone, Zone::All | Zone::Friends | Zone::Profile),
+            Tab::Search => self.grid.part == Part::Games,
+            Tab::You => self.you.part == you::Part::Games,
+            _ => false,
+        };
+        here && self.game().is_some()
+    }
+
+    /// What holding a button does here, if anything. The names are those of an Xbox controller's places.
+    pub fn held(&self, place: pad::Place) -> Option<Action> {
+        match place {
+            _ if self.launching => None,
+            pad::Place::SmallLeft => (!self.quick.open).then_some(Action::Quick),
+            _ if self.quick.open => None,
+            // There it takes the rating back.
+            pad::Place::Left if self.page_open && self.spot() == Some(Spot::Rating) => None,
+            pad::Place::Left if self.on_game() => Some(Action::PutOn),
+            pad::Place::SmallRight if self.on_game() => Some(Action::Options),
+            pad::Place::Top if self.tab == Tab::Search && self.on_game() && !self.page_open => Some(Action::Picker),
+            _ => None,
+        }
+    }
+
+    /// Going back from here would quit.
+    pub fn at_root(&self) -> bool {
+        self.tab == Tab::Library && !self.page_open && !self.friends.open && !self.menu && self.zone == Zone::List
+    }
+
     /// Letters are typed rather than doing something.
     pub fn typing(&self) -> bool {
-        self.searching() || self.filling()
+        self.searching() || self.filling() || self.noting()
     }
 
     pub fn typed(&mut self, text: &str) {
-        if self.filling() { self.fill_in(text) } else { self.spell(text) }
+        match () {
+            _ if self.filling() => self.fill_in(text),
+            _ if self.noting() => self.add_to_note(text),
+            _ => self.spell(text),
+        }
     }
 
     /// Takes back a letter, or everything in a field.
     pub fn erase(&mut self, all: bool) {
-        if self.filling() { self.wipe(all) } else { self.unspell() }
+        match () {
+            _ if self.filling() => self.wipe(all),
+            _ if self.noting() => self.unnote(all),
+            _ => self.unspell(),
+        }
     }
 
     /// Fills the list on the home screen. The selection goes to `current` if it is still there.
@@ -440,7 +547,7 @@ impl App {
         let picks = picks(&self.games[..self.installed], &self.config);
         self.tags = picks.iter().filter_map(|&(at, tag)| Some((self.games[at].id.clone(), tag?))).collect();
         self.shown = picks.into_iter().map(|(at, _)| at).collect();
-        let at_home = self.tab != Tab::Search;
+        let at_home = !matches!(self.tab, Tab::Search | Tab::You);
         // An open page keeps its game, even one that is no pick any more.
         if at_home && (self.page_open || self.launching) {
             let open = self.games.iter().position(|game| Some(&game.id) == current.as_ref());
@@ -515,6 +622,10 @@ impl App {
 
     pub fn receive(&mut self, msg: Msg) {
         match msg {
+            Msg::History(history) => {
+                self.history = history;
+                self.page.yours.ask_again();
+            }
             Msg::Library(games) => {
                 self.needs.clear();
                 self.scan = if self.scan == Scan::Again { Scan::Due } else { Scan::Idle };
@@ -539,6 +650,8 @@ impl App {
             Msg::Needs(id, needs) => {
                 self.needs.insert(id, needs);
             }
+            Msg::Achievements(id, answer) => self.page.yours.learn(id, answer),
+            Msg::Pictures(pictures) => self.page.yours.learn_pictures(pictures),
             Msg::Deals(result) => {
                 self.deals = Some(result);
                 (self.deal, self.deal_button, self.settle) = (0, false, 0.0);
@@ -553,6 +666,7 @@ impl App {
             Msg::Peek(path, round, look) => self.browse.learn(path, round, look),
             Msg::Folder(path, entries) => self.show_folder(path, entries),
             Msg::Settings(news) => self.hear(news),
+            Msg::Quick(news) => return self.hear_quick(news),
             Msg::Crashed => return self.crashed(),
             Msg::Launched(_, Err(error)) => {
                 self.playing = None;
@@ -577,6 +691,7 @@ impl App {
         self.details.values_mut().filter(|d| d.is_none()).for_each(|d| *d = Some(Err(sorry.into())));
         self.offers.values_mut().filter(|o| o.is_none()).for_each(|o| *o = Some(Err(sorry.into())));
         self.deals.get_or_insert_with(|| Err(sorry.into()));
+        self.page.yours.give_up();
         self.fail(sorry);
     }
 
@@ -619,7 +734,11 @@ impl App {
         if self.page_open && !self.needs.contains_key(&game.id) {
             self.needs.insert(game.id.clone(), vec![]);
             let config = self.config.clone();
+            let game = game.clone();
             worker.run(move || Msg::Needs(game.id.clone(), emulators::requirements(&game, &config)));
+        }
+        if self.page_open {
+            self.fetch_yours(&game, worker);
         }
     }
 
@@ -659,6 +778,7 @@ impl App {
             menu: self.menu,
             searching: self.grid.search.is_some(),
             grid: self.grid.spot(),
+            you: self.you.spot(),
             spot: (
                 self.zone,
                 self.selected,
@@ -670,7 +790,8 @@ impl App {
                 self.settings.focus(),
                 self.friends.at,
             ),
-            page: (self.friends.open, self.page_open, self.viewing),
+            page: (self.friends.open, self.page_open, self.viewing || self.trailer.is_some() || self.listing()),
+            yours: self.page.yours.place(),
             question: self.question.clone(),
             side: self.browse.button,
             folder: self.folder.clone(),
@@ -686,9 +807,15 @@ impl App {
                 self.quit = true;
                 return;
             }
+            _ if self.quick.open => return self.act_quick(action, worker),
+            Action::Quick if quick::DRAWN => return self.toggle_quick(),
             Action::Open(tab) => return self.open_tab(tab, worker),
             Action::TabStep(step) => {
-                let at = Tab::ALL.iter().position(|tab| *tab == self.tab).unwrap_or(0) as i32;
+                // You comes before the first screen in the menu, and after the last.
+                let at = Tab::ALL
+                    .iter()
+                    .position(|tab| *tab == self.tab)
+                    .map_or(if step > 0 { -1 } else { 0 }, |at| at as i32);
                 let next = (at + step).rem_euclid(Tab::ALL.len() as i32) as usize;
                 return self.open_tab(Tab::ALL[next], worker);
             }
@@ -696,12 +823,20 @@ impl App {
                 self.menu = true;
                 return;
             }
+            Action::You if self.tab != Tab::You || self.page_open => return self.open_you(),
             Action::Search if self.tab != Tab::Search || self.page_open => self.open_tab(Tab::Search, worker),
             _ if self.menu => return self.act_menu(action, worker),
             _ => {}
         }
         match self.tab {
-            Tab::Library | Tab::Search if self.page_open => self.act_page(action, worker),
+            Tab::Library | Tab::Search | Tab::You if self.page_open => {
+                self.act_page(action, worker);
+                if !self.page_open {
+                    // Its shelf may be another one now.
+                    self.fill_you();
+                }
+            }
+            Tab::You => self.act_you(action, worker),
             Tab::Library => self.act_library(action, worker),
             Tab::Deals => self.act_deals(action, worker),
             Tab::Add => self.act_add(action, worker),
@@ -712,6 +847,7 @@ impl App {
 
     pub fn open_tab(&mut self, tab: Tab, worker: &Worker) {
         self.close_friends();
+        self.leave_yours();
         self.tab = tab;
         self.page_open = false;
         self.menu = false;
@@ -740,21 +876,24 @@ impl App {
             _ => self.tap,
         };
         match (action, self.zone) {
-            (Action::Up, Zone::All) => self.zone = Zone::List,
+            (Action::Up, Zone::All) | (Action::Down, Zone::Profile) => self.zone = Zone::List,
+            (Action::Up, Zone::List) if self.selected == 0 => self.zone = Zone::Profile,
+            (Action::Up, Zone::Profile) => {}
             (Action::Up, _) => self.selected = self.selected.saturating_sub(1),
             (Action::Down, Zone::List) if self.selected == last && self.has_more() => self.zone = Zone::All,
             (Action::Down, Zone::List | Zone::Play | Zone::Favourite) => self.selected = (self.selected + 1).min(last),
             (Action::PageStep(step), _) => {
                 self.selected = self.selected.saturating_add_signed(step as isize * (PICKS as isize - 1)).min(last);
             }
-            (Action::Left, Zone::Friends) => self.zone = Zone::List,
+            (Action::Accept, Zone::Profile) => self.open_you(),
+            (Action::Left, Zone::Friends | Zone::Profile) => self.zone = Zone::List,
             (Action::Left, Zone::List | Zone::All) if self.game().is_some() => self.zone = Zone::Favourite,
             (Action::Left, Zone::Favourite) => self.zone = Zone::Play,
             (Action::Left, _) => self.menu = true,
             (Action::Right, Zone::Play) => self.zone = Zone::Favourite,
             (Action::Right, Zone::Favourite) => self.zone = Zone::List,
-            (Action::Right, Zone::List | Zone::All) if self.can_connect => self.zone = Zone::Friends,
-            (Action::Right, Zone::List | Zone::All) | (Action::Friends, _) => self.open_friends(),
+            (Action::Right, Zone::List | Zone::All | Zone::Profile) if self.can_connect => self.zone = Zone::Friends,
+            (Action::Right, Zone::List | Zone::All | Zone::Profile) | (Action::Friends, _) => self.open_friends(),
             (Action::Accept, Zone::Play) | (Action::Play, _) => self.play(worker),
             (Action::Accept, Zone::Favourite) | (Action::Favourite | Action::Trailer, _) => self.toggle_favourite(),
             (Action::Accept, Zone::All) | (Action::AllGames, _) => {
@@ -800,6 +939,8 @@ impl App {
         let step = match action {
             Action::Up => -1,
             Action::Down => 1,
+            // The circle is on the first screen while You is open.
+            Action::Accept if self.tab == Tab::You => return self.open_tab(Tab::Library, worker),
             Action::Right | Action::Accept | Action::Back => {
                 self.menu = false;
                 return;
@@ -868,7 +1009,7 @@ impl App {
         // The way into a game starts at home.
         self.from_page = self.page_open;
         let (shown, selected) = self.current();
-        if let Some(&index) = shown.get(selected).filter(|_| self.tab == Tab::Search) {
+        if let Some(&index) = shown.get(selected).filter(|_| matches!(self.tab, Tab::Search | Tab::You)) {
             self.bring(index);
         }
         (self.tab, self.page_open, self.menu) = (Tab::Library, false, false);
@@ -904,18 +1045,12 @@ impl App {
             Shelf::Finished => Shelf::None,
         };
         let id = game.id.clone();
-        self.config.shelves.insert(id, next);
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+        self.config.put_on(&id, next, now);
         self.sort_grid();
+        self.fill_you();
         self.cue = Some(Cue::Shelf);
         self.save();
-    }
-
-    fn trailer(&mut self) {
-        let url = self.game().and_then(|g| self.detail(g)?.trailer_url.clone());
-        match url {
-            Some(url) => self.open_url(&url),
-            None => self.fail("No trailer found for this game"),
-        }
     }
 
     pub fn open_url(&mut self, url: &str) {
@@ -1005,6 +1140,26 @@ mod tests {
         assert!(app.quit);
     }
 
+    #[test]
+    fn holding_a_button_is_for_games() {
+        let mut app = App { config: default(), ..default() };
+        assert_eq!(app.held(pad::Place::Left), None);
+        assert!(app.at_root());
+        app.receive(Msg::Library(vec![game("a", 0, 0)]));
+        assert_eq!(app.held(pad::Place::Left), Some(Action::PutOn));
+        assert_eq!(app.held(pad::Place::SmallRight), Some(Action::Options));
+        assert_eq!((app.held(pad::Place::Top), app.held(pad::Place::Bottom)), (None, None));
+        app.zone = Zone::All;
+        assert_eq!(app.held(pad::Place::Left), None);
+        (app.tab, app.zone) = (Tab::Search, Zone::List);
+        app.open_grid();
+        assert_eq!(app.held(pad::Place::Top), Some(Action::Picker));
+        app.menu = true;
+        assert_eq!((app.held(pad::Place::Top), app.held(pad::Place::SmallLeft)), (None, Some(Action::Quick)));
+        app.launching = true;
+        assert_eq!(app.held(pad::Place::SmallLeft), None);
+    }
+
     fn game(id: &str, playtime: u32, last_played: u64) -> Game {
         Game {
             id: id.into(),
@@ -1019,6 +1174,7 @@ mod tests {
             logo: None,
             playtime: Some(playtime),
             last_played: Some(last_played),
+            original: None,
         }
     }
 
@@ -1050,6 +1206,19 @@ mod tests {
         assert_eq!((app.grid.shown.len(), app.tab, app.game().map(|g| g.id.clone())), (9, Tab::Search, before));
         go(&mut app, &worker, &[Action::Back]);
         assert_eq!((app.shown.len(), app.selected), (PICKS, PICKS - 1));
+    }
+
+    #[test]
+    fn played_games_without_a_store_have_hours() {
+        let mut app = App { config: default(), ..default() };
+        let game = |id: &str, source| Game { source, playtime: None, last_played: None, ..game(id, 0, 0) };
+        let part = history::Part { start: 1_800_000_000, seconds: 12 * 3600 + 60 };
+        let session = |id: &str| history::PlaySession { id: id.into(), title: id.into(), parts: vec![part] };
+        app.receive(Msg::History(History::of([session("rom")])));
+        app.receive(Msg::Library(vec![game("other", Source::Local), game("rom", Source::Local)]));
+        assert_eq!((app.shown[0], app.tag(&app.games[1]).as_deref()), (1, Some("Last played")));
+        app.tags.clear();
+        assert_eq!(app.tag(&app.games[1]).as_deref(), Some("12 h played"));
     }
 
     #[test]
@@ -1123,7 +1292,10 @@ mod tests {
         hear(
             &mut app,
             &[
+                // The profile is above the list.
+                (Action::Up, Some(Cue::Move)),
                 (Action::Up, Some(Cue::Edge)),
+                (Action::Down, Some(Cue::Move)),
                 (Action::Down, Some(Cue::Move)),
                 (Action::Left, Some(Cue::Move)),
                 (Action::Back, Some(Cue::Back)),

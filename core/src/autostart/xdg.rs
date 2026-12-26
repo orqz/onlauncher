@@ -131,7 +131,7 @@ fn entry(program: &str) -> String {
 }
 
 /// Quotes one argument of `Exec`, then escapes the result the way every value of a desktop file is.
-fn quote(argument: &str) -> String {
+pub fn quote(argument: &str) -> String {
     let mut quoted = String::from("\"");
     for c in argument.chars() {
         match c {

@@ -7,7 +7,8 @@ mod retroarch;
 
 use crate::model::*;
 pub(crate) use command::Invocation;
-use command::{needs_wine, wine_path};
+pub(crate) use command::needs_wine;
+use command::wine_path;
 use consoles::Console;
 use host::{Host, extension, name_of};
 use programs::{Emulator, Program};
@@ -130,16 +131,60 @@ enum Choice {
     Nothing,
 }
 
+/// An emulator that can play this game.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    /// For [`StartOptions::emulator`].
+    pub id: &'static str,
+    pub name: &'static str,
+    pub installed: bool,
+}
+
+/// The emulators this game can be played with, best first. Empty for other games.
+pub fn candidates(game: &Game, config: &Config) -> Vec<Candidate> {
+    candidates_on(&Host::current(), game, config)
+}
+
+fn candidates_on(host: &Host, game: &Game, config: &Config) -> Vec<Candidate> {
+    let LaunchTarget::Rom { path, system } = &game.launch else { return Vec::new() };
+    let console = consoles::by_id(system);
+    let known = console.into_iter().flat_map(|console| console.emulators).filter_map(|id| programs::by_id(id));
+    known
+        .filter(|emulator| emulator.opens(&extension(path)))
+        .map(|emulator| Candidate { id: emulator.id, name: emulator.name, installed: is_there(emulator, config, host) })
+        .collect()
+}
+
+fn is_there(emulator: &Emulator, config: &Config, host: &Host) -> bool {
+    let picked = config.emulators.get(emulator.id).and_then(|path| programs::runnable(path));
+    picked.is_some() || programs::find(emulator, host).is_some()
+}
+
+/// The emulator the user chose for just this ROM, as long as it is installed.
+fn chosen_for<'a>(rom: &Path, config: &'a Config, host: &Host) -> Option<&'a str> {
+    let id = config.starts.get(&rom_id(rom))?.emulator.as_deref()?;
+    programs::by_id(id).filter(|emulator| is_there(emulator, config, host))?;
+    Some(id)
+}
+
+/// The [`Game::id`] of a ROM.
+pub(crate) fn rom_id(rom: &Path) -> String {
+    format!("rom:{}", rom.to_string_lossy())
+}
+
 /// Prefers what the user set up by hand, then the best emulator that is installed.
 fn choose(console: &Console, rom: &Path, config: &Config, host: &Host) -> Choice {
-    if let Some(path) = config.emulators.get(console.id).and_then(|p| programs::runnable(p)) {
+    let wanted = chosen_for(rom, config, host).filter(|id| console.emulators.contains(id));
+    if wanted.is_none()
+        && let Some(path) = config.emulators.get(console.id).and_then(|p| programs::runnable(p))
+    {
         let emulator = programs::identify(&path).filter(|e| e.id != "retroarch");
         return Choice::Ready(Setup { emulator, program: Program::File(path), core: None });
     }
     let picked = |emulator: &Emulator| config.emulators.get(emulator.id).and_then(|p| programs::runnable(p));
     let mut candidates: Vec<_> =
         console.emulators.iter().filter_map(|id| programs::by_id(id)).filter(|e| e.opens(&extension(rom))).collect();
-    candidates.sort_by_key(|e| picked(e).is_none());
+    candidates.sort_by_key(|e| (wanted != Some(e.id), picked(e).is_none()));
 
     let mut without_core = false;
     for emulator in candidates {
@@ -260,6 +305,7 @@ mod tests {
             logo: None,
             playtime: None,
             last_played: None,
+            original: None,
         }
     }
 
@@ -279,6 +325,28 @@ mod tests {
         let made = rom_command(Path::new("/games/a b; rm.iso"), "ps2", &Config::default(), &host).unwrap();
         assert_eq!(made.program, program);
         assert_eq!(args(&made), ["-batch", "-fullscreen", "--", "/games/a b; rm.iso"]);
+    }
+
+    #[test]
+    fn one_game_can_have_its_own_emulator() {
+        let dir = TempDir::new("own-emulator");
+        let host = test_host(&dir.0);
+        let (retroarch, mesen) = (dir.program("bin/retroarch"), dir.program("bin/mesen"));
+        dir.file("home/.config/retroarch/cores/fceumm_libretro.so", b"");
+        let mut config = Config::default();
+        let program = |rom: &str, config: &Config| rom_command(Path::new(rom), "nes", config, &host).unwrap().program;
+        assert_eq!(program("/a.nes", &config), retroarch);
+        let own = |id: &str| StartOptions { emulator: Some(id.into()), ..Default::default() };
+        config.set_start(&rom_id(Path::new("/a.nes")), own("mesen"));
+        assert_eq!((program("/a.nes", &config), program("/b.nes", &config)), (mesen, retroarch.clone()));
+        // One that is gone, or that is for another console, changes nothing.
+        for id in ["ares", "pcsx2", "nonsense"] {
+            config.set_start(&rom_id(Path::new("/a.nes")), own(id));
+            assert_eq!(program("/a.nes", &config), retroarch);
+        }
+        let found = candidates_on(&host, &rom("/a.nes", "nes"), &config);
+        let installed: Vec<_> = found.iter().filter(|one| one.installed).map(|one| one.id).collect();
+        assert_eq!((installed, found.len()), (vec!["retroarch", "mesen"], 3));
     }
 
     #[test]

@@ -16,7 +16,12 @@ onlauncher-core = { path = "core" }
 bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui", "system_font_discovery", "system_clipboard"] }
 serde_json = "1"
 cpal = "0.17"
+# The version Bevy uses. A second listener wakes the app when a button is pressed.
+gilrs = "0.11"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[dev-dependencies]
+onlauncher-core = { path = "core", features = ["throwaway-home"] }
 
 # For the time of day, which the standard library does not know.
 [target.'cfg(unix)'.dependencies]

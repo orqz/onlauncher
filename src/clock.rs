@@ -1,9 +1,15 @@
 //! The time of day where the user is.
 
-/// Such as "18:20".
-pub fn now() -> String {
+use onlauncher_core::{Clock, Config, meta};
+use std::sync::LazyLock;
+
+/// Nobody moves to another country while this runs.
+static COUNTRY: LazyLock<String> = LazyLock::new(|| meta::price_country(&Config::default()));
+
+/// Such as "18:20", or "6:20 PM" for those who are used to it.
+pub fn now(clock: Clock) -> String {
     let (hour, minute) = local();
-    format!("{hour:02}:{minute:02}")
+    clock.text(hour as u32, minute as u32, &COUNTRY)
 }
 
 #[cfg(unix)]

@@ -15,6 +15,9 @@ mod motion;
 mod online;
 mod owned;
 mod parts;
+mod quick;
+mod rest;
+mod rumble;
 mod settings;
 #[cfg(any(debug_assertions, feature = "measure"))]
 mod shots;
@@ -22,8 +25,10 @@ mod single;
 mod sound;
 mod state;
 mod theme;
+mod trailer;
 mod views;
 mod worker;
+mod you;
 
 use bevy::{
     prelude::*,
@@ -40,6 +45,11 @@ use worker::{Msg, Worker};
 fn main() {
     let windowed = std::env::args().any(|a| a == "--windowed");
     let Some(bell) = single::claim() else { return };
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = onlauncher_core::report::write(&format!("{info}\n{}", std::backtrace::Backtrace::force_capture()));
+        usual(info);
+    }));
     // A game last started from here may be started from its store next.
     let _ = onlauncher_core::overlay::forget();
     let mut app = App::new();
@@ -48,6 +58,8 @@ fn main() {
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "onlauncher".into(),
+                    // Desktops find the icon by this.
+                    name: Some("onlauncher".into()),
                     // Never tears, not even when a frame is late.
                     present_mode: PresentMode::Fifo,
                     resolution: (1600, 900).into(),
@@ -87,16 +99,29 @@ fn main() {
         backdrop::plugin,
         views::plugin,
         sound::plugin,
+        trailer::plugin,
     ))
     .add_observer(input::click)
     .add_systems(Startup, |mut app: ResMut<state::App>, worker: Res<Worker>| app.rescan(&worker))
     .add_systems(PreUpdate, (scale, reduce_motion))
     .add_systems(
         Update,
-        (input::scroll, input::write, input::read, receive, settings::tend, online::update).chain().before(views::Draw),
+        (
+            input::scroll,
+            input::write,
+            input::read,
+            receive,
+            settings::tend,
+            quick::tend,
+            online::update,
+            rumble::follow,
+        )
+            .chain()
+            .before(views::Draw),
     )
     .add_systems(Last, quit);
     aside::plugin(&mut app, bell);
+    rest::plugin(&mut app);
     app.configure_sets(Update, views::Draw.run_if(aside::is_here));
     #[cfg(any(debug_assertions, feature = "measure"))]
     app.add_plugins((shots::plugin, frames::plugin));

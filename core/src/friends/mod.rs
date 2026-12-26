@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 mod discord;
 mod steam;
 
-pub use discord::{RichPresence, check_discord};
+pub use discord::{RichPresence, Shown, check_discord, discord_preview, discord_ready};
 pub(crate) use steam::{Profile, parse_profile};
 
 /// Room for several thousand faces.

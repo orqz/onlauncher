@@ -9,11 +9,14 @@ use crate::{
 };
 use bevy::{platform::collections::HashMap, prelude::*};
 use onlauncher_core::{
-    Config,
+    Config, Discord,
     friends::{RichPresence, Status as Seen, Update, Watcher},
     meta::{self, SharpArt, Sharpener},
 };
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 /// Seconds the selection rests before sharper art is fetched.
 const REST: f32 = 0.35;
@@ -32,8 +35,8 @@ pub struct Online {
     heard: bool,
     /// The game that art was last fetched for.
     sharp_for: Option<String>,
-    /// Id of the game that Discord shows.
-    shown: Option<String>,
+    /// Id of the running game that Discord was told about, and when it started in Unix seconds.
+    shown: Option<(String, u64)>,
     focused: bool,
 }
 
@@ -41,7 +44,7 @@ struct Settings {
     key: Option<String>,
     profile: Option<String>,
     links: BTreeMap<String, String>,
-    discord: Option<String>,
+    discord: (Option<String>, Discord),
 }
 
 impl Settings {
@@ -50,7 +53,7 @@ impl Settings {
             key: config.steam_api_key.as_ref().map(|key| key.reveal().to_owned()),
             profile: config.steam_profile.clone(),
             links: config.friend_links.clone(),
-            discord: config.discord_app_id.clone(),
+            discord: (config.discord_app_id.clone(), config.discord.clone()),
         }
     }
 
@@ -58,7 +61,8 @@ impl Settings {
         self.key.as_deref() == config.steam_api_key.as_ref().map(|key| key.reveal())
             && self.profile == config.steam_profile
             && self.links == config.friend_links
-            && self.discord == config.discord_app_id
+            && self.discord.0 == config.discord_app_id
+            && self.discord.1 == config.discord
     }
 }
 
@@ -162,12 +166,19 @@ pub fn update(
 
     let sharpener = online.sharpener.get_or_insert_with(Sharpener::new);
     // From when the game takes the screen until it ends, also while somebody looks in here meanwhile.
-    let playing = app.playing.clone().filter(|id| trip.phase == Phase::Gone || online.shown.as_ref() == Some(id));
-    if playing != online.shown || reconnected {
+    let playing = app
+        .playing
+        .clone()
+        .filter(|id| trip.phase == Phase::Gone || online.shown.as_ref().is_some_and(|(shown, _)| shown == id));
+    if playing.as_ref() != online.shown.as_ref().map(|(id, _)| id) || reconnected {
+        // Other settings do not make the game start again.
+        let since = online.shown.take().filter(|(id, _)| playing.as_ref() == Some(id)).map(|(_, since)| since);
+        let now = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let since = since.unwrap_or_else(now);
         let game = playing.as_ref().and_then(|id| app.games.iter().find(|game| game.id == *id));
         match (&online.presence, game) {
-            (Some(presence), Some(game)) => presence.show(game),
-            (Some(presence), None) => presence.clear(),
+            (Some(presence), Some(game)) => presence.play(game, since),
+            (Some(presence), None) => presence.browse(),
             (None, _) => {}
         }
         if playing.is_some() {
@@ -175,7 +186,7 @@ pub fn update(
             sharpener.near(&[]);
             online.sharp_for = None;
         }
-        online.shown = playing;
+        online.shown = playing.map(|id| (id, since));
     }
 
     for (id, found) in sharpener.take() {

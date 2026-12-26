@@ -1,6 +1,7 @@
 //! ROMs and disc images in the folders the user added.
 use crate::emulators::consoles::{self, Console};
 use crate::emulators::host::extension;
+use crate::emulators::rom_id;
 use crate::model::*;
 use std::collections::HashSet;
 use std::fs::File;
@@ -78,7 +79,7 @@ fn game(path: &Path, config: &Config) -> Option<Game> {
         Kind::NotARom => return None,
     };
     Some(Game {
-        id: format!("rom:{}", path.to_string_lossy()),
+        id: rom_id(path),
         title: title(path),
         source: Source::Emulated,
         platform: console.map_or("Unknown console", |c| c.name).into(),
@@ -90,6 +91,7 @@ fn game(path: &Path, config: &Config) -> Option<Game> {
         logo: None,
         playtime: None,
         last_played: None,
+        original: None,
     })
 }
 
@@ -133,6 +135,14 @@ fn collect(
 /// PlayStation 3 games are often a whole folder instead of one file.
 fn ps3_program(dir: &Path) -> Option<PathBuf> {
     ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN"].iter().map(|p| dir.join(p)).find(|p| p.is_file())
+}
+
+/// The file, or the whole folder of a PlayStation 3 game.
+pub fn whole(path: &Path) -> &Path {
+    if !path.ends_with("USRDIR/EBOOT.BIN") {
+        return path;
+    }
+    path.ancestors().skip(2).find(|dir| !dir.ends_with("PS3_GAME")).unwrap_or(path)
 }
 
 /// Works out the console: the user's own choice, the folder, the file type, then the contents.

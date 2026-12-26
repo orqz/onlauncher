@@ -2,6 +2,7 @@
 //! to spot anti-cheat. The format is undocumented, so anything unexpected counts
 //! as unknown.
 use super::vdf::{self, Reader, Value};
+use crate::library::facts::{Controller, Facts};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -13,6 +14,11 @@ pub fn kinds(appcache: &Path, wanted: &HashSet<u32>) -> HashMap<u32, String> {
 /// Whether Steam's data on the game mentions anti-cheat. None when there is no data.
 pub fn mentions_anticheat(appcache: &Path, appid: u32) -> Option<bool> {
     collect(appcache, &HashSet::from([appid]), anticheat).remove(&appid)
+}
+
+/// What the store says about each game in `wanted`.
+pub fn facts(appcache: &Path, wanted: &HashSet<u32>) -> HashMap<u32, Facts> {
+    collect(appcache, wanted, store_facts)
 }
 
 fn collect<T>(appcache: &Path, wanted: &HashSet<u32>, pick: Pick<T>) -> HashMap<u32, T> {
@@ -43,6 +49,45 @@ fn anticheat(info: &Value) -> Option<bool> {
     let common = info.at(&["appinfo", "common"])?;
     let vac = common.get("category").and_then(|list| list.number(VAC)) == Some(1);
     Some(vac || mentions(info))
+}
+
+/// Steam keeps numbers here. Whatever is not in this list is no kind of game, such as "Utilities".
+fn genre(id: i64) -> Option<&'static str> {
+    Some(match id {
+        1 => "Action",
+        2 => "Strategy",
+        3 => "RPG",
+        4 => "Casual",
+        9 => "Racing",
+        18 => "Sports",
+        23 => "Indie",
+        25 => "Adventure",
+        28 => "Simulation",
+        29 => "Massively Multiplayer",
+        37 => "Free To Play",
+        70 => "Early Access",
+        _ => return None,
+    })
+}
+
+fn store_facts(info: &Value) -> Option<Facts> {
+    let common = info.at(&["appinfo", "common"])?;
+    let genres = common.get("genres").map(Value::entries).unwrap_or_default();
+    let released = |key| common.number(key).and_then(|time| u64::try_from(time).ok()).filter(|time| *time > 0);
+    let mut facts = Facts {
+        genres: genres.iter().filter_map(|(_, id)| genre(id.as_number()?)).map(str::to_owned).collect(),
+        released: released("original_release_date").or_else(|| released("steam_release_date")),
+        controller: match common.text("controller_support") {
+            Some("full") => Some(Controller::Full),
+            Some("partial") => Some(Controller::Partial),
+            _ => None,
+        },
+        ..Facts::default()
+    };
+    let categories = common.get("category").map(Value::entries).unwrap_or_default().iter();
+    let set = categories.filter(|(_, value)| value.as_number() == Some(1));
+    facts.add_categories(&set.filter_map(|(key, _)| key.strip_prefix("category_")?.parse().ok()).collect::<Vec<_>>());
+    Some(facts)
 }
 
 /// Start options, test results and versions give anti-cheats away.
@@ -199,6 +244,16 @@ mod tests {
         assert_eq!(game(r#""category" { "category_8" "1" }"#), Some(true));
         assert_eq!(game(r#""launch" { "description" "Without Easy Anti-Cheat" }"#), Some(true));
         assert_eq!(anticheat(&Value::Map(Vec::new())), None);
+    }
+
+    #[test]
+    fn reads_store_data() {
+        let text = r#""appinfo" { "common" { "genres" { "0" "1" "1" "57" "2" "23" } "controller_support" "partial"
+            "steam_release_date" "1577836800" "category" { "category_39" "1" "category_28" "0" "x" "1" } } }"#;
+        let facts = store_facts(&vdf::parse(text).unwrap()).unwrap();
+        assert_eq!((facts.genres.join(" "), facts.year()), ("Action Indie".into(), Some(2020)));
+        assert_eq!((facts.controller, facts.coop, facts.couch), (Some(Controller::Partial), true, true));
+        assert_eq!(store_facts(&Value::Map(Vec::new())), None);
     }
 
     #[test]

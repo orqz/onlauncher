@@ -1,34 +1,80 @@
 //! Starts games and opens web pages.
+use super::options;
 use crate::emulators::host::{Host, Os, extension, may_run, name_of};
 use crate::emulators::{Invocation, rom_command};
 use crate::model::*;
-use crate::overlay;
+use crate::overlay::anticheat;
 use crate::play::{Before, Session, collect};
+use crate::saves::{self, Reason};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 /// Store addresses that may be handed to the system. Anything else could start any program.
-const SCHEMES: &[&str] = &["steam", "com.epicgames.launcher", "heroic", "lutris", "uplay", "goggalaxy"];
+const SCHEMES: &[&str] =
+    &["steam", "com.epicgames.launcher", "heroic", "lutris", "uplay", "goggalaxy", "itch", "amazon-games"];
 
 /// Starts a game, and returns what is needed to follow it. The error is a sentence that can be
 /// shown to the user.
 pub fn launch(game: &Game, config: &Config) -> Result<Session, String> {
     let host = Host::current();
-    let mut command = command_for(game, config, &host)?;
-    let hud = overlay::prepare(game, config, &host, &mut command);
+    let plan = options::plan(game, config, &host, anticheat::check)?;
+    let mut note = plan.note;
+    if config.starts.get(&game.id).is_some_and(|options| options.backup)
+        && let Err(reason) = saves::back_up(game, config, Reason::Start)
+    {
+        note = Some(format!("The saves were not backed up. {reason}"));
+    }
     let before = Before::now();
-    Ok(Session::new(game, start(command, hud)?, before))
+    let child = start(plan.game, &plan.env)?;
+    if let Some(program) = plan.beside {
+        match start(program, &plan.env) {
+            Ok(child) => collect(child),
+            Err(reason) => note = Some(reason),
+        }
+    }
+    Ok(Session::new(game, child, before, note))
 }
 
 /// Opens an https address in the default browser.
 pub fn open_url(url: &str) -> Result<(), String> {
-    start(web_command(url, &Host::current())?, None).map(collect)
+    start(web_command(url, &Host::current())?, &[]).map(collect)
+}
+
+/// Opens Steam's own window with the options of a game. Nothing is changed.
+pub fn open_steam_options(game: &Game) -> Result<(), String> {
+    let id = game.steam_appid.filter(|_| game.source == Source::Steam).ok_or("This game is not from Steam.")?;
+    open_store(&format!("steam://gameproperties/{id}"), &game.title)
+}
+
+/// Opens a folder in the file manager.
+pub fn open_folder(folder: &Path) -> Result<(), String> {
+    let folder = folder.canonicalize().map_err(|_| missing(folder))?;
+    if !folder.is_dir() {
+        return Err(missing(&folder));
+    }
+    let host = Host::current();
+    let program = match host.os {
+        Os::Linux => host.which("xdg-open").ok_or("xdg-open is missing; install xdg-utils.")?,
+        Os::Mac => "/usr/bin/open".into(),
+        Os::Windows => "explorer.exe".into(),
+    };
+    // Explorer does not understand the form that resolved paths have on Windows.
+    let folder = folder.to_string_lossy();
+    let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder).to_owned();
+    start(Invocation { program, args: vec![folder.into()], dir: None }, &[]).map(collect)
 }
 
 /// Opens a store's page or dialog. Unlike [`launch`], this starts no game.
 pub(super) fn open_store(uri: &str, title: &str) -> Result<(), String> {
-    start(store_command(uri, title, &Host::current())?, None).map(collect)
+    start(store_command(uri, title, &Host::current())?, &[]).map(collect)
+}
+
+/// Starts a launcher to show something, not a game.
+pub(super) fn start_program(program: &Path, args: Vec<String>) -> Result<(), String> {
+    let host = Host::current();
+    let made = Invocation::program(&installed(program, &host)?, args.into_iter().map(OsString::from).collect(), &host)?;
+    start(made, &[]).map(collect)
 }
 
 fn store_command(uri: &str, title: &str, host: &Host) -> Result<Invocation, String> {
@@ -39,7 +85,7 @@ fn store_command(uri: &str, title: &str, host: &Host) -> Result<Invocation, Stri
     opener(uri, host)
 }
 
-fn command_for(game: &Game, config: &Config, host: &Host) -> Result<Invocation, String> {
+pub(super) fn command_for(game: &Game, config: &Config, host: &Host) -> Result<Invocation, String> {
     match &game.launch {
         LaunchTarget::Uri(uri) => store_command(uri, &game.title, host),
         LaunchTarget::Exe { path, args } => {
@@ -105,17 +151,14 @@ fn missing(path: &Path) -> String {
     format!("{} is no longer there; it may have been moved or its drive is not connected.", name_of(path))
 }
 
-/// `hud` holds the settings for the overlay, when the program shows one.
-fn start(invocation: Invocation, hud: Option<PathBuf>) -> Result<Child, String> {
+fn start(invocation: Invocation, env: &[(OsString, OsString)]) -> Result<Child, String> {
     let name = name_of(&invocation.program);
     let mut command = Command::new(&invocation.program);
     command.args(&invocation.args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Some(dir) = &invocation.dir {
         command.current_dir(dir);
     }
-    if let Some(hud) = hud {
-        command.env("MANGOHUD_CONFIGFILE", hud);
-    }
+    command.envs(env.iter().map(|(name, value)| (name, value)));
     // Its own group, so stopping onlauncher from a terminal leaves the game running.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -160,6 +203,7 @@ mod tests {
             logo: None,
             playtime: None,
             last_played: None,
+            original: None,
         }
     }
 
@@ -263,7 +307,7 @@ mod tests {
                 })
                 .count()
         };
-        start(Invocation { program: "true".into(), args: vec![], dir: None }, None).map(collect).unwrap();
+        start(Invocation { program: "true".into(), args: vec![], dir: None }, &[]).map(collect).unwrap();
         for _ in 0..100 {
             if children() == 0 {
                 return;

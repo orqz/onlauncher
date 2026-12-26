@@ -31,8 +31,6 @@ use bevy::{
 use place::{CARD, Layout, PAD};
 use row::{Slide as Slider, centered};
 
-/// Top of the title.
-const TOP: f32 = 140.0;
 const CARD_FILL: Color = Color::srgba(0.063, 0.063, 0.078, 0.90);
 /// Fainter than around the panel, as the cards lie on the darkest part of the screen.
 const EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.01);
@@ -80,17 +78,7 @@ fn slide(
 #[derive(Component)]
 struct Shade;
 
-fn setup(screens: Query<(Entity, &Screen)>, mut images: ResMut<Assets<Image>>, mut commands: Commands) {
-    if let Some((root, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Search) {
-        commands.entity(root).with_children(|root| {
-            root.spawn((at(theme::EDGE, TOP, 1200.0, 80.0), Pickable::IGNORE)).with_child(label(
-                "Search is not here yet",
-                56.0,
-                800,
-                theme::WHITE,
-            ));
-        });
-    }
+fn setup(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
     let node = Node {
         position_type: PositionType::Absolute,
         left: px(INSET),
@@ -199,7 +187,7 @@ struct Parts {
     plate: Entity,
     cards: Vec<Twin>,
     /// The card, its icon tile, its icon and its edge, whose colours change with the chosen section.
-    fills: [[Entity; 4]; 3],
+    fills: [[Entity; 4]; Section::ALL.len()],
 }
 
 /// How much later a new page comes in than the old one starts to leave, counted in parts that arrive.
@@ -244,7 +232,7 @@ struct Memory {
     /// Top and height of the panel.
     panel: [Spring; 2],
     plate: [Spring; 4],
-    current: [Spring; 3],
+    current: [Spring; Section::ALL.len()],
 }
 
 fn update(
@@ -492,8 +480,8 @@ fn rows(
 }
 
 fn spawn(commands: &mut Commands, screen: Entity, layout: &Layout) -> Parts {
-    let mut fills = [[Entity::PLACEHOLDER; 4]; 3];
-    let mut lights = [Entity::PLACEHOLDER; 3];
+    let mut fills = [[Entity::PLACEHOLDER; 4]; Section::ALL.len()];
+    let mut lights = [Entity::PLACEHOLDER; Section::ALL.len()];
     for section in Section::ALL {
         let place = layout.card(section);
         let node =
@@ -541,6 +529,7 @@ fn spawn(commands: &mut Commands, screen: Entity, layout: &Layout) -> Parts {
 fn card(commands: &mut Commands, parent: Entity, layout: &Layout, section: Section, dark: bool) -> [Entity; 2] {
     let (words, picture) = match section {
         Section::General => ("General", Icon::Power),
+        Section::Comfort => ("Comfort", Icon::Controller),
         Section::Overlay => ("Overlay", Icon::Pulse),
         Section::Connections => ("Connections", Icon::Link),
     };

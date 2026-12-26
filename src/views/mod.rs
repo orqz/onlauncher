@@ -8,6 +8,7 @@ mod page;
 mod parts;
 mod settings;
 mod shell;
+mod you;
 
 use crate::{
     backdrop::Boot,
@@ -33,26 +34,37 @@ pub enum Screen {
     Deals,
     Add,
     Settings,
+    You,
 }
 
 impl Screen {
-    pub const ALL: [Screen; 7] =
-        [Screen::Library, Screen::Front, Screen::Page, Screen::Search, Screen::Deals, Screen::Add, Screen::Settings];
+    pub const ALL: [Screen; 8] = [
+        Screen::Library,
+        Screen::Front,
+        Screen::Page,
+        Screen::Search,
+        Screen::Deals,
+        Screen::Add,
+        Screen::Settings,
+        Screen::You,
+    ];
 
     pub fn of(app: &App) -> Self {
         match app.tab {
-            Tab::Library | Tab::Search if app.page_open => Screen::Page,
+            Tab::Library | Tab::Search | Tab::You if app.page_open => Screen::Page,
             Tab::Library => Screen::Library,
             Tab::Search => Screen::Search,
             Tab::Deals => Screen::Deals,
             Tab::Add => Screen::Add,
             Tab::Settings => Screen::Settings,
+            Tab::You => Screen::You,
         }
     }
 
-    /// Place in the menu, from top to bottom.
+    /// Place in the menu, from top to bottom. The profile is above it.
     fn order(self) -> i32 {
         match self {
+            Screen::You => -1,
             Screen::Library | Screen::Front | Screen::Page => 0,
             Screen::Search => 1,
             Screen::Deals => 2,
@@ -105,7 +117,7 @@ pub fn plugin(app: &mut bevy::app::App) {
         settings::plugin,
         parts::plugin,
     ))
-    .add_plugins((shell::plugin, launch::plugin))
+    .add_plugins((shell::plugin, launch::plugin, you::plugin))
     .add_systems(Startup, setup)
     .add_systems(Update, (switch, power_on).in_set(Draw));
 }
@@ -161,6 +173,7 @@ fn switch(
             (Screen::Library | Screen::Front, Screen::Search) | (Screen::Search, Screen::Library | Screen::Page) => {
                 Vec2::ZERO
             }
+            (Screen::You, Screen::Page) => Vec2::ZERO,
             _ => Vec2::new(0.0, (screen.order() - current.order()).signum() as f32 * 420.0),
         };
         let feel = Feel::from(16.0);

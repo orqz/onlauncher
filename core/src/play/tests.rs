@@ -19,6 +19,7 @@ fn game(source: Source, launch: LaunchTarget, dir: Option<&str>) -> Game {
         logo: None,
         playtime: None,
         last_played: None,
+        original: None,
     }
 }
 
@@ -256,7 +257,7 @@ fn follows_a_real_program_to_its_heir() {
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let before = Before::now();
     let launch = LaunchTarget::Exe { path: "sh".into(), args: vec![] };
-    let mut session = Session::new(&game(Source::Local, launch, None), command.spawn().unwrap(), before);
+    let mut session = Session::new(&game(Source::Local, launch, None), command.spawn().unwrap(), before, None);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(session.look(), Stage::Running);
     let seen = session.watch.seen.unwrap().1;
@@ -264,4 +265,32 @@ fn follows_a_real_program_to_its_heir() {
     std::thread::sleep(Duration::from_millis(900));
     assert_eq!(session.look(), Stage::Running, "still in the short wait for a restart");
     assert_eq!(session.watch.seen.unwrap().1, seen);
+}
+
+#[test]
+fn finds_minecraft_behind_its_launcher() {
+    let launch = LaunchTarget::Exe { path: "prismlauncher".into(), args: vec!["--launch".into(), "Cubes".into()] };
+    let signs = Signs::of(&game(Source::Minecraft, launch, Some("/home/me/prism/instances/Cubes")), 7);
+    let mut watch = Watch::new(signs, &[]);
+    let launcher = process(7, 1, "prismlauncher|--launch|Cubes");
+    assert_eq!(watch.look(at(9), false, std::slice::from_ref(&launcher)), Stage::Starting);
+    let java =
+        |name: &str| process(9, 7, &format!("java|-Djava.library.path=/home/me/prism/instances/{name}/natives|-cp"));
+    assert_eq!(watch.look(at(20), false, &[java("Cubes 2")]), Stage::Starting);
+    assert_eq!(watch.look(at(30), false, &[launcher.clone(), java("Cubes")]), Stage::Running);
+    assert_eq!(watch.look(at(90), false, &[launcher.clone(), java("Cubes")]), Stage::Running);
+    assert_eq!(watch.look(at(100), false, &[launcher]), Stage::Ended(at(60)));
+}
+
+#[test]
+fn sees_games_that_were_started_elsewhere() {
+    let exe = |path: &str| LaunchTarget::Exe { path: path.into(), args: vec![] };
+    let own = game(Source::Local, exe("/games/Cake.exe"), Some("/games"));
+    assert!(is_among(&own, &[process(5, 1, "Z:\\games\\cake.exe")]));
+    assert!(is_among(&own, &[process(5, 1, "wine|/games/Cake.exe")]));
+    assert!(!is_among(&own, &[process(5, 1, "/games/other"), process(0, 0, "")]));
+    let steam = game(Source::Steam, LaunchTarget::Uri("steam://rungameid/10".into()), Some("/steam/common/Cake"));
+    assert!(!is_among(&steam, &[process(5, 1, "bash")]));
+    #[cfg(target_os = "linux")]
+    assert!(is_among(&steam, &[process(5, 1, "reaper|SteamLaunch|AppId=10")]));
 }

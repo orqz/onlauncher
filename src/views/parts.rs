@@ -24,6 +24,10 @@ impl Cut {
     pub fn new(full: impl Into<String>) -> Self {
         Self { full: full.into(), room: 0.0 }
     }
+
+    pub fn full(&self) -> &str {
+        &self.full
+    }
 }
 
 fn cut(mut texts: Query<(&mut Cut, &mut Text, Ref<TextLayoutInfo>, &ChildOf)>, nodes: Query<&ComputedNode>) {

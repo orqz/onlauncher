@@ -24,7 +24,7 @@ pub struct Recedes;
 
 /// Holds Play, and takes it to the top row.
 #[derive(Component)]
-#[require(Pose)]
+#[require(Pose, Fade)]
 pub struct PlaySpot;
 
 /// The row of buttons after Play.
@@ -216,9 +216,14 @@ fn area(node: &ComputedNode, place: &UiGlobalTransform, unit: f32) -> (Vec2, Vec
 }
 
 pub fn travel(
-    motion: Res<Motion>,
+    mut motion: ResMut<Motion>,
     mut logos: Query<(&ComputedNode, &mut Pose, &ChildOf), (With<GameLogo>, Without<Recedes>, Without<PlaySpot>)>,
-    spot: Option<Single<(&ComputedNode, &mut Pose, &ChildOf), (With<PlaySpot>, Without<Recedes>)>>,
+    spot: Option<
+        Single<
+            (&ComputedNode, &mut Pose, &ChildOf, &mut Fade, &mut Visibility),
+            (With<PlaySpot>, Without<Recedes>, Without<TopTitle>),
+        >,
+    >,
     areas: Query<(&ComputedNode, &UiGlobalTransform)>,
     mut titles: Query<(&ComputedNode, &mut Fade), (With<TopTitle>, Without<Recedes>)>,
     mut away: Query<(&mut Pose, &mut Fade, &mut Visibility), With<Recedes>>,
@@ -257,7 +262,10 @@ pub fn travel(
     }
 
     if let Some(spot) = spot {
-        let (node, mut pose, parent) = spot.into_inner();
+        let (node, mut pose, parent, mut fade, mut visibility) = spot.into_inner();
+        // The list of achievements has its filters there.
+        fade.set_if_neq(Fade(motion.play()));
+        visibility.set_if_neq(if motion.play() == 0.0 { Visibility::Hidden } else { Visibility::Inherited });
         if let Ok((row, place)) = areas.get(parent.parent()) {
             let (center, room) = area(row, place, unit);
             let size = node.size / unit;
@@ -268,6 +276,8 @@ pub fn travel(
             move_to(&mut pose, from, to, small, early(down));
         }
     }
+
+    motion.head = EDGE + head + GAP;
 
     // New words can come in while the rest is away, so this also runs at rest.
     if down == 0.0 && *last == 0.0 {

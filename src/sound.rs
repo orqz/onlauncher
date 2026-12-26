@@ -1,11 +1,12 @@
 //! Interface sounds: which one belongs to what happened, and how often it may be heard.
 mod output;
 mod synth;
+pub mod track;
 
 use crate::state::App;
 use bevy::prelude::*;
 use output::{Output, Play};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cue {
@@ -56,22 +57,36 @@ const LAUNCH: f32 = 20.0;
 pub fn plugin(app: &mut bevy::app::App) {
     // Screenshots are taken without anyone there to listen.
     #[cfg(any(debug_assertions, feature = "measure"))]
-    if std::env::var_os("ONLAUNCHER_SHOTS").is_some() {
-        return;
-    }
-    let mut output = Output::new();
+    let silent = std::env::var_os("ONLAUNCHER_SHOTS").is_some().then(Output::silent);
+    #[cfg(not(any(debug_assertions, feature = "measure")))]
+    let silent = None;
+    let mut output = silent.unwrap_or_else(Output::new);
     // Opened before the first frame, or the opening would have no sound yet.
     output.listen(app.world().get_resource::<App>().is_none_or(|app| app.config.sound.on));
     app.insert_resource(Speaker { output, taste: Taste::default(), greeting: 0.0 })
-        .add_systems(Update, speak.after(crate::receive));
+        .add_systems(Update, speak.after(crate::rumble::follow));
 }
 
 #[derive(Resource)]
-struct Speaker {
+pub struct Speaker {
     output: Output,
     taste: Taste,
     /// Seconds since the opening animation began, until it had its sound.
     greeting: f32,
+}
+
+impl Speaker {
+    /// The track follows the switch and the volume from now on, like everything else.
+    pub fn follow(&self, track: Arc<track::Track>) {
+        self.output.follow(track);
+    }
+}
+
+/// How loud everything is, or None while sound is off.
+pub fn gain(settings: &onlauncher_core::Sound) -> Option<f32> {
+    let volume = if settings.volume.is_finite() { settings.volume.clamp(0.0, 1.0) } else { 0.0 };
+    // Squared, because that is closer to how loudness is heard.
+    (settings.on && volume > 0.0).then_some(volume * volume)
 }
 
 fn speak(time: Res<Time<Real>>, window: Option<Single<&Window>>, mut app: ResMut<App>, mut speaker: ResMut<Speaker>) {
@@ -80,9 +95,8 @@ fn speak(time: Res<Time<Real>>, window: Option<Single<&Window>>, mut app: ResMut
     let speaker = &mut *speaker;
     // There is no window while a game runs.
     let focused = window.is_some_and(|window| window.focused);
-    let settings = &app.config.sound;
-    let volume = if settings.volume.is_finite() { settings.volume.clamp(0.0, 1.0) } else { 0.0 };
-    let wanted = settings.on && volume > 0.0;
+    let volume = gain(&app.config.sound);
+    let wanted = volume.is_some();
     let on = wanted && focused;
     speaker.output.listen(on || (wanted && speaker.greeting < GREETING));
     if speaker.greeting < GREETING {
@@ -96,8 +110,7 @@ fn speak(time: Res<Time<Real>>, window: Option<Single<&Window>>, mut app: ResMut
         speaker.taste.launched = None;
     }
     if let Some(play) = cue.filter(|_| on).and_then(|cue| speaker.taste.pick(cue, time.elapsed())) {
-        // Squared, because that is closer to how loudness is heard.
-        speaker.output.play(Play { gain: play.gain * volume * volume, ..play });
+        speaker.output.play(Play { gain: play.gain * volume.unwrap_or(0.0), ..play });
     }
 }
 

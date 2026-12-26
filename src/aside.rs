@@ -9,11 +9,12 @@ use bevy::{
     winit::{EventLoopProxyWrapper, UpdateMode, WinitSettings, WinitUserEvent},
 };
 use onlauncher_core::{
+    history::{self, Recorder},
     overlay,
     play::{Session, Stage, TOO_SHORT},
 };
 use std::{
-    sync::{Arc, Mutex, Weak, mpsc},
+    sync::{Mutex, mpsc},
     time::Duration,
 };
 
@@ -97,8 +98,6 @@ struct Game {
     /// When the user asked to go back to it, or pressed Play while it was already running.
     resumed: Option<f32>,
     news: Mutex<mpsc::Receiver<Stage>>,
-    /// The thread that follows the game stops when this is gone.
-    _following: Arc<()>,
 }
 
 #[derive(Resource)]
@@ -134,11 +133,15 @@ fn follow(mut aside: ResMut<Aside>, time: Res<Time<Real>>, waker: Res<EventLoopP
     let Some((game, session)) = app.started.take() else { return };
     let (tx, news) = mpsc::channel();
     let resumed = session.was_running().then(|| time.elapsed_secs());
-    let following = Arc::new(());
-    let (still, waker) = (Arc::downgrade(&following), waker.clone());
+    let (waker, played) = (waker.clone(), game.clone());
     std::thread::spawn(move || {
-        let say = |stage| tx.send(stage).is_ok() && waker.send_event(WinitUserEvent::WakeUp).is_ok();
-        watch(session, still, say);
+        let recorder = history::record(&played);
+        watch(session, recorder, |stage| {
+            // Nobody listens any more once another game was started.
+            if tx.send(stage).is_ok() {
+                let _ = waker.send_event(WinitUserEvent::WakeUp);
+            }
+        });
     });
     aside.game = Some(Game {
         id: game.id,
@@ -148,15 +151,22 @@ fn follow(mut aside: ResMut<Aside>, time: Res<Time<Real>>, waker: Res<EventLoopP
         called: false,
         resumed,
         news: Mutex::new(news),
-        _following: following,
     });
 }
 
-fn watch(mut session: Box<Session>, still: Weak<()>, say: impl Fn(Stage) -> bool) {
+/// Goes on until the game ends, also when nobody listens, so that all of it is in the history.
+fn watch(mut session: Box<Session>, mut recorder: Option<Recorder>, say: impl Fn(Stage)) {
     let mut before = None;
-    while still.strong_count() > 0 {
+    loop {
         let stage = session.look();
-        if before != Some(stage) && !say(stage) || stage.is_final() {
+        // The history is read again as soon as the end is known, so it has to be written by then.
+        if let Some(recorder) = &mut recorder {
+            recorder.see(stage);
+        }
+        if before != Some(stage) {
+            say(stage);
+        }
+        if stage.is_final() {
             return;
         }
         before = Some(stage);

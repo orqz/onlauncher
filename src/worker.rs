@@ -7,6 +7,8 @@ use crate::{
 use bevy::prelude::*;
 use onlauncher_core::{
     Deal, Details, Game, Requirement,
+    achievements::Achievements,
+    history::History,
     library::{Peek, owned::Owned},
     meta::{BeatTimes, SharpArt},
     play::Session,
@@ -24,6 +26,7 @@ pub struct Beat {
 
 pub enum Msg {
     Library(Vec<Game>),
+    History(History),
     /// Games that are not installed, and the number of the question this answers.
     Owned(Owned, u64),
     /// A store was asked to install a game.
@@ -32,12 +35,17 @@ pub enum Msg {
     Offers(String, Result<Vec<Deal>, String>),
     Beat(String, Beat),
     Needs(String, Vec<Requirement>),
+    /// What a game knows about the user's achievements.
+    Achievements(String, Achievements),
+    /// Pictures of achievements, by address. None could not be fetched.
+    Pictures(Vec<(String, Option<PathBuf>)>),
     Deals(Result<Vec<Deal>, String>),
     /// Metacritic score and share of good reviews of a game on sale, by Steam id.
     Scores(u32, (Option<u32>, Option<u32>)),
     /// What is in a folder, or None if it can't be opened.
     Folder(PathBuf, Option<Vec<Entry>>),
     Settings(News),
+    Quick(crate::quick::News),
     /// A game, and what is needed to follow it.
     Launched(Game, Result<Box<Session>, String>),
     /// The art of a Steam game that a friend plays.

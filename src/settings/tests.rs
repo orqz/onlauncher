@@ -25,7 +25,7 @@ const BEAT: Item = Item::Service(Service::Beat);
 #[test]
 fn the_focus_goes_from_the_menu_to_the_panel_and_back() {
     let mut app = settings(Section::General);
-    go(&mut app, &[Action::Down, Action::Right]);
+    go(&mut app, &[Action::Down, Action::Down, Action::Right]);
     assert_eq!((app.settings.section, app.settings.inside, app.settings.item()), (Section::Overlay, true, Item::Show));
     go(&mut app, &[Action::Left]);
     assert!(!app.settings.inside && !app.menu);
@@ -124,7 +124,7 @@ fn a_key_is_asked_for_one_value_at_a_time() {
     assert!(!app.filling());
     assert_eq!(app.config.steam_api_key.as_ref().map(Secret::reveal), Some("not-a-key"));
     assert_eq!(app.config.steam_profile.as_deref(), Some("someone"));
-    assert_eq!(app.settings.jobs, [Job::Check(Service::Steam)]);
+    assert_eq!(app.settings.jobs, [Job::Check(Service::Steam), Job::Rescan]);
     assert!(!format!("{:?}", app.config).contains("not-a-key"));
 }
 
@@ -154,7 +154,9 @@ fn a_key_can_be_removed() {
     app.config.steam_profile = Some("someone".into());
     go(&mut app, &[Action::Right, Action::Accept, Action::Back, Action::Accept, Action::Right, Action::Accept]);
     assert!(app.config.steam_api_key.is_none() && app.config.steam_profile.is_none());
-    assert!(app.settings.jobs.is_empty() && app.settings.inside);
+    // Without a key, the games it told of have to go.
+    assert_eq!(app.settings.jobs, [Job::Rescan]);
+    assert!(app.settings.inside);
 }
 
 #[test]
@@ -178,4 +180,15 @@ fn leaving_the_screen_forgets_what_was_typed() {
     app.fill_in("half");
     go(&mut app, &[Action::Open(Tab::Library), Action::Open(Tab::Settings)]);
     assert!(app.settings.field.is_none() && !app.settings.inside);
+}
+
+#[test]
+fn comfort_changes_at_once() {
+    let mut app = settings(Section::Comfort);
+    go(&mut app, &[Action::Right, Action::Accept, Action::Down, Action::Accept, Action::Down, Action::Left]);
+    let comfort = &app.config.comfort;
+    assert_eq!((comfort.swap, comfort.rumble, comfort.clock), (true, false, Clock::Hours12));
+    go(&mut app, &[Action::Right, Action::Right]);
+    assert_eq!(app.config.comfort.clock, Clock::Hours24);
+    assert!(app.settings.unsaved.is_some() && app.settings.inside);
 }

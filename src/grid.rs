@@ -333,7 +333,8 @@ impl App {
                 }
             }
             (Action::Accept, Part::Keys) => self.press_key(),
-            (Action::Shelf, _) if searching => self.unspell(),
+            (Action::Shelf, Part::Keys) => self.unspell(),
+            (Action::Trailer, Part::Keys) => self.spell(" "),
 
             (Action::Accept, Part::Hint) => {
                 self.open_tab(Tab::Settings, worker);
@@ -394,6 +395,7 @@ mod tests {
             logo: None,
             playtime: None,
             last_played: None,
+            original: None,
         }
     }
 

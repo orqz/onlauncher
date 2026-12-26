@@ -1,4 +1,5 @@
 //! How things move: an even clock, springs, and a view that scrolls.
+use crate::rest::Rest;
 use bevy::{
     prelude::*,
     time::{TimeSystems, TimeUpdateStrategy},
@@ -154,10 +155,29 @@ pub struct Pace {
     measured: f64,
     told: f64,
     recent: VecDeque<f64>,
+    /// Time that was left out for animations.
+    skipped: f64,
 }
 
 impl Pace {
+    /// The step after a rest, which says nothing about the usual rate. What input sets in motion starts with a step of
+    /// normal size.
+    fn after_rest(&mut self, now: f64, woken: bool) -> f64 {
+        let mut due = now - self.skipped - self.told;
+        if woken && !self.recent.is_empty() {
+            let mut sorted: Vec<_> = self.recent.iter().copied().collect();
+            sorted.sort_by(f64::total_cmp);
+            let usual = sorted[sorted.len() / 2];
+            self.skipped += (due - usual).max(0.0);
+            due = due.min(usual);
+        }
+        self.told += due.max(0.0);
+        self.measured = now - self.skipped;
+        self.told
+    }
+
     fn next(&mut self, now: f64) -> f64 {
+        let now = now - self.skipped;
         const FRAMES: usize = 31;
         self.recent.push_back(now - self.measured);
         self.measured = now;
@@ -184,9 +204,18 @@ impl Pace {
     }
 }
 
-pub fn keep_pace(mut strategy: ResMut<TimeUpdateStrategy>, mut pace: Local<Pace>, mut start: Local<Option<Instant>>) {
+pub fn keep_pace(
+    rest: Option<Res<Rest>>,
+    mut strategy: ResMut<TimeUpdateStrategy>,
+    mut pace: Local<Pace>,
+    mut start: Local<Option<Instant>>,
+) {
     let start = *start.get_or_insert_with(Instant::now);
-    let told = pace.next(start.elapsed().as_secs_f64());
+    let now = start.elapsed().as_secs_f64();
+    let told = match rest.filter(|rest| rest.is_quiet()) {
+        Some(rest) => pace.after_rest(now, rest.is_woken()),
+        None => pace.next(now),
+    };
     *strategy = TimeUpdateStrategy::ManualInstant(start + Duration::from_secs_f64(told));
 }
 
@@ -257,6 +286,27 @@ mod tests {
         let steps = steps(frame, 0.05, 300);
         assert!((steps[299] / frame - 2.0).abs() < 0.05);
         assert!((steps[300] / frame - 1.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_rest_ends_with_a_step_of_normal_size() {
+        let frame = 1.0 / 180.0;
+        let mut pace = Pace::default();
+        let mut now = 0.0;
+        let mut step = |pace: &mut Pace, by: f64, rested: Option<bool>| {
+            now += by;
+            let before = pace.told;
+            let told = match rested {
+                Some(woken) => pace.after_rest(now, woken),
+                None => pace.next(now),
+            };
+            (told - before) / by
+        };
+        (0..100).for_each(|_| _ = step(&mut pace, frame, None));
+        // The art drifts on at its own speed.
+        assert!((0..20).all(|_| (step(&mut pace, 1.0 / 30.0, Some(false)) - 1.0).abs() < 0.05));
+        assert!((step(&mut pace, 0.02, Some(true)) * 0.02 / frame - 1.0).abs() < 0.05);
+        assert!((0..100).all(|_| (step(&mut pace, frame, None) - 1.0).abs() < 0.05));
     }
 
     #[test]

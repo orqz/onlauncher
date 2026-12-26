@@ -7,6 +7,7 @@ use crate::{
 use bevy::platform::collections::HashSet;
 use onlauncher_core::{
     Game,
+    history::History,
     library::{
         self,
         owned::{self, OwnedGame},
@@ -39,12 +40,13 @@ impl App {
         worker.keep_running(move || {
             step += 1;
             match step {
-                1 => {
+                1 => Some(Msg::History(History::load())),
+                2 => {
                     games = library::scan(&config);
                     Some(Msg::Library(games.clone()))
                 }
-                2 => Some(Msg::Owned(owned::saved(&config, &games), number)),
-                3 => Some(Msg::Owned(owned::refresh(&config, &games, false), number)),
+                3 => Some(Msg::Owned(owned::saved(&config, &games), number)),
+                4 => Some(Msg::Owned(owned::refresh(&config, &games, false), number)),
                 _ => None,
             }
         });
@@ -72,8 +74,10 @@ impl App {
         drop(known);
         self.installed = self.games.len();
         self.games.append(&mut owned);
+        self.history.fill(&mut self.games);
         self.list(home);
         self.fill_grid(grid);
+        self.fill_you();
     }
 
     /// The selected game is not installed yet, so its main button installs it.

@@ -13,6 +13,8 @@ pub fn plugin(app: &mut bevy::app::App) {
 pub enum Fit {
     /// Fills the node and cuts off the rest. The number is the node's width divided by its height.
     Cover(f32),
+    /// The middle of a picture as a square, and how much of its height that is. For pictures with a border.
+    Middle(f32),
     /// As large as possible within this many units, and never cut. It sets the size of the node.
     Within(Vec2),
 }
@@ -91,6 +93,10 @@ fn load(
             image.image = handle;
             match picture.fit {
                 Fit::Cover(shape) => image.rect = Some(crop(size, shape)),
+                Fit::Middle(part) => {
+                    let side = Vec2::splat(size.min_element() * part);
+                    image.rect = Some(Rect::from_center_size(size / 2.0, side));
+                }
                 Fit::Within(room) => {
                     let size = size * (room / size).min_element();
                     (node.width, node.height) = (px(size.x), px(size.y));
@@ -104,7 +110,7 @@ fn load(
 }
 
 /// The largest part of a picture, cut from its middle, that has the wanted shape.
-fn crop(size: Vec2, shape: f32) -> Rect {
+pub fn crop(size: Vec2, shape: f32) -> Rect {
     let part = Vec2::new(size.x.min(size.y * shape), size.y.min(size.x / shape));
     Rect::from_center_size(size / 2.0, part)
 }

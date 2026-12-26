@@ -41,6 +41,11 @@ impl Flow {
         }
     }
 
+    /// For a part that takes the place of another one and is seen at once.
+    pub fn here() -> Self {
+        Self { seen: Spring::rest(1.0), ..Self::arrive(0, Vec2::ZERO) }
+    }
+
     /// The node is despawned once it can't be seen any more.
     pub fn leave(&mut self, order: usize, to: Vec2) {
         // What never showed has no place to leave from.

@@ -4354,6 +4354,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "cpal",
+ "gilrs",
  "image",
  "libc",
  "onlauncher-core",
@@ -4365,12 +4366,14 @@ dependencies = [
 name = "onlauncher-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
  "sysinfo",
  "ureq",
  "windows-registry",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

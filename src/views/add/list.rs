@@ -8,7 +8,7 @@ use super::{
     words::{self, Item},
 };
 use crate::{
-    backdrop::{Glass, PANES, Pane, Stage},
+    backdrop::{Glass, Pane, Stage, YOUR_PANE as PANES},
     input::Click,
     motion::{Feel, Spring, Still, snap, stretch},
     parts::{Covered, Fade, Flow, Paint, Pose, Press, at, filling, icon, label, plate, tag},
@@ -234,7 +234,6 @@ pub fn update(
     let current = memory.sheets.len().saturating_sub(1);
     let here = slide.seen();
     let top = layout.top + slide.place().y;
-    stage.panes = default();
     for (at, sheet) in memory.sheets.iter_mut().enumerate() {
         let (goal, feel) = if sheet.leaving.is_some() { (0.0, Feel::from(26.0)) } else { (1.0, Feel::from(16.0)) };
         sheet.seen.follow(goal, feel, dt);

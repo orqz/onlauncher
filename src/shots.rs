@@ -11,13 +11,20 @@
 //! says what is wrong, `plays:Theo:Megabonk` starts a game, `away:Theo` and `gone:Theo` change where somebody is.
 //! `hours` and `needs` make up how long the selected game takes and what is missing to play it.
 //! `mouse:x:y` moves the mouse to a pixel, `press` and `release` are its left button.
+//! `trailer` plays the one of the open page, silently and never in a browser. `trailer:broken` acts as if it failed.
 //! `type:abc` also types into the open field. `pretend:works`, `refused`, `offline` or `startup` shows settings that
 //! would need a real key or change this computer.
+//! `played` makes up what was played lately, with ratings, notes and shelves, and `played:new` only one evening.
+//! `you` opens those hours, `filter:3` changes to a shelf, and `day:4` lists the games of a day.
+//! `achieved:240:/dir` makes up so many achievements with the pictures in a folder. `achieved:private`, `offline`,
+//! `refused`, `nokey`, `none` and `loading` show the other states. `rated:9` gives half stars, `noted:words` writes a
+//! note, `sessions:31` makes them up, and `star:7` clicks half a star, and
+//! `spot:all`, `latest`, `rarest`, `rating`, `note` or `help` presses that part of the third page.
 //! `ONLAUNCHER_GAMES` can name a JSON file with games to show in place of the real library.
 use crate::{
     frames::Case,
     friends::{Friend, Friends, Playing, Status},
-    state::{Action, App, Strip, Tab},
+    state::{Action, App, Spot, Strip, Tab},
     worker::{Beat, Msg, Worker},
 };
 use bevy::{
@@ -32,11 +39,17 @@ use bevy::{
     window::WindowEvent,
 };
 use onlauncher_core::{
-    Game, LaunchTarget, Requirement,
+    Game, LaunchTarget, Rating, Requirement, Shelf,
+    achievements::{Achievement, Achievements},
+    history::{self, History, Part, PlaySession},
     library::owned::{Owned, OwnedGame},
     meta::BeatTimes,
 };
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::VecDeque,
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 #[derive(Resource)]
 struct Script {
@@ -122,6 +135,10 @@ fn step(
         return;
     };
     let (name, value) = step.split_once(':').unwrap_or((&step, ""));
+    let (value, after) = match name {
+        "page" | "filter" | "key" | "day" | "star" | "spot" => value.split_once(':').unwrap_or((value, "")),
+        _ => (value, value),
+    };
     // Long enough for a screenshot to be written, or for the interface to settle.
     script.wait = 0.4;
     let mut scroll = |unit, y| {
@@ -175,6 +192,7 @@ fn step(
             return scroll(unit, value.parse().unwrap_or(-1.0));
         }
         "say" => return app.say(value),
+        "pad" => return app.gamepad = value != "off",
         // Made-up deals from a JSON file, or none at all.
         "sale" => {
             let deals = std::fs::read(value).ok().and_then(|b| serde_json::from_slice(&b).ok());
@@ -204,6 +222,20 @@ fn step(
             let Some(id) = app.game().map(|game| game.id.clone()) else { return };
             return app.receive(if name == "hours" { hours(id) } else { needs(id) });
         }
+        "achieved" => {
+            script.wait = 0.0;
+            return achieved(&mut app, value);
+        }
+        "rated" | "noted" | "sessions" => {
+            let Some(id) = app.game().map(|game| game.id.clone()) else { return };
+            match name {
+                "rated" => app.config.rate(&id, Rating::from_halves(value.parse().unwrap_or(9))),
+                "noted" => app.config.write_note(&id, value),
+                _ => app.receive(Msg::History(played(&id, value.parse().unwrap_or(31)))),
+            }
+            script.wait = 0.0;
+            return app.touch();
+        }
         "owned" => return own(&mut app, value.parse().unwrap_or(100)),
         "few" => {
             let games = app.games.iter().take(value.parse().unwrap_or(6)).cloned().collect();
@@ -230,6 +262,21 @@ fn step(
             script.wait = 0.1;
             return;
         }
+        "trailer" => {
+            let known = app.game().and_then(|game| app.detail(game)?.trailer.clone()).is_some();
+            if !app.page_open || !known || onlauncher_core::meta::trailer::ffmpeg().is_none() {
+                return error!("There is no trailer to play here");
+            }
+            if app.trailer.is_none() {
+                app.act(Action::Trailer, &worker);
+            }
+            if value == "broken" {
+                app.trailer_failed("a script said so");
+            }
+            script.wait = value.parse().unwrap_or(0.0);
+            return;
+        }
+        "played" => return lately(&mut app, value == "new"),
         "pretend" => return app.pretend(value),
         "left" => Action::Left,
         "right" => Action::Right,
@@ -243,9 +290,22 @@ fn step(
         "back" => Action::Back,
         "view" => Action::PickOn(Strip::Screenshots, value.parse().unwrap_or(0)),
         "menu" => Action::Menu,
+        "star" => Action::Yours(Spot::Star(value.parse().unwrap_or(7))),
+        // Unlike `accept` this can never open a browser or start a game.
+        "spot" => Action::Yours(match value.split(':').next().unwrap_or("") {
+            "latest" => Spot::Latest,
+            "rarest" => Spot::Rarest,
+            "rating" => Spot::Rating,
+            "note" => Spot::Note,
+            "help" => Spot::Help,
+            _ => Spot::All,
+        }),
+        "shelf" => Action::Shelf,
         "all" => Action::AllGames,
         "panel" => Action::Friends,
         "page" => Action::PageStep(value.parse().unwrap_or(1)),
+        "you" => Action::You,
+        "day" => Action::Day(value.parse().unwrap_or(0)),
         "games" => Action::Open(Tab::Search),
         "search" => Action::Search,
         "filter" => Action::Filter(value.parse().unwrap_or(0)),
@@ -256,10 +316,8 @@ fn step(
         "add" => Action::Open(Tab::Add),
         _ => return error!("Unknown step {step}"),
     };
-    // `right:0.05` moves on sooner, to catch animations half way.
-    if !["page", "filter", "key"].contains(&name) {
-        script.wait = value.parse().unwrap_or(script.wait);
-    }
+    // `right:0.05` moves on sooner, to catch animations half way, and so does `filter:2:0.05`.
+    script.wait = after.parse().unwrap_or(script.wait);
     app.act(action, &worker);
 }
 
@@ -280,6 +338,120 @@ fn own(app: &mut App, count: usize) {
     owned.games.sort_by_key(|owned| owned.game.title.to_lowercase());
     let number = app.stores.asked;
     app.receive(Msg::Owned(owned, number));
+}
+
+/// Made-up sessions of the last three months, and what the user thinks of some games. `new` is only this evening.
+fn lately(app: &mut App, new: bool) {
+    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let ids: Vec<_> = app.games.iter().map(|game| (game.id.clone(), game.title.clone())).collect();
+    let count = ids.len().max(1);
+    let session = |ago: u64, which: usize, minutes: u64| {
+        let (id, title) = ids.get(which % count).cloned().unwrap_or_default();
+        let start = today - ago * 86_400 - minutes * 60;
+        PlaySession { id, title, parts: vec![history::Part { start, seconds: minutes * 60 }] }
+    };
+    let sessions: Vec<_> = match new {
+        true => vec![session(0, 0, 100)],
+        // Every third or so day without any, and one game more often than the others.
+        false => (0..95)
+            .filter(|day| day * 7 % 10 > 2)
+            .flat_map(|day| {
+                let other = 1 + (day * 5 % 4) as usize;
+                [session(day, 4, 30 + day * 37 % 95), session(day, other, 20 + day * 53 % 130)]
+            })
+            .collect(),
+    };
+    app.receive(Msg::History(History::of(sessions)));
+    let games = app.games.clone();
+    app.receive(Msg::Library(games));
+    if new {
+        return;
+    }
+    let thoughts = [
+        (1, 10, 14, "Best one I played this year."),
+        (2, 9, 84, ""),
+        (3, 7, 188, "Good with friends"),
+        (5, 8, 420, ""),
+    ];
+    for (at, halves, ago, note) in thoughts {
+        let Some((id, _)) = ids.get(at) else { continue };
+        app.config.put_on(id, Shelf::Finished, today - ago * 86_400);
+        app.config.rate(id, Rating::from_halves(halves));
+        app.config.write_note(id, note);
+    }
+    for (at, shelf) in [(4, Shelf::Playing), (6, Shelf::Backlog), (7, Shelf::Backlog)] {
+        if let Some((id, _)) = ids.get(at) {
+            app.config.put_on(id, shelf, today);
+        }
+    }
+    app.fill_you();
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// Made-up achievements of the selected game, or what is said without any.
+fn achieved(app: &mut App, value: &str) {
+    let Some(id) = app.game().map(|game| game.id.clone()) else { return };
+    let answer = match value {
+        "loading" => {
+            app.page.yours.forget(&id);
+            return app.touch();
+        }
+        "nokey" => Achievements::NotSetUp,
+        "private" => Achievements::Private,
+        "none" => Achievements::None,
+        "refused" => Achievements::Refused("Steam does not accept your key any more.".into()),
+        "offline" => Achievements::Unavailable("Could not reach Steam. Check your internet connection.".into()),
+        _ => {
+            let (count, folder) = value.split_once(':').unwrap_or((value, ""));
+            Achievements::Known(made_up(app, count.parse().unwrap_or(240), Path::new(folder)))
+        }
+    };
+    app.receive(Msg::Achievements(id, answer));
+}
+
+fn made_up(app: &mut App, count: usize, folder: &Path) -> Vec<Achievement> {
+    let list = std::fs::read(folder.join("ach.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let list: Vec<[String; 4]> =
+        list.unwrap_or_else(|| vec![["m0.jpg", "Ghost", "Survive for 60s", "95.8"].map(String::from)]);
+    let unlocked = count * 2 / 5;
+    let mut all: Vec<_> = (0..count)
+        .map(|at| {
+            let [file, name, about, share] = &list[at % list.len()];
+            let unlocked = at < unlocked;
+            // Steam has a grey picture for those that are locked.
+            let file = if unlocked { file.clone() } else { file.replacen('m', "g", 1) };
+            let round = (at / list.len()) as f32;
+            Achievement {
+                name: if round > 0.0 { format!("{name} {}", round + 1.0) } else { name.clone() },
+                description: about.clone(),
+                icon: folder.join(file).display().to_string(),
+                hidden: at % 9 == 8,
+                unlocked,
+                when: unlocked.then(|| now() - at as u64 * 130_000),
+                share: Some(share.parse::<f32>().unwrap_or(50.0) * 0.8_f32.powf(round)),
+            }
+        })
+        .collect();
+    all[unlocked..].sort_by(|a, b| b.share.unwrap_or(0.0).total_cmp(&a.share.unwrap_or(0.0)));
+    // They are on this computer already, so nothing is fetched.
+    let pictures = all.iter().map(|one| (one.icon.clone(), Some(one.icon.clone().into()))).collect();
+    app.receive(Msg::Pictures(pictures));
+    all
+}
+
+fn played(id: &str, count: u64) -> History {
+    let hours = [0.6, 1.8, 0.9, 2.4, 1.2, 0.4, 3.7, 1.5, 0.8, 2.1, 1.1, 0.3, 1.9, 1.4];
+    History::of((0..count).map(|at| PlaySession {
+        id: id.into(),
+        title: String::new(),
+        parts: vec![Part {
+            start: now() - (count - at) * 2 * 86_400,
+            seconds: (hours[(at % 14) as usize] * 3600.0) as u64,
+        }],
+    }))
 }
 
 /// Made-up hours for the selected game, since the real ones need keys.

@@ -5,7 +5,7 @@ use super::*;
 use std::sync::{Arc, Condvar, MutexGuard, mpsc};
 use std::time::Instant;
 
-const BROWSE: &str = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/";
+pub(super) const BROWSE: &str = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/";
 const ASSETS: &str = "https://shared.steamstatic.com/store_item_assets";
 
 /// Only this many games around the selection are ever fetched.
@@ -93,6 +93,13 @@ pub fn steam_art(appid: u32) -> SharpArt {
     let art = SharpArt { cover: found.next().flatten(), hero: found.next().flatten(), logo: None };
     [&art.cover, &art.hero].into_iter().flatten().for_each(|path| touch(path));
     art
+}
+
+/// The web address of a Steam game's cover, once it is certain that there is a picture. Blocking.
+pub(super) fn public_cover(appid: u32) -> Option<String> {
+    // The normal size is plenty, and it is there more often than the sharp one.
+    let urls = addresses(&[appid]).remove(&appid)?.cover;
+    urls.into_iter().rev().find(|url| image(&dir(), url).is_some())
 }
 
 #[derive(Default)]

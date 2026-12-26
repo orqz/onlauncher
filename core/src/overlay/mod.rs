@@ -10,11 +10,12 @@
 //!   is registered for just the game being started; see `layer.c`.
 //!
 //! Games with anti-cheat are left alone, and so is everything not started here.
-mod anticheat;
+pub(crate) mod anticheat;
 mod hud;
 
 use crate::emulators::Invocation;
 use crate::emulators::host::{Host, Os, name_of};
+use crate::library;
 use crate::model::*;
 use anticheat::Verdict;
 pub use hud::HOTKEY;
@@ -47,7 +48,7 @@ pub fn status(game: &Game, config: &Config) -> Status {
 
 fn status_on(game: &Game, config: &Config, host: &Host, check: fn(&Game) -> Verdict) -> Status {
     let no = |reason: &str| Status::Not(reason.into());
-    if !config.overlay.on {
+    if !wanted(game, config) {
         return Status::Off;
     }
     if let Err(reason) = available_on(host) {
@@ -67,6 +68,7 @@ fn status_on(game: &Game, config: &Config, host: &Host, check: fn(&Game) -> Verd
             }
             Status::ReadyForVulkan
         }
+        _ if library::way(game) == library::Way::Store => return no("The overlay does not work with this launcher."),
         _ => Status::Ready,
     };
     match check(game) {
@@ -74,6 +76,11 @@ fn status_on(game: &Game, config: &Config, host: &Host, check: fn(&Game) -> Verd
         Verdict::Protected(name) => Status::Not(format!("The overlay stays out of this game because it uses {name}.")),
         Verdict::Unknown => no("The overlay stays out of this game because it could not be checked for anti-cheat."),
     }
+}
+
+/// The choice for this game, or else for all games.
+fn wanted(game: &Game, config: &Config) -> bool {
+    config.starts.get(&game.id).and_then(|start| start.overlay).unwrap_or(config.overlay.on)
 }
 
 /// Whether this computer can show the overlay at all, and if not, why.
@@ -113,18 +120,27 @@ pub fn forget() -> io::Result<()> {
 }
 
 /// Gets the overlay ready for a game about to start. Returns the settings file when the program
-/// has to be told about it. Whatever goes wrong here, the game still starts.
-pub(crate) fn prepare(game: &Game, config: &Config, host: &Host, start: &mut Invocation) -> Option<PathBuf> {
+/// has to be told about it. Whatever goes wrong here, the game still starts. Gamescope brings its own
+/// overlay, so with `in_gamescope` the program itself stays as it is.
+pub(crate) fn prepare(
+    game: &Game,
+    config: &Config,
+    host: &Host,
+    start: &mut Invocation,
+    in_gamescope: bool,
+) -> Option<PathBuf> {
     let _ = forget();
     if !matches!(status_on(game, config, host, anticheat::check), Status::Ready | Status::ReadyForVulkan) {
         return None;
     }
-    write_settings(&config.overlay).ok()?;
+    write_settings(&Overlay { on: true, ..config.overlay.clone() }).ok()?;
     if let Some((variable, value)) = marker(game) {
         let _ = enter(&layer_dir(), &folder(), variable, value);
         return None;
     }
-    wrap(start, host)?;
+    if !in_gamescope {
+        wrap(start, host)?;
+    }
     Some(settings_file())
 }
 
@@ -269,6 +285,7 @@ mod tests {
             logo: None,
             playtime: None,
             last_played: None,
+            original: None,
         }
     }
 

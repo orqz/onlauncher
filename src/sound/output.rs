@@ -1,5 +1,8 @@
 //! Mixes sounds and hands them to the system's default output.
-use super::{Cue, synth};
+use super::{
+    Cue, synth,
+    track::{Tape, Track},
+};
 use cpal::{
     BufferSize, FromSample, I24, SampleFormat, SizedSample, Stream, StreamConfig, StreamError, SupportedBufferSize,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -28,6 +31,7 @@ pub struct Play {
 
 enum Order {
     Play(Play, Instant),
+    Track(Arc<Track>),
     Hush,
 }
 
@@ -55,6 +59,40 @@ impl Output {
             bevy::log::warn!("No sound: {error}");
         }
         Self { orders, control, listening: false }
+    }
+
+    /// Goes through the same motions without an audio device, for screenshots and measurements.
+    #[cfg(any(debug_assertions, feature = "measure"))]
+    pub fn silent() -> Self {
+        const RATE: u32 = 48_000;
+        let (orders, inbox) = mpsc::sync_channel(32);
+        let (control, controls) = mpsc::channel();
+        thread::spawn(move || {
+            let mut mixer = Mixer::new();
+            let (mut listening, begun, mut done) = (false, Instant::now(), 0);
+            loop {
+                match controls.try_recv() {
+                    Ok(Control::Listen(on)) => listening = on,
+                    Err(mpsc::TryRecvError::Disconnected) => return,
+                    _ => {}
+                }
+                let due = begun.elapsed().as_millis() as u64 * u64::from(RATE) / 1000;
+                while done + u64::from(BUFFER) <= due {
+                    done += u64::from(BUFFER);
+                    if listening {
+                        mixer.obey(&inbox);
+                        (0..BUFFER).for_each(|_| _ = mixer.next(RATE as f32));
+                    }
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        Self { orders, control, listening: false }
+    }
+
+    /// Plays along with something that is on screen, until the track ends.
+    pub fn follow(&self, track: Arc<Track>) {
+        let _ = self.orders.try_send(Order::Track(track));
     }
 
     pub fn play(&self, play: Play) {
@@ -142,13 +180,7 @@ fn build<T: SizedSample + FromSample<f32>>(
             // Only one stream exists at a time, so this never has to wait.
             let Ok(mut shared) = mixer.lock() else { return out.fill(T::EQUILIBRIUM) };
             let (mixer, orders) = &mut *shared;
-            for order in orders.try_iter() {
-                match order {
-                    Order::Play(play, since) if since.elapsed() < LATE => mixer.play(play),
-                    Order::Play(..) => {}
-                    Order::Hush => mixer.hush(),
-                }
-            }
+            mixer.obey(orders);
             for frame in out.chunks_mut(channels) {
                 let [left, right] = mixer.next(rate);
                 match frame {
@@ -184,11 +216,36 @@ pub struct Mixer {
     /// Goes from 1 to 0 while everything fades out.
     fade: f32,
     hushed: bool,
+    tape: Option<Tape>,
 }
 
 impl Mixer {
     pub fn new() -> Self {
-        Self { sounds: Cue::ALL.map(synth::make).into(), voices: Vec::with_capacity(VOICES), fade: 1.0, hushed: false }
+        Self {
+            sounds: Cue::ALL.map(synth::make).into(),
+            voices: Vec::with_capacity(VOICES),
+            fade: 1.0,
+            hushed: false,
+            tape: None,
+        }
+    }
+
+    /// Does what came in since the last buffer.
+    fn obey(&mut self, orders: &mpsc::Receiver<Order>) {
+        for order in orders.try_iter() {
+            match order {
+                Order::Play(play, since) if since.elapsed() < LATE => self.play(play),
+                Order::Play(..) => {}
+                Order::Track(track) => self.tape = Some(Tape::new(track)),
+                Order::Hush => self.hush(),
+            }
+        }
+        if let Some(tape) = &mut self.tape {
+            tape.catch_up();
+            if tape.is_over() {
+                self.tape = None;
+            }
+        }
     }
 
     pub fn play(&mut self, play: Play) {
@@ -234,7 +291,9 @@ impl Mixer {
         if self.hushed {
             self.fade = (self.fade - 1.0 / (FADE * rate)).max(0.0);
         }
-        mix.map(|value| limit(value * self.fade * self.fade))
+        // A track is as loud as it was made and stops by itself, so it needs neither the limit nor the fade.
+        let tape = self.tape.as_mut().map_or([0.0; 2], |tape| tape.next(rate));
+        [0, 1].map(|side| (limit(mix[side] * self.fade * self.fade) + tape[side]).clamp(-1.0, 1.0))
     }
 }
 

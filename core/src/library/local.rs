@@ -34,6 +34,7 @@ pub(super) fn game(path: &Path, host: &Host) -> Option<Game> {
         logo: None,
         playtime: None,
         last_played: None,
+        original: None,
     })
 }
 
@@ -206,14 +207,26 @@ fn split_words(word: &str) -> String {
     text
 }
 
+/// A value from the main part of a Linux `.desktop` file.
+pub(super) fn desktop_value(text: &str, key: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "[Desktop Entry]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim() == key)
+        .map(|(_, value)| value.trim().to_owned())
+}
+
 /// The parts of a Linux `.desktop` file that matter for starting it.
 #[derive(Debug, PartialEq)]
-struct Shortcut {
-    name: String,
-    program: PathBuf,
-    args: Vec<String>,
+pub(super) struct Shortcut {
+    pub name: String,
+    pub program: PathBuf,
+    pub args: Vec<String>,
     /// The folder to start in.
-    dir: Option<PathBuf>,
+    pub dir: Option<PathBuf>,
 }
 
 impl Shortcut {
@@ -221,17 +234,8 @@ impl Shortcut {
         Self::parse(&std::fs::read_to_string(path).ok()?)
     }
 
-    fn parse(text: &str) -> Option<Self> {
-        let entry = || {
-            text.lines()
-                .map(str::trim)
-                .skip_while(|l| *l != "[Desktop Entry]")
-                .skip(1)
-                .take_while(|l| !l.starts_with('['))
-        };
-        let value = |key: &str| {
-            entry().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim().to_owned())
-        };
+    pub fn parse(text: &str) -> Option<Self> {
+        let value = |key: &str| desktop_value(text, key);
         if value("Type").is_some_and(|t| t != "Application") {
             return None;
         }

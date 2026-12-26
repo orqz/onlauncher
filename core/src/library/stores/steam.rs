@@ -2,6 +2,7 @@
 use super::registry::{self, Hive};
 use super::vdf::{self, Value};
 use super::{appinfo, env_dir, home, is_extra, pc_game};
+use crate::library::facts::Facts;
 use crate::model::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -26,6 +27,12 @@ pub fn scan() -> Vec<Game> {
 /// Whether Steam's data on the game mentions anti-cheat. None when there is no data.
 pub fn mentions_anticheat(appid: u32) -> Option<bool> {
     install_dirs().iter().find_map(|dir| appinfo::mentions_anticheat(&dir.join("appcache"), appid))
+}
+
+/// What Steam's data says about each game in `wanted`, as far as Steam has seen them.
+pub fn facts(wanted: &HashSet<u32>) -> HashMap<u32, Facts> {
+    let installs: BTreeSet<_> = install_dirs().iter().filter_map(|dir| dir.canonicalize().ok()).collect();
+    installs.iter().flat_map(|dir| appinfo::facts(&dir.join("appcache"), wanted)).collect()
 }
 
 fn install_dirs() -> Vec<PathBuf> {
@@ -53,11 +60,23 @@ fn install_dirs() -> Vec<PathBuf> {
     }
 }
 
+/// Bytes on disk by game id, as Steam counts them.
+pub fn sizes() -> HashMap<String, u64> {
+    let installs: BTreeSet<_> = install_dirs().iter().filter_map(|dir| dir.canonicalize().ok()).collect();
+    let libraries: BTreeSet<_> = installs.iter().flat_map(|steam| libraries(steam)).collect();
+    libraries
+        .iter()
+        .flat_map(|library| manifests(library))
+        .filter_map(|m| Some((format!("steam:{}", m.appid), m.size?)))
+        .collect()
+}
+
 struct Manifest {
     appid: u32,
     name: String,
     install_dir: PathBuf,
     last_played: Option<u64>,
+    size: Option<u64>,
 }
 
 #[derive(Default)]
@@ -178,6 +197,7 @@ fn manifest(vdf: &Value, steamapps: &Path) -> Option<Manifest> {
         name: app.text("name")?.to_owned(),
         install_dir: steamapps.join("common").join(app.text("installdir")?),
         last_played: timestamp(app, "LastPlayed"),
+        size: app.number("SizeOnDisk").and_then(|size| u64::try_from(size).ok()).filter(|size| *size > 0),
     })
 }
 
@@ -259,6 +279,88 @@ fn shortcuts(account: &Path) -> Vec<Game> {
             Some(game)
         })
         .collect()
+}
+
+// ---- For the page of one game ----
+
+/// An update that Steam has not installed yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Update {
+    /// Still to download, when Steam knows it already.
+    pub bytes: Option<u64>,
+}
+
+/// The update waiting for a game, if there is one.
+pub fn update(appid: u32) -> Option<Update> {
+    waiting(manifest_of(appid)?.get("AppState")?)
+}
+
+fn waiting(app: &Value) -> Option<Update> {
+    const UPDATE_REQUIRED: i64 = 2;
+    let target = app.number("TargetBuildID").filter(|build| *build > 0);
+    let newer = target.is_some_and(|target| app.number("buildid").is_some_and(|build| build != target));
+    if app.number("StateFlags")? & UPDATE_REQUIRED == 0 && !newer {
+        return None;
+    }
+    let number = |key| app.number(key).and_then(|bytes| u64::try_from(bytes).ok()).unwrap_or(0);
+    let left = number("BytesToDownload").saturating_sub(number("BytesDownloaded"));
+    Some(Update { bytes: Some(left).filter(|left| *left > 0) })
+}
+
+/// The add-ons of a game that are installed.
+pub fn installed_extras(appid: u32) -> Vec<u32> {
+    let Some(manifest) = manifest_of(appid) else { return Vec::new() };
+    let depots = manifest.at(&["AppState", "InstalledDepots"]).map(Value::entries).unwrap_or_default();
+    let mut extras: Vec<u32> =
+        depots.iter().filter_map(|(_, depot)| depot.number("dlcappid")?.try_into().ok()).collect();
+    extras.sort_unstable();
+    extras.dedup();
+    extras
+}
+
+fn manifest_of(appid: u32) -> Option<Value> {
+    let name = format!("steamapps/appmanifest_{appid}.acf");
+    all_libraries().iter().find_map(|library| vdf::read(&library.join(&name)))
+}
+
+fn all_libraries() -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let dirs = install_dirs().into_iter().flat_map(|dir| libraries(&dir));
+    dirs.filter(|dir| seen.insert(dir.clone())).collect()
+}
+
+/// Folders that hold Proton versions, from Steam itself and those the user added to it.
+pub fn proton_folders() -> Vec<PathBuf> {
+    let own = install_dirs().into_iter().map(|dir| dir.join("compatibilitytools.d"));
+    let common = all_libraries().into_iter().map(|dir| dir.join("steamapps/common"));
+    own.chain(["/usr/share/steam/compatibilitytools.d".into()]).chain(common).collect()
+}
+
+/// The Windows that Proton made for a game.
+pub fn windows_folder(install_dir: &Path, appid: u32) -> Option<PathBuf> {
+    let steamapps = install_dir.parent()?.parent()?;
+    Some(steamapps.join(format!("compatdata/{appid}/pfx"))).filter(|dir| dir.is_dir())
+}
+
+/// The user's own pictures of a game, taken with Steam. Newest first.
+pub fn screenshots(appid: u32) -> Vec<PathBuf> {
+    let accounts = install_dirs().into_iter().filter_map(|dir| account_dir(&dir.canonicalize().ok()?));
+    let mut seen = HashSet::new();
+    accounts.filter(|dir| seen.insert(dir.clone())).flat_map(|dir| screenshots_in(&dir, appid)).collect()
+}
+
+fn screenshots_in(account: &Path, appid: u32) -> Vec<PathBuf> {
+    const MOST: usize = 500;
+    let entries = fs::read_dir(account.join(format!("760/remote/{appid}/screenshots"))).into_iter().flatten().flatten();
+    let mut pictures: Vec<PathBuf> = entries
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jpg" || ext == "png"))
+        .collect();
+    // Steam names them by date and time.
+    pictures.sort_by(|a, b| b.cmp(a));
+    pictures.truncate(MOST);
+    pictures
 }
 
 /// Art the user picked in Steam.
@@ -421,5 +523,40 @@ mod tests {
         assert_eq!(games[0].launch, LaunchTarget::Uri("steam://install/30".into()));
         assert_eq!((games[0].playtime, &games[0].cover), (Some(5), &Some(cover)));
         assert_eq!(games[0].install_dir, None);
+    }
+
+    #[test]
+    fn sees_updates_that_wait() {
+        let app = |more: &str| {
+            let vdf = vdf::parse(&format!(r#""AppState" {{ "buildid" "5" {more} }}"#)).unwrap();
+            waiting(vdf.get("AppState").unwrap())
+        };
+        assert_eq!(app(r#""StateFlags" "4" "TargetBuildID" "5" "BytesToDownload" "9""#), None);
+        assert_eq!(app(r#""StateFlags" "4" "TargetBuildID" "0""#), None);
+        assert_eq!(app(r#""StateFlags" "6""#), Some(Update { bytes: None }));
+        let half = r#""StateFlags" "4" "TargetBuildID" "6" "BytesToDownload" "9" "BytesDownloaded" "4""#;
+        assert_eq!(app(half), Some(Update { bytes: Some(5) }));
+        assert_eq!(app(""), None);
+    }
+
+    #[test]
+    fn finds_own_screenshots_newest_first() {
+        let account = TempDir::new("steam-screenshots");
+        for name in ["20260101120000_1.jpg", "20260301120000_1.jpg", "notes.txt", "thumbnails/20260301120000_1.jpg"] {
+            account.write(&format!("760/remote/10/screenshots/{name}"), "");
+        }
+        let names: Vec<_> =
+            screenshots_in(&account.0, 10).iter().map(|path| path.file_name().unwrap().to_owned()).collect();
+        assert_eq!(names, ["20260301120000_1.jpg", "20260101120000_1.jpg"]);
+        assert!(screenshots_in(&account.0, 11).is_empty());
+    }
+
+    #[test]
+    fn finds_the_windows_of_a_game() {
+        let steam = TempDir::new("steam-prefix");
+        steam.write("steamapps/compatdata/10/pfx/drive_c/a", "");
+        let game = steam.0.join("steamapps/common/Cake");
+        assert_eq!(windows_folder(&game, 10), Some(steam.0.join("steamapps/compatdata/10/pfx")));
+        assert_eq!(windows_folder(&game, 11), None);
     }
 }

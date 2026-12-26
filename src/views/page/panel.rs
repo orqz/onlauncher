@@ -99,7 +99,7 @@ fn look(app: &App, friends: &Friends) -> Option<Look> {
         return Some(Look::Needs(needs.to_vec()));
     }
     let here = friends.online().filter(|friend| {
-        friend.playing.as_ref().is_some_and(|playing| playing.title.eq_ignore_ascii_case(&game.title))
+        friend.playing.as_ref().is_some_and(|playing| playing.title.eq_ignore_ascii_case(game.original_title()))
     });
     let here: Vec<_> = here.cloned().collect();
     (!here.is_empty()).then_some(Look::Friends(here))

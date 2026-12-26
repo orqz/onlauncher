@@ -16,52 +16,145 @@ use bevy::{
     prelude::*,
     window::{MonitorSelection, WindowMode},
 };
+use onlauncher_core::pad::{Brand, Buttons, Place};
 
 /// Makes a node clickable.
 #[derive(Component)]
 pub struct Click(pub Action);
 
-const PAD: [(GamepadButton, Action); 13] = [
-    (GamepadButton::South, Action::Accept),
-    (GamepadButton::East, Action::Back),
-    (GamepadButton::West, Action::Shelf),
-    (GamepadButton::North, Action::Trailer),
-    (GamepadButton::Start, Action::Play),
-    (GamepadButton::LeftTrigger, Action::TabStep(-1)),
-    (GamepadButton::RightTrigger, Action::TabStep(1)),
-    (GamepadButton::LeftTrigger2, Action::PageStep(-1)),
-    (GamepadButton::RightTrigger2, Action::PageStep(1)),
+/// Buttons of a controller by their place. What each does is in `job`, after the user's own changes.
+const PAD: [(GamepadButton, Place); 10] = [
+    (GamepadButton::South, Place::Bottom),
+    (GamepadButton::East, Place::Right),
+    (GamepadButton::West, Place::Left),
+    (GamepadButton::North, Place::Top),
+    (GamepadButton::LeftTrigger, Place::LeftShoulder),
+    (GamepadButton::RightTrigger, Place::RightShoulder),
+    (GamepadButton::LeftTrigger2, Place::LeftTrigger),
+    (GamepadButton::RightTrigger2, Place::RightTrigger),
+    (GamepadButton::Select, Place::SmallLeft),
+    (GamepadButton::Start, Place::SmallRight),
+];
+
+const CROSS: [(GamepadButton, Action); 4] = [
     (GamepadButton::DPadLeft, Action::Left),
     (GamepadButton::DPadRight, Action::Right),
     (GamepadButton::DPadUp, Action::Up),
     (GamepadButton::DPadDown, Action::Down),
 ];
 
-const KEYS: [(KeyCode, Action); 19] = [
-    (KeyCode::Slash, Action::Search),
-    (KeyCode::Enter, Action::Accept),
-    (KeyCode::Escape, Action::Back),
-    (KeyCode::Backspace, Action::Back),
-    (KeyCode::Space, Action::Play),
-    (KeyCode::KeyX, Action::Shelf),
-    (KeyCode::KeyT, Action::Trailer),
-    (KeyCode::KeyQ, Action::TabStep(-1)),
-    (KeyCode::KeyE, Action::TabStep(1)),
-    (KeyCode::Tab, Action::TabStep(1)),
-    (KeyCode::KeyF, Action::Favourite),
-    (KeyCode::BracketLeft, Action::PageStep(-1)),
-    (KeyCode::BracketRight, Action::PageStep(1)),
-    (KeyCode::PageUp, Action::PageStep(-1)),
-    (KeyCode::PageDown, Action::PageStep(1)),
+/// Keys that stand for a button, also when they are held.
+const KEYS: [(KeyCode, Place); 15] = [
+    (KeyCode::Enter, Place::Bottom),
+    (KeyCode::NumpadEnter, Place::Bottom),
+    (KeyCode::Escape, Place::Right),
+    (KeyCode::Backspace, Place::Right),
+    (KeyCode::KeyX, Place::Left),
+    (KeyCode::KeyY, Place::Top),
+    (KeyCode::KeyT, Place::Top),
+    (KeyCode::KeyQ, Place::LeftShoulder),
+    (KeyCode::KeyE, Place::RightShoulder),
+    (KeyCode::Tab, Place::RightShoulder),
+    (KeyCode::BracketLeft, Place::LeftTrigger),
+    (KeyCode::PageUp, Place::LeftTrigger),
+    (KeyCode::BracketRight, Place::RightTrigger),
+    (KeyCode::PageDown, Place::RightTrigger),
+    (KeyCode::Space, Place::SmallRight),
+];
+
+/// Keys with a job of their own, most of them for what a controller does by holding a button.
+const SHORTCUTS: [(KeyCode, Action); 11] = [
     (KeyCode::ArrowLeft, Action::Left),
     (KeyCode::ArrowRight, Action::Right),
     (KeyCode::ArrowUp, Action::Up),
     (KeyCode::ArrowDown, Action::Down),
+    (KeyCode::Slash, Action::Search),
+    (KeyCode::KeyF, Action::Favourite),
+    (KeyCode::KeyM, Action::Quick),
+    (KeyCode::KeyO, Action::Options),
+    (KeyCode::KeyL, Action::PutOn),
+    (KeyCode::KeyP, Action::Picker),
+    (KeyCode::F1, Action::Help),
 ];
 
+/// What a button does when it is pressed.
+fn job(place: Place) -> Action {
+    match place {
+        Place::Bottom => Action::Accept,
+        Place::Right => Action::Back,
+        Place::Left => Action::Shelf,
+        Place::Top => Action::Trailer,
+        Place::LeftShoulder => Action::TabStep(-1),
+        Place::RightShoulder => Action::TabStep(1),
+        Place::LeftTrigger => Action::PageStep(-1),
+        Place::RightTrigger => Action::PageStep(1),
+        Place::SmallLeft => Action::View,
+        Place::SmallRight => Action::Play,
+    }
+}
+
+/// Seconds a button is held until it does its other job.
+const HOLD: f32 = 0.4;
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+enum Grip {
+    #[default]
+    Up,
+    /// Down, and it is not clear yet whether this is a press or a hold.
+    Waiting,
+    /// It did its job, and has to come up before the next one.
+    Spent,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Touch {
+    Press,
+    Hold,
+}
+
+/// Tells pressing from holding, for every button.
+#[derive(Default)]
+pub struct Grips([(Grip, f32); Place::ALL.len()]);
+
+impl Grips {
+    /// `holds` is whether holding this button means something here. Only then does a press wait for the button to
+    /// come up again.
+    fn feel(&mut self, place: Place, down: bool, holds: bool, dt: f32) -> Option<Touch> {
+        let (grip, age) = &mut self.0[place as usize];
+        // More than nothing from the first moment, so that this tells whether it is down.
+        *age = if !down {
+            0.0
+        } else if *grip == Grip::Up {
+            f32::EPSILON
+        } else {
+            *age + dt
+        };
+        let (next, touch) = match (*grip, down) {
+            (Grip::Up, true) if holds => (Grip::Waiting, None),
+            (Grip::Up, true) => (Grip::Spent, Some(Touch::Press)),
+            (Grip::Waiting, true) if *age >= HOLD => (Grip::Spent, Some(Touch::Hold)),
+            (Grip::Waiting, false) => (Grip::Up, Some(Touch::Press)),
+            (Grip::Spent, false) => (Grip::Up, None),
+            (now, _) => (now, None),
+        };
+        *grip = next;
+        touch
+    }
+
+    /// Whatever is down now was meant for something else.
+    fn spend(&mut self) {
+        self.0 = [(Grip::Spent, 0.0); Place::ALL.len()];
+    }
+
+    fn ages(&self) -> [f32; Place::ALL.len()] {
+        self.0.map(|(_, age)| age)
+    }
+}
+
 /// What still does something while letters are typed.
-const WHILE_TYPING: [KeyCode; 7] = [
+const WHILE_TYPING: [KeyCode; 8] = [
     KeyCode::Enter,
+    KeyCode::NumpadEnter,
     KeyCode::Escape,
     KeyCode::Tab,
     KeyCode::ArrowLeft,
@@ -196,20 +289,24 @@ pub fn read(
     mut boot: ResMut<Boot>,
     worker: Res<Worker>,
     keys: Res<ButtonInput<KeyCode>>,
-    pads: Query<&Gamepad>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    pads: Query<(Entity, &Gamepad, Option<&Name>)>,
     mut window: Single<&mut Window>,
     mut scroll: ResMut<Scroll>,
     mut app: ResMut<App>,
     mut held: Local<Held>,
+    mut grips: Local<Grips>,
+    mut typed: Local<bool>,
 ) {
     // A running game owns the controller; don't move around behind it.
     if !window.focused || !boot.ready() || trip.is_deaf() {
-        let pressed =
-            keys.get_just_pressed().next().is_some() || pads.iter().any(|pad| pad.get_just_pressed().next().is_some());
+        let pressed = keys.get_just_pressed().next().is_some()
+            || pads.iter().any(|(_, pad, _)| pad.get_just_pressed().next().is_some());
         if window.focused && pressed {
             boot.skip();
         }
         *held = default();
+        grips.spend();
         app.lean = Vec2::ZERO;
         return;
     }
@@ -225,27 +322,68 @@ pub fn read(
 
     let mut actions = vec![];
     let mut direction = None;
+    let mut down = [false; Place::ALL.len()];
     let typing = app.typing();
-    for (key, action) in KEYS {
-        // Going to the menu would throw away half a key.
-        if typing && (!WHILE_TYPING.contains(&key) || key == KeyCode::Tab && app.filling()) {
-            continue;
-        }
+    // A letter that opened a field is not a button any more, and the other way round.
+    if std::mem::replace(&mut *typed, typing) != typing {
+        grips.spend();
+    }
+    let control =
+        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    // Going to the menu would throw away half a key.
+    let means = |key: KeyCode| !typing || WHILE_TYPING.contains(&key) && !(key == KeyCode::Tab && app.filling());
+    let mut keyboard = false;
+    for (key, place) in KEYS.into_iter().filter(|(key, _)| !control && means(*key)) {
+        keyboard |= keys.just_pressed(key);
+        // Everywhere else in the world this key stops a video.
+        let place = if key == KeyCode::Space && app.trailer.is_some() { Place::Bottom } else { place };
+        // A quick press can be over within a frame.
+        down[place as usize] |= keys.pressed(key) || keys.just_pressed(key);
+    }
+    for (key, action) in SHORTCUTS.into_iter().filter(|(key, _)| means(*key)) {
+        let action = match key {
+            KeyCode::KeyF if control => Action::Search,
+            KeyCode::Slash if shift => Action::Help,
+            _ if control => continue,
+            _ => action,
+        };
         if keys.just_pressed(key) {
-            app.gamepad = false;
+            keyboard = true;
             actions.push(action);
         }
         if keys.pressed(key) && DIRECTIONS.contains(&action) {
             direction = Some(action);
         }
     }
-    for pad in &pads {
-        for (button, action) in PAD {
+    // Nobody wants to quit with these.
+    if mouse.any_just_pressed([MouseButton::Right, MouseButton::Back]) && !app.at_root() {
+        keyboard = true;
+        actions.push(Action::Back);
+    }
+    if keyboard {
+        app.gamepad = false;
+    }
+    for (entity, pad, name) in &pads {
+        let brand = Brand::of(pad.vendor_id(), name.map_or("", |name| name.as_str()));
+        if pad.get_just_pressed().next().is_some() {
+            app.gamepad = true;
+            app.pad = Some(entity);
+            if app.brand != brand {
+                app.brand = brand;
+                app.touch();
+            }
+        }
+        let comfort = &app.config.comfort;
+        let buttons = Buttons::new(brand, comfort.swap, &comfort.buttons);
+        for (button, place) in PAD {
+            down[buttons.job(place) as usize] |= pad.pressed(button) || pad.just_pressed(button);
+        }
+        for (button, action) in CROSS {
             if pad.just_pressed(button) {
-                app.gamepad = true;
                 actions.push(action);
             }
-            if pad.pressed(button) && DIRECTIONS.contains(&action) {
+            if pad.pressed(button) {
                 direction = Some(action);
             }
         }
@@ -259,6 +397,7 @@ pub fn read(
             };
             if held.direction != Some(tilt) && direction.is_none() {
                 app.gamepad = true;
+                app.pad = Some(entity);
                 actions.push(tilt);
             }
             direction = direction.or(Some(tilt));
@@ -266,6 +405,15 @@ pub fn read(
     }
 
     let dt = time.delta_secs().min(0.05);
+    for place in Place::ALL {
+        let other = app.held(place);
+        match grips.feel(place, down[place as usize], other.is_some(), dt) {
+            Some(Touch::Press) => actions.push(job(place)),
+            Some(Touch::Hold) => actions.extend(other),
+            None => {}
+        }
+    }
+    app.down = grips.ages();
     let before = held.direction;
     let steps = held.step(direction, dt);
     actions.extend(direction.or(before).into_iter().flat_map(|action| std::iter::repeat_n(action, steps as usize)));
@@ -276,9 +424,12 @@ pub fn read(
     // Screens with free scrolling read `Scroll` themselves. On the others the wheel goes from item to item.
     let wheel = match Screen::of(&app) {
         Screen::Library | Screen::Front | Screen::Settings | Screen::Add => Some((Action::Up, Action::Down)),
+        Screen::Page if app.trailer.is_some() || app.listing() => None,
         Screen::Page if app.viewing => Some((Action::Left, Action::Right)),
         Screen::Page => Some((Action::Up, Action::Down)),
         Screen::Deals => Some((Action::Left, Action::Right)),
+        Screen::You if app.you.is_shelf() => Some((Action::Left, Action::Right)),
+        Screen::You => Some((Action::Up, Action::Down)),
         // It scrolls freely, line by line of covers.
         Screen::Search => None,
     };
@@ -295,7 +446,8 @@ pub fn read(
         Some(Action::Right) => Vec2::new(held.part, 0.0),
         Some(Action::Up) => Vec2::new(0.0, -held.part),
         Some(Action::Down) => Vec2::new(0.0, held.part),
-        _ if matches!(Screen::of(&app), Screen::Library | Screen::Add) => Vec2::new(0.0, scroll.part),
+        _ if Screen::of(&app) == Screen::You && app.you.is_shelf() => Vec2::new(scroll.part, 0.0),
+        _ if matches!(Screen::of(&app), Screen::Library | Screen::Add | Screen::You) => Vec2::new(0.0, scroll.part),
         _ if Screen::of(&app) == Screen::Deals => Vec2::new(scroll.part, 0.0),
         _ => Vec2::ZERO,
     };
@@ -327,6 +479,40 @@ mod tests {
         assert!((items as f32 + held.part - start - SPEEDS.1).abs() < 0.01);
         held.part = 0.7;
         assert_eq!((held.step(None, dt), held.step(None, dt)), (1, 0));
+    }
+
+    #[test]
+    fn pressing_and_holding_are_two_things() {
+        let mut grips = Grips::default();
+        let mut feel = |down: &[bool], holds| {
+            let touches = down.iter().filter_map(|down| grips.feel(Place::Left, *down, holds, 0.1));
+            touches.collect::<Vec<_>>()
+        };
+        // Without another job it acts at once, and only once.
+        assert_eq!(feel(&[true], false), [Touch::Press]);
+        assert_eq!(feel(&[true; 9], false), []);
+        assert_eq!(feel(&[false, true, true], true), []);
+        assert_eq!(feel(&[false], true), [Touch::Press]);
+        assert_eq!(feel(&[true; 9], true), [Touch::Hold]);
+        assert_eq!(feel(&[false, false], true), []);
+        // What was down before something else had the controller does nothing when it comes up.
+        grips.feel(Place::Top, true, true, 0.1);
+        grips.spend();
+        assert_eq!([true, false].map(|down| grips.feel(Place::Top, down, true, 0.5)), [None, None]);
+        assert_eq!(grips.feel(Place::Top, true, false, 0.1), Some(Touch::Press));
+    }
+
+    #[test]
+    fn every_key_and_button_is_used_once() {
+        let mut keys: Vec<_> = KEYS.iter().map(|(key, _)| key).chain(SHORTCUTS.iter().map(|(key, _)| key)).collect();
+        let count = keys.len();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), count);
+        assert!(Place::ALL.iter().all(|place| PAD.iter().filter(|(_, other)| other == place).count() == 1));
+        assert!(
+            Place::ALL.iter().all(|place| *place == Place::SmallLeft || KEYS.iter().any(|(_, other)| other == place))
+        );
     }
 
     #[test]

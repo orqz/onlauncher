@@ -494,7 +494,10 @@ pub fn update(
         show(&mut commands, &mut fades, person.face.shade, 0.45 + 0.55 * here);
         if is_here {
             let part = 1.0 - (-14.0 * dt).exp();
-            person.dot = person.dot.mix(&dot(status), part);
+            let goal = dot(status);
+            let near = (person.dot.to_srgba().to_vec4() - goal.to_srgba().to_vec4()).length() < 0.004;
+            // Mixing alone never quite gets there, and would keep the screen busy.
+            person.dot = if near { goal } else { person.dot.mix(&goal, part) };
         }
         tone(&mut paints, person.face.dot, person.dot);
         put(&mut commands, &mut poses, person.face.dot, Vec2::ZERO, Vec2::splat(here));

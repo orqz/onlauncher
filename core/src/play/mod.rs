@@ -1,14 +1,20 @@
 //! Follows a game from pressing Play until it closes.
+mod heavy;
 mod processes;
+mod remind;
+mod stop;
 
 use crate::emulators::host::name_of;
 use crate::library::stores::registry::{self, Hive};
 use crate::model::*;
+pub use heavy::{Heavy, heavy};
 pub use processes::Process;
+pub use remind::Reminder;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Child;
 use std::time::{Duration, Instant};
+pub use stop::{PATIENCE, Stopper};
 
 /// A game that stops for less than this is restarting or handing over to another program.
 const GRACE: Duration = Duration::from_secs(3);
@@ -57,11 +63,19 @@ struct Signs {
     folder: Option<String>,
     /// Lutris puts the title in the name of the process that wraps the game.
     lutris: Option<String>,
+    /// The folder Prism Launcher names when it starts the game.
+    minecraft: Option<String>,
 }
 
 impl Signs {
     fn of(game: &Game, child: u32) -> Self {
         let LaunchTarget::Uri(uri) = &game.launch else {
+            // Here the program is a launcher, which can close at once or stay open for good.
+            if matches!(game.source, Source::BattleNet | Source::Minecraft) {
+                let minecraft = folder(game).filter(|_| game.source == Source::Minecraft);
+                let minecraft = minecraft.map(|dir| format!("-djava.library.path={dir}/"));
+                return Self { folder: folder(game), minecraft, ..Self::default() };
+            }
             // Programs added by hand can sit in a folder like Downloads, which says nothing.
             let folder = if game.source == Source::Local { None } else { folder(game) };
             return Self { child: Some(child), folder, ..Self::default() };
@@ -73,7 +87,8 @@ impl Signs {
             child: None,
             steam,
             folder: if exact { None } else { folder(game) },
-            lutris: (game.source == Source::Lutris).then(|| format!("lutris-wrapper: {}", game.title)),
+            lutris: (game.source == Source::Lutris).then(|| format!("lutris-wrapper: {}", game.original_title())),
+            minecraft: None,
         }
     }
 
@@ -91,6 +106,10 @@ impl Signs {
         self.child.is_some_and(|child| process.pid == child || process.group == child)
             || self.steam.is_some_and(|id| is_steam_game(process, id))
             || self.lutris.as_ref().is_some_and(|name| process.command.iter().any(|part| part.starts_with(name)))
+            || self
+                .minecraft
+                .as_ref()
+                .is_some_and(|sign| process.command.iter().any(|part| plain(part).starts_with(sign)))
             || self.folder.as_ref().is_some_and(|folder| {
                 // A file manager or editor that was already open there is not the game.
                 let parts = if old { 1 } else { process.command.len() };
@@ -288,6 +307,8 @@ pub struct Session {
     steam: Option<u32>,
     begun: Instant,
     list: processes::List,
+    stopper: Stopper,
+    note: Option<String>,
 }
 
 /// What was running before the game, to tell the two apart.
@@ -302,11 +323,14 @@ impl Before {
 }
 
 impl Session {
-    pub(crate) fn new(game: &Game, child: Child, before: Before) -> Self {
+    pub(crate) fn new(game: &Game, child: Child, before: Before, note: Option<String>) -> Self {
         let signs = Signs::of(game, child.id());
+        let watch = Watch::new(signs.clone(), &before.1);
         Self {
             steam: signs.steam,
-            watch: Watch::new(signs, &before.1),
+            stopper: Stopper::new(signs, watch.before.clone()),
+            note,
+            watch,
             child: Some(child),
             begun: Instant::now(),
             list: before.0,
@@ -316,6 +340,16 @@ impl Session {
     /// Whether the game was already running before Play was pressed.
     pub fn was_running(&self) -> bool {
         self.watch.joined
+    }
+
+    /// What was left out when it started and why, as a sentence for the user.
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
+    /// For ending the game when it hangs, from any thread.
+    pub fn stopper(&self) -> Stopper {
+        self.stopper.clone()
     }
 
     /// Looks at the running programs once. Call it about every [`Session::pace`].
@@ -335,6 +369,7 @@ impl Session {
         }
         let known = alive && self.watch.signs.child.is_some() || self.steam.is_some_and(steam_says_running);
         let processes = if self.watch.signs.any() { self.list.read() } else { Vec::new() };
+        self.stopper.see(&processes);
         self.watch.look(now, known, &processes)
     }
 
@@ -356,6 +391,26 @@ impl Drop for Session {
             collect(child);
         }
     }
+}
+
+/// Whether a game runs right now, whoever started it. Reads all running programs.
+pub fn seems_running(game: &Game) -> bool {
+    is_among(game, &processes::List::default().read())
+}
+
+fn is_among(game: &Game, processes: &[Process]) -> bool {
+    let signs = Signs { child: None, ..Signs::of(game, 0) };
+    // Programs added by hand have no sign but themselves.
+    let program = match &game.launch {
+        LaunchTarget::Exe { path, .. } => Some(plain(&path.to_string_lossy())),
+        _ => None,
+    };
+    let is_program = |part: &String| {
+        let part = plain(part);
+        program.as_deref().is_some_and(|program| part.strip_prefix("z:").unwrap_or(&part) == program)
+    };
+    let mut others = processes.iter().filter(|process| !is_bystander(process));
+    others.any(|process| signs.fit(process, true) || process.command.iter().take(2).any(is_program))
 }
 
 /// Someone has to wait for a program, or it stays behind as a zombie when it ends.

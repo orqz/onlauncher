@@ -44,10 +44,10 @@ pub fn top_deals_in(country: &str) -> Result<Vec<Deal>, String> {
 /// then those known only for the United States, cheapest first. Blocking.
 pub fn offers_in(game: &Game, country: &str) -> Result<Vec<Deal>, String> {
     if country == HOME {
-        return deals_for(&game.title);
+        return deals_for(game.original_title());
     }
-    let steam = sure_appid(game).and_then(|id| steam_offer(id, &game.title, country));
-    let mut offers = merge_offers(steam, deals_for(&game.title))?;
+    let steam = sure_appid(game).and_then(|id| steam_offer(id, game.original_title(), country));
+    let mut offers = merge_offers(steam, deals_for(game.original_title()))?;
     if let Some(first) = offers.first_mut().filter(|o| o.image.is_none())
         && let Some(id) = game.steam_appid
     {

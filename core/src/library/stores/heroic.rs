@@ -1,4 +1,4 @@
-//! Epic, GOG and hand-added games installed through the Heroic Games Launcher.
+//! Epic, GOG, Amazon and hand-added games installed through the Heroic Games Launcher.
 use super::{encode, env_dir, home, json_text, pc_game, read_json};
 use crate::model::*;
 use serde_json::Value;
@@ -25,6 +25,7 @@ fn config_dirs() -> Vec<PathBuf> {
 fn scan_config(config: &Path) -> Vec<Game> {
     let mut games = epic(config);
     games.extend(gog(config));
+    games.extend(amazon(config));
     games.extend(sideloaded(config));
 
     let played = read_json(&config.join("store/timestamp.json")).unwrap_or_default();
@@ -38,7 +39,10 @@ fn scan_config(config: &Path) -> Vec<Game> {
 
 /// Games in the user's Epic and GOG accounts, from the lists Heroic saved.
 pub fn owned() -> Vec<Game> {
-    config_dirs().iter().flat_map(|dir| owned_in(dir)).collect()
+    let amazon = |dir: &PathBuf| {
+        amazon_library(dir).into_iter().map(|(id, title)| game(&id, title, Source::Amazon, None).1).collect::<Vec<_>>()
+    };
+    config_dirs().iter().flat_map(|dir| [owned_in(dir), amazon(dir)].concat()).collect()
 }
 
 /// Asked to start a game that is not installed, Heroic offers to install it.
@@ -98,6 +102,28 @@ fn gog(config: &Path) -> Named {
         .collect()
 }
 
+/// Heroic installs Amazon's games with Nile, which keeps lists of what is owned and what is installed.
+fn amazon(config: &Path) -> Named {
+    let installed = read_json(&config.join("nile_config/nile/installed.json")).unwrap_or_default();
+    let dirs: HashMap<&str, Option<&str>> = installed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|info| Some((json_text(info, "id")?, json_text(info, "path"))))
+        .collect();
+    let games = amazon_library(config).into_iter();
+    games.filter_map(|(id, title)| Some(game(&id, title, Source::Amazon, *dirs.get(id.as_str())?))).collect()
+}
+
+/// Ids and titles of all games in the user's Amazon account.
+fn amazon_library(config: &Path) -> Vec<(String, String)> {
+    let library = read_json(&config.join("nile_config/nile/library.json")).unwrap_or_default();
+    let products = library.as_array().into_iter().flatten().filter_map(|entry| entry.get("product"));
+    products
+        .filter_map(|product| Some((json_text(product, "id")?.to_owned(), json_text(product, "title")?.to_owned())))
+        .collect()
+}
+
 fn sideloaded(config: &Path) -> Named {
     let library = read_json(&config.join("sideload_apps/library.json")).unwrap_or_default();
     list(&library, "games")
@@ -119,11 +145,12 @@ fn is_dlc(info: &Value) -> bool {
 }
 
 fn game(app: &str, title: String, source: Source, dir: Option<&str>) -> (String, Game) {
-    // Epic and GOG ids match those of the stores' own launchers, so a game
+    // Epic, GOG and Amazon ids match those of the stores' own launchers, so a game
     // known to both is listed once.
     let (prefix, runner) = match source {
         Source::Epic => ("epic", "legendary"),
         Source::Gog => ("gog", "gog"),
+        Source::Amazon => ("amazon", "nile"),
         _ => ("heroic", "sideload"),
     };
     let launch = LaunchTarget::Uri(format!("heroic://launch/{runner}/{}", encode(app)));
@@ -133,7 +160,7 @@ fn game(app: &str, title: String, source: Source, dir: Option<&str>) -> (String,
 }
 
 /// Unix seconds of a UTC time such as `2026-01-31T18:30:00.000Z`.
-fn unix_time(text: &str) -> Option<u64> {
+pub(super) fn unix_time(text: &str) -> Option<u64> {
     let (date, time) = text.split_once('T')?;
     let [year, month, day] = numbers(date, '-')?;
     let [hour, minute, second] = numbers(time.split(['.', 'Z']).next()?, ':')?;
@@ -156,6 +183,24 @@ fn numbers(text: &str, separator: char) -> Option<[u64; 3]> {
 mod tests {
     use super::super::tests::TempDir;
     use super::*;
+
+    #[test]
+    fn reads_amazon_games() {
+        let config = TempDir::new("heroic-amazon");
+        config.write(
+            "nile_config/nile/installed.json",
+            r#"[{"id":"a.1","path":"/games/quail","size":5}, {"id":"x"}, 3]"#,
+        );
+        config.write(
+            "nile_config/nile/library.json",
+            r#"[{"product":{"id":"a.1","title":"Quail Quest"}}, {"product":{"id":"a.2","title":"Zebra"}}, {"id":"b"}]"#,
+        );
+        let games = scan_config(&config.0);
+        assert_eq!((games.len(), games[0].id.as_str(), games[0].source), (1, "amazon:a.1", Source::Amazon));
+        assert_eq!(games[0].install_dir, Some("/games/quail".into()));
+        assert_eq!(games[0].launch, LaunchTarget::Uri("heroic://launch/nile/a.1".into()));
+        assert_eq!(amazon_library(&config.0).len(), 2);
+    }
 
     #[test]
     fn reads_every_kind_of_game() {

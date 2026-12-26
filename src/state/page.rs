@@ -1,5 +1,5 @@
 //! What the buttons do on the page of one game.
-use super::{Action, App, Zone};
+use super::{Action, App, Zone, yours::Yours};
 use crate::{sound::Cue, worker::Worker};
 use onlauncher_core::{Deal, Game, Requirement};
 
@@ -18,6 +18,8 @@ pub enum Strip {
     Buttons,
     Screenshots,
     Offers,
+    /// The third part. `yours.rs` knows where the focus is in there.
+    Yours,
 }
 
 /// The cards below the screenshots.
@@ -37,11 +39,12 @@ pub struct Page {
     pub nudge: u32,
     /// What is in focus was pressed without a pointer.
     pub tap: bool,
+    pub yours: Yours,
 }
 
 impl Default for Page {
     fn default() -> Self {
-        Self { offers: 3, shot: 0, nudge: 0, tap: false }
+        Self { offers: 3, shot: 0, nudge: 0, tap: false, yours: Yours::default() }
     }
 }
 
@@ -88,6 +91,7 @@ impl App {
             (Strip::Buttons, self.buttons().len()),
             (Strip::Screenshots, self.detail(game).map_or(0, |d| d.screenshots.len())),
             (Strip::Offers, self.below(game).len()),
+            (Strip::Yours, 1),
         ];
         strips.into_iter().filter(|(_, items)| *items > 0).collect()
     }
@@ -96,6 +100,7 @@ impl App {
         self.page_open = true;
         self.viewing = false;
         self.page.shot = 0;
+        self.page.yours.reset();
         self.go(Strip::Buttons, 0);
         // Being offline earlier shouldn't leave the page empty for good.
         if let Some(id) = self.game().map(|g| g.id.clone()) {
@@ -116,6 +121,9 @@ impl App {
     }
 
     pub(super) fn act_page(&mut self, action: Action, worker: &Worker) {
+        if self.trailer.is_some() {
+            return self.act_trailer(action, worker);
+        }
         let strips = self.strips();
         let Some(at) = strips.iter().position(|(strip, _)| *strip == self.strip) else {
             // A rescan can take away what was in focus.
@@ -133,6 +141,9 @@ impl App {
                 Action::Back | Action::Accept | Action::Up | Action::Down | Action::PickOn(..) => self.viewing = false,
                 _ => {}
             }
+            return;
+        }
+        if self.strip == Strip::Yours && self.act_yours(action, worker) {
             return;
         }
         let step = match self.strip {
@@ -155,7 +166,12 @@ impl App {
                 let (strip, items) = strips[at - 1];
                 self.go(strip, if strip == Strip::Screenshots { self.page.shot.min(items - 1) } else { 0 });
             }
-            Action::Down if at + 1 < strips.len() => self.go(strips[at + 1].0, 0),
+            Action::Down if at + 1 < strips.len() => {
+                self.go(strips[at + 1].0, 0);
+                if self.strip == Strip::Yours {
+                    self.enter_yours();
+                }
+            }
             Action::Play => {
                 self.tap = Some(Zone::Play);
                 self.start(worker);
@@ -205,11 +221,12 @@ impl App {
                     self.open_url(&link);
                 }
             }
+            Strip::Yours => {}
         }
     }
 
     /// Plays the game, or points at what is missing.
-    fn start(&mut self, worker: &Worker) {
+    pub(super) fn start(&mut self, worker: &Worker) {
         if !self.game().is_some_and(|game| self.missing(game)) {
             return self.play(worker);
         }
@@ -257,6 +274,7 @@ mod tests {
             logo: None,
             playtime: None,
             last_played: None,
+            original: None,
         };
         let mut app = App { config: Config::default(), ..Default::default() };
         app.receive(Msg::Library(vec![game]));

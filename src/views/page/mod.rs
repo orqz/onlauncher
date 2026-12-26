@@ -7,8 +7,10 @@ mod front;
 mod panel;
 mod place;
 mod shots;
+mod trailer;
 mod viewer;
 mod words;
+mod yours;
 
 pub use front::{MoreButtons, PlaySpot, Recedes};
 pub use words::shorten;
@@ -24,17 +26,30 @@ use bevy::prelude::*;
 use place::Room;
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.init_resource::<Motion>().add_systems(Startup, setup.after(super::setup)).add_systems(
-        Update,
-        (
-            (advance, front::buttons, front::ready, front::title, front::travel).chain().run_if(front_shown),
-            (shots::update, cards::update, travel_plate, panel::update, viewer::update).chain().run_if(shown),
-        )
-            .chain()
-            .in_set(Draw)
-            .after(Home)
-            .after(super::switch),
-    );
+    app.init_resource::<Motion>()
+        .init_resource::<yours::Icons>()
+        .add_systems(Startup, setup.after(super::setup))
+        .add_systems(
+            Update,
+            (
+                (advance, front::buttons, front::ready, front::title, front::travel).chain().run_if(front_shown),
+                (
+                    shots::update,
+                    cards::update,
+                    yours::systems(),
+                    travel_plate,
+                    panel::update,
+                    viewer::update,
+                    trailer::update,
+                )
+                    .chain()
+                    .run_if(shown),
+            )
+                .chain()
+                .in_set(Draw)
+                .after(Home)
+                .after(super::switch),
+        );
 }
 
 /// The nodes that are always there, from back to front.
@@ -47,6 +62,8 @@ struct Nodes {
     shots: Entity,
     /// The dark copy of the cards, which shows only where the plate is.
     covered: Entity,
+    /// Those of the third part.
+    yours: yours::Layers,
     viewer: Entity,
 }
 
@@ -64,6 +81,14 @@ struct Motion {
     down: Spring,
     /// How blurred the art is. Mostly the same, but it also clears up when another screen comes.
     soft: Spring,
+    /// The third part: 0 above it, 1 in it. Then the list of achievements, and how far the rest steps back for a note.
+    deep: Spring,
+    list: Spring,
+    quiet: Spring,
+    /// 0 while nothing may travel.
+    far: f32,
+    /// Where the logo in the top row ends.
+    head: f32,
     reel: Spring,
     reel_goal: f32,
     /// What is in focus, and where it is now.
@@ -97,15 +122,17 @@ fn setup(screens: Query<(Entity, &Screen)>, mut commands: Commands) {
         ..default()
     };
     let window = commands.spawn((inside, Pickable::IGNORE, ChildOf(root))).id();
-    let mut layer = || commands.spawn((filling(), Pose::default(), Fade(1.0), Pickable::IGNORE, ChildOf(window))).id();
-    let cards = layer();
-    let white = layer();
-    let shots = layer();
-    let covered = layer();
+    let layer = |commands: &mut Commands| {
+        commands.spawn((filling(), Pose::default(), Fade(1.0), Pickable::IGNORE, ChildOf(window))).id()
+    };
+    let cards = layer(&mut commands);
+    let between = |commands: &mut Commands| [(); 3].map(|()| layer(commands));
+    let (yours, [white, shots, covered]) = yours::layers(&mut commands, layer, between);
     let plate = commands.spawn((plate(at(0.0, 0.0, 0.0, 0.0), 0.0), Fade(0.0), ChildOf(white))).id();
     commands.entity(covered).insert(crate::parts::Covered(plate));
+    yours.cover(&mut commands, plate);
     let viewer = commands.spawn((filling(), Pickable::IGNORE, GlobalZIndex(30), ChildOf(root))).id();
-    commands.insert_resource(Nodes { window, cards, plate, shots, covered, viewer });
+    commands.insert_resource(Nodes { window, cards, plate, shots, covered, yours, viewer });
 }
 
 fn shown(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>) -> bool {
@@ -139,6 +166,7 @@ fn advance(
         let gone = screens.iter().any(|(screen, slide)| *screen == Screen::Page && slide.seen() < 0.02);
         if gone {
             motion.down = Spring::rest(0.0);
+            (motion.deep, motion.list) = default();
         }
         motion.reel = Spring::rest(0.0);
         motion.reel_goal = 0.0;
@@ -154,7 +182,7 @@ fn advance(
 
     let lower = open && app.strip != Strip::Buttons;
     // Another screen takes the page away as it is.
-    if app.tab == crate::state::Tab::Library {
+    if open || app.tab == crate::state::Tab::Library {
         motion.down.follow(lower as u8 as f32, still.feel(Feel::SOFT), dt);
     } else if screens.iter().any(|(screen, slide)| *screen == Screen::Front && slide.seen() < 0.02) {
         motion.down = Spring::rest(0.0);
@@ -189,6 +217,8 @@ fn travel_plate(
     let Some(focus) = motion.focus else {
         travel.last = None;
         fade.set_if_neq(Fade(0.0));
+        // Without a size there is no place for dark copies to show in.
+        size(&mut node, Vec2::ZERO, 0.0);
         return;
     };
     let dt = time.delta_secs().min(0.05);
@@ -208,6 +238,14 @@ fn travel_plate(
     for left in &mut travel.left {
         left.follow(0.0, still.feel(Feel::from(19.0)), dt);
     }
+    // The wheel is faster than the plate, which waits at the edge of the list instead of leaving it.
+    if let Some((top, bottom)) = yours::limits(&focus, motion.room) {
+        let (above, below) =
+            (top - focus.place.min.y - travel.left[1].at, focus.place.max.y + travel.left[3].at - bottom);
+        let back = above.max(0.0) - below.max(0.0);
+        travel.left[1].at += back;
+        travel.left[3].at += back;
+    }
     let mut now = edges(focus);
     now.iter_mut().zip(&travel.left).for_each(|(edge, left)| *edge += left.at);
     let [left, top, right, bottom, radius] = now;
@@ -219,7 +257,9 @@ fn travel_plate(
 
 /// Changes the size of a node that lies on nothing else, and only when it has to.
 fn size(node: &mut Mut<Node>, size: Vec2, radius: f32) {
-    let wanted = (px(size.x), px(size.y), BorderRadius::all(px(radius)));
+    // Two edges that move together differ by a hair in every frame, and each new size costs a new layout.
+    let even = |value: f32| px((value * 32.0).round() / 32.0);
+    let wanted = (even(size.x), even(size.y), BorderRadius::all(even(radius)));
     if (node.width, node.height, node.border_radius) != wanted {
         (node.width, node.height, node.border_radius) = wanted;
     }

@@ -79,7 +79,7 @@ fn paint(
     mut nodes: Query<(
         Option<&Paint>,
         Option<&Line>,
-        Option<&mut TextColor>,
+        Option<(&mut TextColor, Option<&mut TextShadow>)>,
         Option<&mut ImageNode>,
         Option<&mut BackgroundColor>,
         Option<&mut BorderColor>,
@@ -105,8 +105,11 @@ fn paint(
             .product();
         let shown = |color: Color| color.with_alpha(color.alpha() * seen);
         if let Some(&Paint(color)) = paint {
-            if let Some(mut text) = text {
+            if let Some((mut text, shadow)) = text {
                 text.set_if_neq(TextColor(shown(color)));
+                if let Some(mut shadow) = shadow {
+                    shadow.color = shown(color);
+                }
             } else if let Some(mut image) = image {
                 if image.color != shown(color) {
                     image.color = shown(color);

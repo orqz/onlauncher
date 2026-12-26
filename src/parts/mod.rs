@@ -8,13 +8,18 @@ mod icons;
 mod paint;
 mod picture;
 mod plate;
+// The first screens to use it are on their way.
+#[allow(dead_code)]
+pub mod prompt;
+mod stars;
 
 pub use exit::Exit;
 pub use flow::{Count, Flow, Press, Word};
 pub use icons::{Drawn, Icon, icon};
 pub use paint::{Fade, Line, Paint, Pose, Shade};
-pub use picture::{Fit, Picture, picture};
+pub use picture::{Fit, Picture, crop, picture};
 pub use plate::{Covered, plate};
+pub use stars::{Stars, stars, stars_to_pick, step as step_stars, width as stars_width};
 
 use crate::theme::{self, text};
 use bevy::{prelude::*, text::LineHeight};
@@ -32,6 +37,7 @@ pub fn plugin(app: &mut bevy::app::App) {
         paint::plugin,
         picture::plugin,
         plate::plugin,
+        stars::plugin,
     ));
 }
 

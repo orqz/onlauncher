@@ -128,17 +128,21 @@ pub fn update(
 
     // The plate waits under the first one, and grows out of it on the way down.
     let index = if app.strip == Strip::Screenshots { app.focus } else { 0 };
-    if app.strip == Strip::Offers || memory.shots.is_empty() {
+    if matches!(app.strip, Strip::Offers | Strip::Yours) || memory.shots.is_empty() {
         return;
     }
     let press =
         memory.shots.get(index).and_then(|shot| places.get(shot.root).ok()).map_or(1.0, |(_, pose, _)| pose.press);
     motion.focus = Some(Focus {
         item: (Strip::Screenshots, index),
-        place: live(motion, index).inflate(RING * motion.down()),
+        place: moved(live(motion, index), motion.lift()).inflate(RING * motion.down()),
         radius: RADIUS + RING,
         press,
     });
+}
+
+fn moved(place: Rect, down: f32) -> Rect {
+    Rect { min: place.min + Vec2::Y * down, max: place.max + Vec2::Y * down }
 }
 
 /// Where a screenshot is right now.

@@ -52,6 +52,12 @@ const TRACES: &[(&str, &str)] = &[
 const LIMIT: usize = 100_000;
 
 pub fn check(game: &Game) -> Verdict {
+    match game.source {
+        Source::Roblox => return Verdict::Protected("Hyperion".into()),
+        // Its games keep theirs out of sight.
+        Source::BattleNet => return Verdict::Unknown,
+        _ => {}
+    }
     let folder = match &game.launch {
         // Emulated games never had one that still runs.
         LaunchTarget::Rom { .. } => return Verdict::Clear,
@@ -73,7 +79,7 @@ pub fn check(game: &Game) -> Verdict {
 /// Finds the game by its Steam number, or by its title when it comes from elsewhere.
 fn look_up(game: &Game, list: &Value) -> Verdict {
     let appid = game.steam_appid.map(|id| id.to_string());
-    let title = meta::match_key(&game.title);
+    let title = meta::match_key(game.original_title());
     let entry = list.as_array().into_iter().flatten().find(|entry| {
         let listed = entry["storeIds"]["steam"].as_str();
         appid.is_some() && listed == appid.as_deref()
@@ -152,6 +158,7 @@ mod tests {
             logo: None,
             playtime: None,
             last_played: None,
+            original: None,
         };
         let found = Verdict::Protected("Easy Anti-Cheat".into());
         assert_eq!(look_up(&game("Renamed", Some(10)), &list), found);

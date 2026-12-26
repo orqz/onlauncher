@@ -47,7 +47,8 @@ impl Layout {
     }
 
     pub fn card(&self, section: Section) -> Rect {
-        let top = (self.screen.y - PITCH * 3.0 + PITCH - CARD) / 2.0 + section.index() as f32 * PITCH;
+        let top =
+            (self.screen.y - PITCH * Section::ALL.len() as f32 + PITCH - CARD) / 2.0 + section.index() as f32 * PITCH;
         rect(theme::EDGE, top, self.card, CARD)
     }
 
@@ -137,6 +138,6 @@ mod tests {
     fn the_drawing_is_met_on_a_wide_screen() {
         let layout = Layout::new(Vec2::new(2580.0, 1080.0), 4.0 / 3.0, true);
         assert_eq!((layout.panel.x, layout.preview), (648.0, Some((1556.0, 810.0))));
-        assert_eq!(layout.card(Section::Overlay), rect(214.0, 482.0, 410.0, 116.0));
+        assert_eq!(layout.card(Section::Overlay), rect(214.0, 547.0, 410.0, 116.0));
     }
 }
