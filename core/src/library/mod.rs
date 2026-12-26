@@ -6,12 +6,18 @@ mod stores;
 
 use crate::model::*;
 pub use launch::{launch, open_url};
-pub use local::add_path;
+pub use local::{add_game, add_path};
+use std::path::PathBuf;
 
+/// What came of adding something the user picked.
 pub enum Added {
     Game,
     Emulator(String),
     RomFolder,
+    /// Nothing was added yet: this program could be a game or an emulator.
+    GameOrEmulator(PathBuf),
+    /// Nothing was added yet: several consoles use files like this one.
+    WhichConsole(PathBuf),
 }
 
 /// Every game found on this computer, most recently played first, then by title.

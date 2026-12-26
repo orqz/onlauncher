@@ -3,11 +3,12 @@ mod add;
 mod deals;
 mod library;
 mod page;
+mod parts;
 
 use crate::{
     backdrop::Boot,
     input::Click,
-    state::{Action, App, Tab},
+    state::{Action, App, Strip, Tab},
     theme::{self, text},
 };
 use bevy::prelude::*;
@@ -48,7 +49,7 @@ struct Hints;
 struct Toast;
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.add_plugins((library::plugin, page::plugin, deals::plugin, add::plugin))
+    app.add_plugins((library::plugin, page::plugin, deals::plugin, add::plugin, parts::plugin))
         .add_systems(Startup, setup)
         .add_systems(Update, (switch, tabs, hints, toast, power_on).in_set(Draw));
 }
@@ -157,11 +158,23 @@ fn hints(app: Res<App>, root: Single<Entity, With<Hints>>, mut commands: Command
             ("X", "X", "Shelf", Action::Shelf),
             ("LT RT", "[ ]", "Filter", Action::FilterStep(1)),
         ],
+        Screen::Page if app.strip == Strip::Screenshots => {
+            &[("A", "Enter", "Enlarge", Action::Accept), ("B", "Esc", "Back", Action::Back)]
+        }
+        Screen::Page if app.strip == Strip::Offers => {
+            &[("A", "Enter", "Open store", Action::Accept), ("B", "Esc", "Back", Action::Back)]
+        }
         Screen::Page => &[
             ("A", "Enter", "Select", Action::Accept),
             ("X", "X", "Shelf", Action::Shelf),
             ("B", "Esc", "Back", Action::Back),
         ],
+        Screen::Deals if matches!(app.deals, Some(Err(_))) => {
+            &[("A", "Enter", "Try again", Action::Accept), ("B", "Esc", "Back", Action::Back)]
+        }
+        Screen::Deals if !matches!(&app.deals, Some(Ok(deals)) if !deals.is_empty()) => {
+            &[("B", "Esc", "Back", Action::Back)]
+        }
         Screen::Deals => &[("A", "Enter", "Open store", Action::Accept), ("B", "Esc", "Back", Action::Back)],
         Screen::Add => &[("A", "Enter", "Choose", Action::Accept), ("B", "Esc", "Back", Action::Back)],
     };

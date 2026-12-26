@@ -37,7 +37,8 @@ fn game(path: &Path, host: &Host) -> Option<Game> {
     })
 }
 
-/// Adds whatever the user picked: a folder of ROMs, a ROM, an emulator or any executable.
+/// Adds whatever the user picked: a folder of ROMs, a ROM, an emulator or a shortcut. Programs
+/// and ROMs that could be several things are handed back so the user can say what they are.
 pub fn add_path(path: &Path, config: &mut Config) -> Result<Added, String> {
     add_path_on(&Host::current(), path, config)
 }
@@ -72,11 +73,7 @@ fn add_path_on(host: &Host, path: &Path, config: &mut Config) -> Result<Added, S
                 }
                 return Ok(Added::Game);
             }
-            Kind::Unknown => {
-                return Err(format!(
-                    "Several consoles use files like {name}, so put it in a folder named after its console, such as \"PlayStation 2\", and add it again."
-                ));
-            }
+            Kind::Unknown => return Ok(Added::WhichConsole(path)),
             Kind::NotARom => {}
         }
     }
@@ -91,10 +88,18 @@ fn add_path_on(host: &Host, path: &Path, config: &mut Config) -> Result<Added, S
             format!("{name} is not a game, an emulator or a ROM that onlauncher knows.")
         });
     }
-    if !config.local_games.iter().any(|known| same(known, &path)) {
-        config.local_games.push(path);
+    if program {
+        return Ok(Added::GameOrEmulator(path));
     }
+    add_game(&path, config);
     Ok(Added::Game)
+}
+
+/// Adds a program the user says is a game.
+pub fn add_game(path: &Path, config: &mut Config) {
+    if !config.local_games.iter().any(|known| same(known, path)) {
+        config.local_games.push(path.to_owned());
+    }
 }
 
 /// Whether a scan already finds this ROM or folder.
@@ -281,26 +286,33 @@ mod tests {
         let emulator = dir.program("PCSX2-x64.AppImage");
         assert!(matches!(add(&emulator), Ok(Added::Emulator(name)) if name == "PCSX2"));
         let game = dir.program("Cake Quest");
-        assert!(matches!(add(&game), Ok(Added::Game)));
-        assert!(matches!(add(&game), Ok(Added::Game)));
+        assert!(matches!(add(&game), Ok(Added::GameOrEmulator(path)) if path == game));
         let native = dir.program("cake.bin");
-        assert!(matches!(add(&native), Ok(Added::Game)));
+        assert!(matches!(add(&native), Ok(Added::GameOrEmulator(path)) if path == native));
         let rom = dir.file("one/Cake.gba", b"");
         assert!(matches!(add(&rom), Ok(Added::Game)));
         let folder = dir.0.join("one");
         assert!(matches!(add(&folder), Ok(Added::RomFolder)));
         assert!(matches!(add(&folder), Ok(Added::RomFolder)));
 
-        let unclear = add(&dir.file("Cake.iso", b"")).err().unwrap();
-        assert!(unclear.contains("Several consoles"));
+        let unclear = dir.file("Cake.iso", b"");
+        assert!(matches!(add(&unclear), Ok(Added::WhichConsole(path)) if path == unclear));
         assert!(add(&dir.file("notes.txt", b"hi")).is_err());
         assert!(add(&dir.0.join("gone")).is_err());
         assert!(add(Path::new("/")).is_err());
 
         assert_eq!(config.emulators["pcsx2"], emulator);
-        assert_eq!(config.local_games, [game, native]);
-        assert_eq!(config.rom_dirs, [rom, folder]);
+        assert!(config.local_games.is_empty());
+        assert_eq!(config.rom_dirs, [rom.clone(), folder.clone()]);
         assert_eq!(roms::scan(&config).len(), 1);
+
+        add_game(&game, &mut config);
+        add_game(&game, &mut config);
+        assert_eq!(config.local_games, [game]);
+        let key = unclear.to_string_lossy().into_owned();
+        config.rom_systems.insert(key, "ps2".into());
+        assert!(matches!(add_path_on(&host, &unclear, &mut config), Ok(Added::Game)));
+        assert_eq!(config.rom_dirs, [rom, folder, unclear]);
     }
 
     #[test]

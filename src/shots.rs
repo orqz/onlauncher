@@ -3,7 +3,7 @@
 //! `ONLAUNCHER_SHOTS` is a list such as `wait:3,shot:/tmp/a.png,right,accept,shot:/tmp/b.png`.
 //! `ONLAUNCHER_GAMES` can name a JSON file with games to show in place of the real library.
 use crate::{
-    state::{Action, App, Tab},
+    state::{Action, App, Strip, Tab},
     worker::{Msg, Worker},
 };
 use bevy::{
@@ -70,11 +70,16 @@ fn step(
         "down" => Action::Down,
         "accept" => Action::Accept,
         "back" => Action::Back,
+        "view" => Action::PickOn(Strip::Screenshots, value.parse().unwrap_or(0)),
         "filter" => Action::Filter(value.parse().unwrap_or(0)),
         "library" => Action::Open(Tab::Library),
         "deals" => Action::Open(Tab::Deals),
         "add" => Action::Open(Tab::Add),
         _ => return error!("Unknown step {step}"),
     };
+    // `right:0.05` moves on sooner, to catch animations half way.
+    if name != "filter" {
+        script.wait = value.parse().unwrap_or(script.wait);
+    }
     app.act(action, &worker);
 }

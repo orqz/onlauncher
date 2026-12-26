@@ -1,6 +1,7 @@
 //! Ratings, art and deals from public web services, cached on disk.
 //!
-//! Only game titles and Steam app ids ever leave the machine.
+//! Only game titles, Steam app ids and the user's own Twitch keys (sent to
+//! Twitch and IGDB alone) ever leave the machine.
 use crate::model::*;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -9,6 +10,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use std::{fs, thread};
+
+mod beat;
+pub use beat::{BEAT_SETUP, BeatTimes, beat_link, beat_ready, beat_times};
 
 const STEAM: &str = "https://store.steampowered.com";
 const STEAM_ART: &str = "https://shared.steamstatic.com/store_item_assets/steam/apps";
@@ -25,14 +29,8 @@ const DOWNLOAD_THREADS: usize = 6;
 
 /// Blocking; call from a background thread.
 pub fn details(game: &Game) -> Result<Details, String> {
-    let appid = match game.steam_appid {
-        Some(id) => id,
-        None => find_appid(game)?,
-    };
+    let appid = sure_appid(game)?;
     let app = steam_app(appid)?;
-    if game.steam_appid.is_none() && !is_plausible(game, &app) {
-        return Err(no_match(&game.title));
-    }
 
     let mut details = parse_details(appid, &app);
     if let Some((percent, total)) = steam_reviews(appid) {
@@ -159,6 +157,15 @@ fn parse_details(appid: u32, app: &Value) -> Details {
 fn screenshot_urls(app: &Value) -> Vec<String> {
     let shots = list(&app["screenshots"]).iter();
     shots.map(|s| text(&s["path_full"])).take(SCREENSHOTS).collect()
+}
+
+/// The game's own Steam id, or that of a match found by title and checked.
+fn sure_appid(game: &Game) -> Result<u32, String> {
+    if let Some(id) = game.steam_appid {
+        return Ok(id);
+    }
+    let id = find_appid(game)?;
+    if is_plausible(game, &steam_app(id)?) { Ok(id) } else { Err(no_match(&game.title)) }
 }
 
 /// Looks a title up in the Steam store, accepting only one unmistakable match.
@@ -464,9 +471,9 @@ fn hash(value: &str) -> u64 {
 
 // ---- Network ----
 
-fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    let agent = AGENT.get_or_init(|| {
+    AGENT.get_or_init(|| {
         ureq::Agent::config_builder()
             .https_only(true)
             .user_agent("onlauncher/0.1")
@@ -475,8 +482,15 @@ fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
             .max_redirects(0)
             .build()
             .into()
-    });
-    let mut response = agent.get(url).call().map_err(|error| match error {
+    })
+}
+
+fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    receive(agent().get(url).call(), limit)
+}
+
+fn receive(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>, limit: u64) -> Result<Vec<u8>, String> {
+    let mut response = answer.map_err(|error| match error {
         ureq::Error::StatusCode(429) => "Too many requests. Try again in a few minutes.".into(),
         ureq::Error::StatusCode(code) => format!("The service answered with error {code}."),
         _ => "Could not connect. Check your internet connection.".to_owned(),
@@ -494,9 +508,19 @@ fn cache_dir() -> PathBuf {
     data_dir().join("cache")
 }
 
-/// Serves `name` from the cache while fresh, else refreshes it from `url`.
-/// A stale copy is better than an error. Only `usable` answers are stored.
+/// [`cached`] for a plain web address.
 fn cached_json(name: &str, max_age: Duration, url: &str, usable: impl Fn(&Value) -> bool) -> Result<Value, String> {
+    cached(name, max_age, || fetch(url, JSON_LIMIT), usable)
+}
+
+/// Serves `name` from the cache while fresh, else refreshes it with `load`.
+/// A stale copy is better than an error. Only `usable` answers are stored.
+fn cached(
+    name: &str,
+    max_age: Duration,
+    load: impl FnOnce() -> Result<Vec<u8>, String>,
+    usable: impl Fn(&Value) -> bool,
+) -> Result<Value, String> {
     let path = cache_dir().join(name);
     let read = || {
         let value = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
@@ -507,7 +531,7 @@ fn cached_json(name: &str, max_age: Duration, url: &str, usable: impl Fn(&Value)
     {
         return Ok(value);
     }
-    let refreshed = fetch(url, JSON_LIMIT).and_then(|bytes| {
+    let refreshed = load().and_then(|bytes| {
         let value = serde_json::from_slice(&bytes).ok().filter(|v| usable(v));
         let value = value.ok_or("The service has no information on this.")?;
         // A full disk should not hide a good answer.
@@ -594,7 +618,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn game(title: &str, source: Source, platform: &str, steam_appid: Option<u32>) -> Game {
+    pub(super) fn game(title: &str, source: Source, platform: &str, steam_appid: Option<u32>) -> Game {
         Game {
             id: "test".into(),
             title: title.into(),

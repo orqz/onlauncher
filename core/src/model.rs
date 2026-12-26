@@ -97,6 +97,9 @@ pub struct Config {
     pub rom_systems: std::collections::BTreeMap<String, String>,
     /// Game id to shelf.
     pub shelves: std::collections::BTreeMap<String, Shelf>,
+    /// The user's own free Twitch application, which IGDB asks for.
+    pub twitch_client_id: Option<String>,
+    pub twitch_client_secret: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

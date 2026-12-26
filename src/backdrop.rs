@@ -70,7 +70,8 @@ fn setup(mut commands: Commands, mut backdrops: ResMut<Assets<Backdrop>>, mut ma
     commands.spawn((
         Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
         MaterialNode(backdrops.add(Backdrop {
-            state: Vec4::ZERO,
+            // Starts with a finished change, ready for the first game.
+            state: Vec4::X,
             has_art: Vec4::ZERO,
             old_tint: ink,
             new_tint: ink,
@@ -97,6 +98,7 @@ fn setup(mut commands: Commands, mut backdrops: ResMut<Assets<Backdrop>>, mut ma
     ));
 }
 
+const ART_PIXELS: u32 = 3840;
 const EDGE_LOGO: f32 = theme::EDGE - 12.0;
 
 fn start_up(
@@ -123,6 +125,7 @@ fn start_up(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint(
     time: Res<Time>,
     boot: Res<Boot>,
@@ -132,13 +135,19 @@ fn paint(
     node: Single<&MaterialNode<Backdrop>>,
     mut materials: ResMut<Assets<Backdrop>>,
     mut shown: Local<String>,
+    mut waiting: Local<bool>,
 ) {
     let Some(mut material) = materials.get_mut(&node.0) else { return };
     let dt = time.delta_secs().min(0.05);
     app.settle += dt;
-    material.state.x = (material.state.x + dt / 1.1).min(1.0);
+    // A change that is waiting hurries the current one along, so nothing ever jumps.
+    let hurry = if *waiting { 3.5 } else { 1.0 };
+    material.state.x = (material.state.x + dt * hurry / 1.1).min(1.0);
     material.state.y = time.elapsed_secs();
-    material.state.z = theme::approach(material.state.z, app.dim(), 7.0, dt);
+    let dim = if app.game().is_none() { app.dim().max(0.8) } else { app.dim() };
+    material.state.z = theme::approach(material.state.z, dim, 7.0, dt);
+    // The art moves closer together with the game page.
+    material.has_art.z = theme::approach(material.has_art.z, app.page_open as u8 as f32, 6.0, dt);
     material.state.w = boot.progress(0.75, 1.1);
 
     // Wait for the selection to rest, so scrolling past games stays calm.
@@ -147,9 +156,19 @@ fn paint(
     }
     let Some(game) = app.game() else { return };
     let path = app.hero(game);
-    let picture = path.as_ref().and_then(|p| art.get(p, 2560, &worker));
+    let picture = path.as_ref().and_then(|p| art.get(p, ART_PIXELS, &worker));
+    if app.settle > 0.5 {
+        for near in [app.selected.wrapping_sub(1), app.selected + 1] {
+            if let Some(path) = app.shown.get(near).and_then(|&i| app.hero(&app.games[i])) {
+                art.get(&path, ART_PIXELS, &worker);
+            }
+        }
+    }
+    let loading = picture.is_none() && path.as_ref().is_some_and(|p| !art.failed(p));
     let key = format!("{}{}", game.id, picture.is_some());
-    if *shown != key {
+    *waiting = *shown != key;
+    if *waiting && !loading && material.state.x >= 1.0 {
+        *waiting = false;
         *shown = key;
         material.old_art = material.new_art.clone();
         material.old_tint = material.new_tint;

@@ -1,16 +1,26 @@
 //! Slow work happens on background threads and reports back here, so frames never wait.
+use crate::state::Entry;
 use bevy::prelude::*;
-use onlauncher_core::{Deal, Details, Game, Requirement};
+use onlauncher_core::{Deal, Details, Game, Requirement, meta::BeatTimes};
 use std::path::PathBuf;
 use std::sync::{Mutex, mpsc};
+
+/// How long a game takes, and the page to read more on.
+#[derive(Clone, Debug)]
+pub struct Beat {
+    pub times: Option<BeatTimes>,
+    pub link: String,
+}
 
 pub enum Msg {
     Library(Vec<Game>),
     Details(String, Result<Details, String>),
     Offers(String, Result<Vec<Deal>, String>),
+    Beat(String, Beat),
     Needs(String, Vec<Requirement>),
     Deals(Result<Vec<Deal>, String>),
-    Folder(PathBuf, Vec<PathBuf>),
+    /// What is in a folder, or None if it can't be opened.
+    Folder(PathBuf, Option<Vec<Entry>>),
     Launched(Result<(), String>),
     Picture(PathBuf, Option<Image>),
 }
