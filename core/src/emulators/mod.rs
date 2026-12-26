@@ -9,7 +9,7 @@ use crate::model::*;
 pub(crate) use command::Invocation;
 use command::{needs_wine, wine_path};
 use consoles::Console;
-use host::{Host, name_of};
+use host::{Host, extension, name_of};
 use programs::{Emulator, Program};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -48,7 +48,7 @@ fn requirements_on(host: &Host, game: &Game, config: &Config) -> Vec<Requirement
         return vec![need("Console".into(), Some(false), UNKNOWN_CONSOLE.into())];
     };
 
-    let choice = choose(console, config, host);
+    let choice = choose(console, rom, config, host);
     let mut needs = Vec::new();
     match &choice {
         Choice::Ready(setup) => {
@@ -62,11 +62,11 @@ fn requirements_on(host: &Host, game: &Game, config: &Config) -> Vec<Requirement
         }
         Choice::NoCore => {
             needs.push(need("RetroArch emulator".into(), Some(true), "Found on this computer.".into()));
-            needs.push(need(format!("{} core for RetroArch", console.name), Some(false), core_hint(console)));
+            needs.push(need(format!("{} core for RetroArch", console.name), Some(false), core_hint(console, rom)));
         }
         Choice::Nothing => {
-            let name = recommended(console).map_or(console.name, |e| e.name);
-            needs.push(need(format!("{name} emulator"), Some(false), missing_hint(console)));
+            let name = recommended(console, rom).map_or(console.name, |e| e.name);
+            needs.push(need(format!("{name} emulator"), Some(false), missing_hint(console, rom)));
         }
     }
     if let Some(bios) = &console.bios {
@@ -94,19 +94,25 @@ fn wine(host: &Host) -> Requirement {
     Requirement { name: "Wine or Proton".into(), ready: Some(ready), hint: hint.into() }
 }
 
-fn recommended(console: &Console) -> Option<&'static Emulator> {
-    console.emulators.first().and_then(|id| programs::by_id(id))
+fn recommended(console: &Console, rom: &Path) -> Option<&'static Emulator> {
+    let mut emulators = console.emulators.iter().filter_map(|id| programs::by_id(id));
+    emulators.find(|e| e.opens(&extension(rom)))
 }
 
-fn missing_hint(console: &Console) -> String {
-    match recommended(console) {
+fn missing_hint(console: &Console, rom: &Path) -> String {
+    match recommended(console, rom) {
         Some(emulator) => format!("Install {}, or add it here if you already have it.", emulator.name),
         None => format!("Set up your own {} emulator for this console.", console.name),
     }
 }
 
-fn core_hint(console: &Console) -> String {
-    format!("In RetroArch, open the Core Downloader and get a core for {}.", console.name)
+fn core_hint(console: &Console, rom: &Path) -> String {
+    let start = "In RetroArch, open the Core Downloader and get a core for";
+    match extension(rom).as_str() {
+        "" => format!("{start} {}.", console.name),
+        // Some cores open only part of a console's file types.
+        file_type => format!("{start} {} that opens .{file_type} files.", console.name),
+    }
 }
 
 /// Everything needed to start a game of one console.
@@ -125,13 +131,14 @@ enum Choice {
 }
 
 /// Prefers what the user set up by hand, then the best emulator that is installed.
-fn choose(console: &Console, config: &Config, host: &Host) -> Choice {
+fn choose(console: &Console, rom: &Path, config: &Config, host: &Host) -> Choice {
     if let Some(path) = config.emulators.get(console.id).and_then(|p| programs::runnable(p)) {
         let emulator = programs::identify(&path).filter(|e| e.id != "retroarch");
         return Choice::Ready(Setup { emulator, program: Program::File(path), core: None });
     }
     let picked = |emulator: &Emulator| config.emulators.get(emulator.id).and_then(|p| programs::runnable(p));
-    let mut candidates: Vec<_> = console.emulators.iter().filter_map(|id| programs::by_id(id)).collect();
+    let mut candidates: Vec<_> =
+        console.emulators.iter().filter_map(|id| programs::by_id(id)).filter(|e| e.opens(&extension(rom))).collect();
     candidates.sort_by_key(|e| picked(e).is_none());
 
     let mut without_core = false;
@@ -142,7 +149,7 @@ fn choose(console: &Console, config: &Config, host: &Host) -> Choice {
         if emulator.id != "retroarch" {
             return Choice::Ready(Setup { emulator: Some(emulator), program, core: None });
         }
-        match retroarch::find_core(console, &program, host) {
+        match retroarch::find_core(console, &extension(rom), &program, host) {
             Some(core) => {
                 return Choice::Ready(Setup { emulator: Some(emulator), program, core: Some(core) });
             }
@@ -174,10 +181,10 @@ fn bios_found(console: &Console, setup: &Setup, rom: &Path, host: &Host) -> bool
 /// The command that plays a ROM, or a sentence saying what is missing.
 pub(crate) fn rom_command(rom: &Path, system: &str, config: &Config, host: &Host) -> Result<Invocation, String> {
     let console = consoles::by_id(system).ok_or(UNKNOWN_CONSOLE)?;
-    let setup = match choose(console, config, host) {
+    let setup = match choose(console, rom, config, host) {
         Choice::Ready(setup) => setup,
-        Choice::NoCore => return Err(core_hint(console)),
-        Choice::Nothing => return Err(missing_hint(console)),
+        Choice::NoCore => return Err(core_hint(console, rom)),
+        Choice::Nothing => return Err(missing_hint(console, rom)),
     };
     let folder = rom.parent().unwrap_or(rom);
     let in_wine = matches!(&setup.program, Program::File(path) if needs_wine(path, host));
@@ -190,8 +197,15 @@ pub(crate) fn rom_command(rom: &Path, system: &str, config: &Config, host: &Host
         args.push(match *part {
             "{rom}" => path_arg(rom),
             "{folder}" => path_arg(folder),
-            "{stem}" => rom.file_stem().unwrap_or_default().into(),
-            "{core}" => path_arg(setup.core.as_deref().ok_or_else(|| core_hint(console))?),
+            "{stem}" => {
+                let stem = rom.file_stem().unwrap_or_default();
+                if stem.to_string_lossy().starts_with('-') {
+                    // Without a folder in front, it would be taken for an option.
+                    return Err(format!("Rename {} first, because its name starts with a dash.", name_of(rom)));
+                }
+                stem.into()
+            }
+            "{core}" => path_arg(setup.core.as_deref().ok_or_else(|| core_hint(console, rom))?),
             fixed => fixed.into(),
         });
     }
@@ -199,11 +213,25 @@ pub(crate) fn rom_command(rom: &Path, system: &str, config: &Config, host: &Host
         Program::File(path) => Invocation::program(&path, args, host),
         Program::Flatpak(id) => {
             let program = host.which("flatpak").ok_or("Flatpak is not installed.")?;
-            let mut all = vec!["run".into(), share(folder), id.into()];
+            let mut all = vec!["run".into(), share(whole_game(rom)), id.into()];
             all.extend(args);
             Ok(Invocation { program, args: all, dir: None })
         }
     }
+}
+
+/// The folder with everything a game needs. Some games are a folder with the program deep inside.
+fn whole_game(rom: &Path) -> &Path {
+    let up = if rom.ends_with("PS3_GAME/USRDIR/EBOOT.BIN") {
+        3
+    } else if rom.ends_with("USRDIR/EBOOT.BIN")
+        || (extension(rom) == "rpx" && rom.parent().is_some_and(|dir| dir.ends_with("code")))
+    {
+        2
+    } else {
+        1
+    };
+    rom.ancestors().nth(up).unwrap_or(rom)
 }
 
 /// Lets a Flatpak use the ROM's folder for this run only. Many cannot see other drives, and some
@@ -254,6 +282,16 @@ mod tests {
     }
 
     #[test]
+    fn file_names_never_become_options() {
+        let dir = TempDir::new("dash");
+        dir.program("bin/mame");
+        let host = test_host(&dir.0);
+        let play = |path: &str| rom_command(Path::new(path), "arcade", &Config::default(), &host);
+        assert_eq!(args(&play("/roms/cake.zip").unwrap()), ["-nowindow", "-rompath", "/roms", "cake"]);
+        assert!(play("/roms/-listxml.zip").unwrap_err().contains("dash"));
+    }
+
+    #[test]
     fn flatpaks_get_the_rom_folder() {
         let dir = TempDir::new("flatpak");
         dir.program("bin/flatpak");
@@ -262,6 +300,19 @@ mod tests {
         let args = args(&made);
         assert_eq!(args[..3], ["run", "--filesystem=/disc\\: 1", "org.DolphinEmu.dolphin-emu"]);
         assert_eq!(args.last().unwrap(), "/disc: 1/a.rvz");
+    }
+
+    #[test]
+    fn folder_games_are_shared_whole() {
+        for (rom, folder) in [
+            ("/mnt/Cake/PS3_GAME/USRDIR/EBOOT.BIN", "/mnt/Cake"),
+            ("/mnt/NPXX00000/USRDIR/EBOOT.BIN", "/mnt/NPXX00000"),
+            ("/mnt/Cake/code/cake.rpx", "/mnt/Cake"),
+            ("/mnt/cake.rpx", "/mnt"),
+            ("/mnt/PS3/Cake.iso", "/mnt/PS3"),
+        ] {
+            assert_eq!(whole_game(Path::new(rom)), Path::new(folder));
+        }
     }
 
     #[test]
@@ -277,6 +328,28 @@ mod tests {
         let core = dir.file("home/.config/retroarch/cores/fceumm_libretro.so", b"");
         let made = rom_command(Path::new("/a.nes"), "nes", &config, &host).unwrap();
         assert_eq!(args(&made), ["-f", "-L", core.to_str().unwrap(), "/a.nes"]);
+    }
+
+    #[test]
+    fn skips_emulators_and_cores_that_cannot_open_the_file() {
+        let dir = TempDir::new("types");
+        let dosbox = dir.program("bin/dosbox");
+        let flycast = dir.program("bin/flycast");
+        let host = test_host(&dir.0);
+        let play = |rom: &str, id: &str| rom_command(Path::new(rom), id, &Config::default(), &host);
+        assert_eq!(play("/cave.exe", "dos").unwrap().program, dosbox);
+        assert_eq!(play("/race.gdi", "dreamcast").unwrap().program, flycast);
+        assert!(play("/cave.zip", "dos").unwrap_err().contains("RetroArch"));
+        assert!(play("/race.m3u", "dreamcast").unwrap_err().contains("RetroArch"));
+
+        let retroarch = dir.program("bin/retroarch");
+        dir.file("home/.config/retroarch/cores/flycast_libretro.so", b"");
+        assert_eq!(play("/race.m3u", "dreamcast").unwrap().program, retroarch);
+        dir.file("home/.config/retroarch/cores/mednafen_psx_hw_libretro.so", b"");
+        assert!(play("/cake.cue", "psx").is_ok());
+        assert!(play("/cake.iso", "psx").unwrap_err().contains("opens .iso files"));
+        let other = dir.file("home/.config/retroarch/cores/swanstation_libretro.so", b"");
+        assert_eq!(args(&play("/cake.iso", "psx").unwrap())[2], other.to_str().unwrap());
     }
 
     #[test]

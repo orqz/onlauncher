@@ -1,40 +1,62 @@
-// Full-screen game art. A new picture spreads out from the selected card, like a light coming on.
+// The rounded window with the game's art, and the glass cards that float on it.
+//
+// Both use this one shader with the same values, so the glass always shows the part of the art that is behind it,
+// also while new art spreads out.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
-@group(1) @binding(0) var<uniform> state: vec4<f32>; // spread, time, dim, power
-@group(1) @binding(1) var<uniform> has_art: vec4<f32>; // old, new, closeness
-@group(1) @binding(2) var<uniform> old_tint: vec4<f32>;
-@group(1) @binding(3) var<uniform> new_tint: vec4<f32>;
-@group(1) @binding(4) var old_art: texture_2d<f32>;
-@group(1) @binding(5) var old_sampler: sampler;
-@group(1) @binding(6) var new_art: texture_2d<f32>;
-@group(1) @binding(7) var new_sampler: sampler;
+struct Scene {
+    screen: vec4<f32>,   // width and height in pixels, pixels per layout unit, seconds
+    wave: vec4<f32>,     // where new art starts to spread in pixels, how far it has spread, reduced motion
+    moves: vec4<f32>,    // direction of travel, closeness, dim
+    shape: vec4<f32>,    // how far the window has opened, how white it still is, shade behind words, glass
+    list: vec4<f32>,     // top and bottom of the list in pixels, distance over which cards fade out, shade behind friends
+    has: vec4<f32>,      // whether there is old art and new art, whether both are of the same game, blur
+    old_tint: vec4<f32>,
+    new_tint: vec4<f32>,
+    row: vec4<f32>,      // deeper shade behind a row of cards, whether this draws the row itself, shade over blurred art at the left and from the middle on
+}
 
-const INK: vec3<f32> = vec3<f32>(0.0052, 0.0110, 0.0144);
+@group(1) @binding(0) var<uniform> scene: Scene;
+@group(1) @binding(1) var old_art: texture_2d<f32>;
+@group(1) @binding(2) var smooth_sampler: sampler;
+@group(1) @binding(3) var new_art: texture_2d<f32>;
+@group(1) @binding(4) var old_soft: texture_2d<f32>;
+@group(1) @binding(5) var new_soft: texture_2d<f32>;
 
+// Layout units.
+const INSET: f32 = 18.0;
+const RADIUS: f32 = 44.0;
+const CIRCLE: f32 = 84.0;
 
-// Wide art is drawn over the upper part of the screen only, which keeps it sharp and shows more of it.
-const MIN_HEIGHT: f32 = 0.84;
+const GROUND: vec3<f32> = vec3<f32>(0.00303, 0.00303, 0.00368);
+const INK: vec3<f32> = vec3<f32>(0.00368, 0.00368, 0.00478);
+// These two are mixed the way a design tool does it, so they are not linear.
+const SHADE: vec3<f32> = vec3<f32>(0.0275, 0.0275, 0.0392);
+const GLASS: vec3<f32> = vec3<f32>(0.0627, 0.0627, 0.0784);
 
-struct Frame {
+fn box_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
+    let q = abs(p) - half_size + radius;
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+struct Place {
     uv: vec2<f32>,
-    // Part of the screen height that the picture covers.
-    height: f32,
+    // Screen pixels per picture pixel.
+    enlarged: f32,
 }
 
-fn frame(uv: vec2<f32>, aspect: f32, art: vec2<f32>, drift: f32) -> Frame {
-    // Moves closer together with the game page.
-    let zoom = 1.03 + 0.1 * has_art.z;
-    let ratio = aspect / (art.x / art.y);
-    let height = max(ratio, MIN_HEIGHT) * zoom;
-    let width = height / ratio;
-    let spare = vec2<f32>(1.0 - 1.0 / width, max(1.0 - 1.0 / height, 0.0));
-    let start = spare * vec2<f32>(0.5 + 0.5 * sin(drift) * min(0.02 / max(spare.x, 0.001), 1.0), 0.25);
-    return Frame(uv / vec2<f32>(width, height) + start, height);
+// Fills the window with the picture. `shift` never uncovers an edge.
+fn place(uv: vec2<f32>, window: vec2<f32>, art: vec2<f32>, zoom: f32, shift: vec2<f32>) -> Place {
+    let scale = max(window.x / art.x, window.y / art.y) * zoom;
+    let seen = window / (art * scale);
+    let spare = 1.0 - seen;
+    let start = clamp(spare * vec2<f32>(0.5, mix(0.25, 0.6, scene.has.w)) + shift, vec2<f32>(0.0), max(spare, vec2<f32>(0.0)));
+    return Place(start + uv * seen, scale);
 }
 
-// Catmull-Rom filtering in nine reads. Enlarged art stays crisp where plain filtering turns soft.
-fn sharp(art: texture_2d<f32>, art_sampler: sampler, uv: vec2<f32>) -> vec3<f32> {
+// Catmull-Rom filtering in five reads: the corners add next to nothing and are left out.
+// Enlarged art stays crisp where plain filtering turns soft.
+fn sharp(art: texture_2d<f32>, uv: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(art));
     let position = uv * size;
     let middle = floor(position - 0.5) + 0.5;
@@ -47,65 +69,127 @@ fn sharp(art: texture_2d<f32>, art_sampler: sampler, uv: vec2<f32>) -> vec3<f32>
     let a = (middle - 1.0) / size;
     let b = (middle + w2 / w12) / size;
     let c = (middle + 2.0) / size;
-    var sum = textureSampleLevel(art, art_sampler, vec2<f32>(a.x, a.y), 0.0).rgb * w0.x * w0.y;
-    sum += textureSampleLevel(art, art_sampler, vec2<f32>(b.x, a.y), 0.0).rgb * w12.x * w0.y;
-    sum += textureSampleLevel(art, art_sampler, vec2<f32>(c.x, a.y), 0.0).rgb * w3.x * w0.y;
-    sum += textureSampleLevel(art, art_sampler, vec2<f32>(a.x, b.y), 0.0).rgb * w0.x * w12.y;
-    sum += textureSampleLevel(art, art_sampler, vec2<f32>(b.x, b.y), 0.0).rgb * w12.x * w12.y;
-    sum += textureSampleLevel(art, art_sampler, vec2<f32>(c.x, b.y), 0.0).rgb * w3.x * w12.y;
-    sum += textureSampleLevel(art, art_sampler, vec2<f32>(a.x, c.y), 0.0).rgb * w0.x * w3.y;
-    sum += textureSampleLevel(art, art_sampler, vec2<f32>(b.x, c.y), 0.0).rgb * w12.x * w3.y;
-    sum += textureSampleLevel(art, art_sampler, vec2<f32>(c.x, c.y), 0.0).rgb * w3.x * w3.y;
-    return max(sum, vec3<f32>(0.0));
+    var sum = textureSampleLevel(art, smooth_sampler, vec2<f32>(b.x, a.y), 0.0).rgb * w12.x * w0.y;
+    sum += textureSampleLevel(art, smooth_sampler, vec2<f32>(a.x, b.y), 0.0).rgb * w0.x * w12.y;
+    sum += textureSampleLevel(art, smooth_sampler, vec2<f32>(b.x, b.y), 0.0).rgb * w12.x * w12.y;
+    sum += textureSampleLevel(art, smooth_sampler, vec2<f32>(c.x, b.y), 0.0).rgb * w3.x * w12.y;
+    sum += textureSampleLevel(art, smooth_sampler, vec2<f32>(b.x, c.y), 0.0).rgb * w12.x * w3.y;
+    let weight = w12.x * (w0.y + w12.y + w3.y) + w12.y * (w0.x + w3.x);
+    return max(sum / weight, vec3<f32>(0.0));
 }
 
-fn ambient(uv: vec2<f32>, time: f32, tint: vec3<f32>) -> vec3<f32> {
+// For games without art.
+fn ambient(uv: vec2<f32>, tint: vec3<f32>) -> vec3<f32> {
+    let time = scene.screen.w;
     let wave = sin(uv.x * 3.1 + time * 0.21) + sin(uv.y * 4.3 - time * 0.17 + uv.x * 2.0);
     let light = smoothstep(-1.6, 2.0, wave) * (1.0 - uv.y * 0.6);
     return mix(INK, tint, light * 0.55);
 }
 
-fn picture(art: texture_2d<f32>, art_sampler: sampler, uv: vec2<f32>, aspect: f32, drift: f32) -> vec3<f32> {
-    let place = frame(uv, aspect, vec2<f32>(textureDimensions(art)), drift);
-    let end = min(place.height, 1.0);
-    if (uv.y >= end) { return INK; }
-    return mix(sharp(art, art_sampler, place.uv), INK, smoothstep(end - 0.40, end - 0.02, uv.y));
+fn picture(art: texture_2d<f32>, soft: texture_2d<f32>, at: Place, glass: bool) -> vec3<f32> {
+    if (glass) { return textureSampleLevel(soft, smooth_sampler, at.uv, 0.0).rgb; }
+    let blur = scene.has.w;
+    if (blur <= 0.0) { return crisp(art, at); }
+    let blurred = textureSampleLevel(soft, smooth_sampler, at.uv, 0.0).rgb;
+    if (blur >= 1.0) { return blurred; }
+    return mix(crisp(art, at), blurred, blur);
+}
+
+fn crisp(art: texture_2d<f32>, at: Place) -> vec3<f32> {
+    // Art with enough pixels is sharp by itself, and behind a dark screen nobody can tell.
+    if (at.enlarged > 1.08 && scene.moves.w < 0.7) { return sharp(art, at.uv); }
+    return textureSampleLevel(art, smooth_sampler, at.uv, 0.0).rgb;
 }
 
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
-    let aspect = in.size.x / in.size.y;
-    let drift = state.y * 0.05;
+    let unit = scene.screen.z;
+    let time = scene.screen.w;
+    let still = scene.wave.w;
+    // Better art for the same game fades in where it is.
+    let calm = max(still, scene.has.z);
+    let glass = in.border_radius_x.x > 0.0;
+    let from_middle = in.position.xy - scene.screen.xy * 0.5;
+    let window = scene.screen.xy - 2.0 * INSET * unit;
+    let uv = from_middle / window + 0.5;
 
-    // The middle of the selected cover.
-    let from_card = distance(in.uv * vec2<f32>(aspect, 1.0), vec2<f32>(0.22, 0.71));
-    let spread = 1.0 - (1.0 - state.x) * (1.0 - state.x);
-    let front = spread * (aspect + 1.0);
-    let lit = 1.0 - smoothstep(front - 0.7, front, from_card);
+    // New art spreads from the selected card with a soft edge that bends what is behind it.
+    let spread = scene.wave.z;
+    let aside = (in.position.xy - scene.wave.xy) / window.y;
+    let away = length(aside);
+    let edge = 0.62;
+    let front = spread * (length(vec2<f32>(window.x / window.y, 1.0)) + edge);
+    let lit = mix(1.0 - smoothstep(front - edge, front, away), spread, calm);
+    let rim = lit * (1.0 - lit) * 4.0 * (1.0 - calm);
+    let bend = aside / max(away, 0.001) * rim * -0.012;
+
+    // A slow drift keeps the art alive.
+    let breath = (1.0 - still) * vec3<f32>(0.006 * sin(time * 0.11), 0.003 * sin(time * 0.083), 0.008 * sin(time * 0.071));
+    let zoom = 1.028 + breath.z + 0.07 * scene.moves.z;
+    let travel = scene.moves.xy * (1.0 - calm);
 
     var color = INK;
     if (lit > 0.0) {
-        if (has_art.y > 0.5) { color = picture(new_art, new_sampler, in.uv, aspect, drift); }
-        else { color = ambient(in.uv, state.y, new_tint.rgb); }
+        if (scene.has.y > 0.5) {
+            let size = vec2<f32>(textureDimensions(new_art));
+            let closer = 0.06 * (1.0 - spread) * (1.0 - calm);
+            let at = place(uv + bend, window, size, zoom + closer, breath.xy + travel * 0.03 * (1.0 - spread));
+            color = picture(new_art, new_soft, at, glass);
+        } else {
+            color = ambient(uv, scene.new_tint.rgb);
+        }
     }
     if (lit < 1.0) {
         var old = INK;
-        if (has_art.x > 0.5) { old = picture(old_art, old_sampler, in.uv, aspect, drift); }
-        else { old = ambient(in.uv, state.y, old_tint.rgb); }
+        if (scene.has.x > 0.5) {
+            let size = vec2<f32>(textureDimensions(old_art));
+            let closer = 0.05 * spread * (1.0 - calm);
+            let at = place(uv + bend, window, size, zoom + closer, breath.xy - travel * 0.04 * spread);
+            old = picture(old_art, old_soft, at, glass);
+        } else {
+            old = ambient(uv, scene.old_tint.rgb);
+        }
         color = mix(old, color, lit);
     }
-    // A warm rim travels with the edge of the light.
-    color += vec3<f32>(1.0, 0.62, 0.2) * lit * (1.0 - lit) * 0.12;
+    color *= 1.0 + 0.22 * rim;
 
-    // Behind words, bright art is held down and dark art is left as it is.
-    let side = (1.0 - smoothstep(0.75, 1.55, in.uv.x * aspect)) * smoothstep(0.10, 0.32, in.uv.y);
-    let top = 1.0 - smoothstep(0.08, 0.24, in.uv.y);
-    let words = max(side, top);
-    let light = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
-    color = color / (1.0 + words * light / 0.075);
-    color = mix(color, INK, max(words * 0.30, state.z)) * state.w;
-
+    // Words on the left and at the bottom stay readable on bright art.
+    var left = mix(0.722, 0.349, clamp(uv.x / 0.24, 0.0, 1.0));
+    left *= 1.0 - clamp((uv.x - 0.24) / 0.22, 0.0, 1.0);
+    let below = 0.659 * clamp(1.0 - (1.0 - uv.y) / 0.36, 0.0, 1.0);
+    var seen = pow(color, vec3<f32>(1.0 / 2.2));
+    var deep = mix(0.88, 0.69, clamp(uv.x / 0.22, 0.0, 1.0));
+    deep = mix(deep, 0.40, clamp((uv.x - 0.22) / 0.14, 0.0, 1.0));
+    deep *= 1.0 - clamp((uv.x - 0.36) / 0.18, 0.0, 1.0);
+    let deep_below = 0.8 * clamp(1.0 - (1.0 - uv.y) / 0.46, 0.0, 1.0);
+    seen = mix(seen, SHADE, max(left * scene.shape.z, deep * scene.row.x));
+    seen = mix(seen, SHADE, max(below * scene.shape.z, deep_below * scene.row.x));
+    seen = mix(seen, SHADE, 0.8 * clamp(1.0 - (1.0 - uv.x) / 0.6, 0.0, 1.0) * scene.list.w);
+    // Blurring takes colour away, so some of it is given back.
+    seen = max(mix(vec3<f32>(dot(seen, vec3<f32>(0.213, 0.715, 0.072))), seen, 1.0 + 0.35 * scene.has.w), vec3<f32>(0.0));
+    seen = mix(seen, SHADE, mix(scene.row.z, scene.row.w, clamp(uv.x / 0.6, 0.0, 1.0)));
+    if (glass) { seen = mix(seen, GLASS, 0.65); }
     // Fine noise hides banding in the dark parts.
     let noise = fract(sin(dot(in.position.xy, vec2<f32>(12.9898, 78.233))) * 43758.5453) - 0.5;
-    return vec4<f32>(color + noise * 0.0025, 1.0);
+    color = pow(max(seen + noise * 0.004, vec3<f32>(0.0)), vec3<f32>(2.2));
+    color = mix(color, INK, scene.moves.w);
+
+    if (glass) {
+        let corner = box_distance((in.uv - 0.5) * in.size, in.size * 0.5, in.border_radius_x.x);
+        let beyond = max(scene.list.x - in.position.y, in.position.y - scene.list.y);
+        let faded = 1.0 - clamp(beyond / max(scene.list.z, 1.0), 0.0, 1.0) * (1.0 - scene.row.y);
+        return vec4<f32>(color, clamp(0.5 - corner, 0.0, 1.0) * faded * scene.shape.w);
+    }
+
+    // Draws the art once more over the cards that leave the row, so that they fade out towards the menu.
+    if (scene.row.y > 0.5) { return vec4<f32>(color, 1.0 - smoothstep(0.62, 1.0, in.uv.x)); }
+
+    // The white circle of the logo opens up into the window.
+    let open = scene.shape.x;
+    let half_size = mix(vec2<f32>(CIRCLE * unit), window * 0.5, clamp(open, 0.0, 1.0));
+    let round = mix(CIRCLE, RADIUS, clamp(open * 1.6 - 0.6, 0.0, 1.0)) * unit;
+    let outside = box_distance(from_middle, half_size, min(round, min(half_size.x, half_size.y)));
+    color = mix(color, vec3<f32>(1.0), scene.shape.y);
+    let shown = clamp(0.5 - outside, 0.0, 1.0) * step(0.0001, open);
+    return vec4<f32>(mix(GROUND, color, shown), 1.0);
 }

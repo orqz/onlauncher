@@ -1,19 +1,23 @@
-//! Everything drawn over the backdrop. This file holds the parts every screen shares.
+//! Everything drawn over the backdrop. This file moves the screens; `shell.rs` has what stays on all of them.
 mod add;
 mod deals;
-mod library;
+mod games;
+mod home;
+pub mod launch;
 mod page;
 mod parts;
+mod settings;
+mod shell;
 
 use crate::{
     backdrop::Boot,
-    input::Click,
-    state::{Action, App, Strip, Tab},
-    theme::{self, text},
+    motion::{Feel, Spring, Still},
+    parts::{Fade, Pose},
+    state::{App, Tab},
 };
 use bevy::prelude::*;
 
-/// Systems that draw the current state. Input runs before this, animation after.
+/// Systems that draw the current state. Input runs before this, `parts::Animate` after.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Draw;
 
@@ -21,187 +25,175 @@ pub struct Draw;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Library,
+    /// The selected game on the left. It belongs to the home screen and to the game's page, so that opening the page
+    /// moves nothing there.
+    Front,
     Page,
+    Search,
     Deals,
     Add,
+    Settings,
 }
 
 impl Screen {
+    pub const ALL: [Screen; 7] =
+        [Screen::Library, Screen::Front, Screen::Page, Screen::Search, Screen::Deals, Screen::Add, Screen::Settings];
+
     pub fn of(app: &App) -> Self {
         match app.tab {
-            Tab::Library if app.page_open => Screen::Page,
+            Tab::Library | Tab::Search if app.page_open => Screen::Page,
             Tab::Library => Screen::Library,
+            Tab::Search => Screen::Search,
             Tab::Deals => Screen::Deals,
             Tab::Add => Screen::Add,
+            Tab::Settings => Screen::Settings,
         }
+    }
+
+    /// Place in the menu, from top to bottom.
+    fn order(self) -> i32 {
+        match self {
+            Screen::Library | Screen::Front | Screen::Page => 0,
+            Screen::Search => 1,
+            Screen::Deals => 2,
+            Screen::Add => 3,
+            Screen::Settings => 4,
+        }
+    }
+
+    /// Whether this one is shown while `current` is open.
+    fn shown_on(self, current: Screen) -> bool {
+        self == current || self == Screen::Front && matches!(current, Screen::Library | Screen::Page)
     }
 }
 
-/// Space kept free for the tabs at the top and the button hints at the bottom.
-pub const TOP: f32 = 140.0;
-pub const BOTTOM: f32 = 96.0;
-
-#[derive(Component)]
-struct Tabs;
-#[derive(Component)]
-struct Hints;
-#[derive(Component)]
-struct Toast;
-
-pub fn plugin(app: &mut bevy::app::App) {
-    app.add_plugins((library::plugin, page::plugin, deals::plugin, add::plugin, parts::plugin))
-        .add_systems(Startup, setup)
-        .add_systems(Update, (switch, tabs, hints, toast, power_on).in_set(Draw));
+/// The button that starts the selected game. There is only one.
+#[derive(Component, Default)]
+pub struct PlayButton {
+    /// How far the dark has filled it, from 0 to 1, while a game takes over.
+    pub filled: f32,
 }
 
-/// True once each time the state changed. Give every system its own `Local`.
-pub fn changed(app: &App, seen: &mut u64) -> bool {
-    std::mem::replace(seen, app.revision) != app.revision
+/// The logo of the selected game, or its title when it has none. Those of games just left fade out next to it.
+#[derive(Component)]
+pub struct GameLogo;
+
+/// Where a screen is on its way in or out. `seen` goes from 0 to 1.
+#[derive(Component, Default)]
+pub struct Slide {
+    place: [Spring; 2],
+    seen: Spring,
+}
+
+impl Slide {
+    pub fn seen(&self) -> f32 {
+        self.seen.at.clamp(0.0, 1.0)
+    }
+
+    pub fn place(&self) -> Vec2 {
+        Vec2::new(self.place[0].at, self.place[1].at)
+    }
+}
+
+pub fn plugin(app: &mut bevy::app::App) {
+    app.add_plugins((
+        home::plugin,
+        games::plugin,
+        page::plugin,
+        deals::plugin,
+        add::plugin,
+        settings::plugin,
+        parts::plugin,
+    ))
+    .add_plugins((shell::plugin, launch::plugin))
+    .add_systems(Startup, setup)
+    .add_systems(Update, (switch, power_on).in_set(Draw));
+}
+
+/// True when a value is not what it was the last time. Compare what is shown, so that a tree of nodes
+/// is only built again when it would look different.
+pub fn differs<T: PartialEq>(shown: &mut Option<T>, now: T) -> bool {
+    let differs = shown.as_ref() != Some(&now);
+    if differs {
+        *shown = Some(now);
+    }
+    differs
+}
+
+/// Pixels per layout unit, for `motion::snap`.
+pub fn unit(window: &Window, scale: &UiScale) -> f32 {
+    window.scale_factor() * scale.0
 }
 
 fn setup(mut commands: Commands) {
-    for screen in [Screen::Library, Screen::Page, Screen::Deals, Screen::Add] {
+    for screen in Screen::ALL {
         commands.spawn((
             screen,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                display: Display::None,
-                overflow: Overflow::clip(),
-                ..default()
-            },
+            Slide::default(),
+            Pose::default(),
+            Fade(0.0),
+            Node { display: Display::None, overflow: Overflow::clip(), ..crate::parts::filling() },
             Pickable::IGNORE,
         ));
     }
-    commands.spawn((
-        Tabs,
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(theme::EDGE + 92.0),
-            top: px(50),
-            column_gap: px(40),
-            ..default()
-        },
-        Pickable::IGNORE,
-        GlobalZIndex(10),
-    ));
-    commands.spawn((
-        Hints,
-        Node {
-            position_type: PositionType::Absolute,
-            right: px(theme::EDGE),
-            bottom: px(38),
-            column_gap: px(34),
-            ..default()
-        },
-        Pickable::IGNORE,
-        GlobalZIndex(10),
-    ));
-    commands.spawn((
-        Toast,
-        Node { position_type: PositionType::Absolute, left: px(theme::EDGE), bottom: px(38), ..default() },
-        Pickable::IGNORE,
-        GlobalZIndex(12),
-    ));
 }
 
-fn switch(app: Res<App>, mut screens: Query<(&Screen, &mut Node)>) {
+/// Screens slide and fade past each other in menu order. They keep their speed when the user changes their mind.
+fn switch(
+    time: Res<Time>,
+    app: Res<App>,
+    still: Res<Still>,
+    mut screens: Query<(&Screen, &mut Slide, &mut Node, &mut Pose, &mut Fade)>,
+) {
+    let dt = time.delta_secs().min(0.05);
     let current = Screen::of(&app);
-    for (screen, mut node) in &mut screens {
-        let display = if *screen == current { Display::Flex } else { Display::None };
+    // How much of the home screen was here a moment ago.
+    let home =
+        screens.iter().find(|(screen, ..)| **screen == Screen::Library).map_or(0.0, |(_, slide, ..)| slide.seen());
+    for (&screen, mut slide, mut node, mut pose, mut fade) in &mut screens {
+        let slide = &mut *slide;
+        let on = screen.shown_on(current);
+        let wanted = match (screen, current) {
+            _ if still.0 || on => Vec2::ZERO,
+            // The home screen makes way for the game that opens on top of it.
+            (Screen::Library, Screen::Page) => Vec2::new(460.0, 0.0),
+            // Here the covers do all the moving.
+            (Screen::Library | Screen::Front, Screen::Search) | (Screen::Search, Screen::Library | Screen::Page) => {
+                Vec2::ZERO
+            }
+            _ => Vec2::new(0.0, (screen.order() - current.order()).signum() as f32 * 420.0),
+        };
+        let feel = Feel::from(16.0);
+        slide.place[0].follow(wanted.x, still.feel(feel), dt);
+        slide.place[1].follow(wanted.y, still.feel(feel), dt);
+        // All games stays for the flight of its covers, which are never see-through on the way.
+        let flying = screen == Screen::Search && current == Screen::Library;
+        if on && screen == Screen::Search && home > 0.02 {
+            slide.seen = Spring::rest(1.0);
+        }
+        let feel = match (on, flying) {
+            (true, _) => Feel::NORMAL,
+            (_, true) => Feel::from(12.0),
+            _ => Feel::GONE,
+        };
+        slide.seen.follow(on as u8 as f32, feel, dt);
+
+        let display = if on || slide.seen.at >= 0.01 { Display::Flex } else { Display::None };
         if node.display != display {
             node.display = display;
         }
+        let at = slide.place();
+        if pose.at != at {
+            pose.at = at;
+        }
+        fade.set_if_neq(Fade(if flying { 1.0 } else { slide.seen() }));
     }
 }
 
-/// Nothing shows until the logo has switched on.
-fn power_on(
-    boot: Res<Boot>,
-    mut roots: Query<&mut Visibility, Or<(With<Screen>, With<Tabs>, With<Hints>, With<Toast>)>>,
-) {
-    let wanted = if boot.0 < 1.6 { Visibility::Hidden } else { Visibility::Inherited };
+/// Nothing shows until the window has opened.
+fn power_on(boot: Res<Boot>, mut roots: Query<&mut Visibility, With<Screen>>) {
+    let wanted = if boot.ready() { Visibility::Inherited } else { Visibility::Hidden };
     for mut visibility in &mut roots {
         visibility.set_if_neq(wanted);
     }
-}
-
-fn tabs(app: Res<App>, root: Single<Entity, With<Tabs>>, mut commands: Commands, mut seen: Local<u64>) {
-    if !changed(&app, &mut seen) {
-        return;
-    }
-    commands.entity(*root).despawn_related::<Children>().with_children(|row| {
-        for (tab, name) in Tab::ALL {
-            let on = tab == app.tab;
-            row.spawn((Click(Action::Open(tab)), Node { padding: px(8).vertical(), ..default() })).with_child(text(
-                name,
-                26.0,
-                if on { 650 } else { 450 },
-                if on { theme::PAPER } else { theme::MUTED },
-            ));
-        }
-    });
-}
-
-fn hints(app: Res<App>, root: Single<Entity, With<Hints>>, mut commands: Commands, mut seen: Local<u64>) {
-    if !changed(&app, &mut seen) {
-        return;
-    }
-    // Controller name, keyboard name, what it does, and the action when clicked.
-    type Hint = (&'static str, &'static str, &'static str, Action);
-    let hints: &[Hint] = match Screen::of(&app) {
-        Screen::Library if app.shown.is_empty() => &[("LT RT", "[ ]", "Filter", Action::FilterStep(1))],
-        Screen::Library => &[
-            ("A", "Enter", "Open", Action::Accept),
-            ("Menu", "Space", "Play", Action::Play),
-            ("X", "X", "Shelf", Action::Shelf),
-            ("LT RT", "[ ]", "Filter", Action::FilterStep(1)),
-        ],
-        Screen::Page if app.strip == Strip::Screenshots => {
-            &[("A", "Enter", "Enlarge", Action::Accept), ("B", "Esc", "Back", Action::Back)]
-        }
-        Screen::Page if app.strip == Strip::Offers => {
-            &[("A", "Enter", "Open store", Action::Accept), ("B", "Esc", "Back", Action::Back)]
-        }
-        Screen::Page => &[
-            ("A", "Enter", "Select", Action::Accept),
-            ("X", "X", "Shelf", Action::Shelf),
-            ("B", "Esc", "Back", Action::Back),
-        ],
-        Screen::Deals if matches!(app.deals, Some(Err(_))) => {
-            &[("A", "Enter", "Try again", Action::Accept), ("B", "Esc", "Back", Action::Back)]
-        }
-        Screen::Deals if !matches!(&app.deals, Some(Ok(deals)) if !deals.is_empty()) => {
-            &[("B", "Esc", "Back", Action::Back)]
-        }
-        Screen::Deals => &[("A", "Enter", "Open store", Action::Accept), ("B", "Esc", "Back", Action::Back)],
-        Screen::Add => &[("A", "Enter", "Choose", Action::Accept), ("B", "Esc", "Back", Action::Back)],
-    };
-    commands.entity(*root).despawn_related::<Children>().with_children(|row| {
-        for &(pad, key, name, action) in hints {
-            row.spawn((Click(action), Node { column_gap: px(10), align_items: AlignItems::Center, ..default() }))
-                .with_children(|hint| {
-                    hint.spawn(text(if app.gamepad { pad } else { key }, 20.0, 700, theme::PAPER));
-                    hint.spawn(text(name, 20.0, 450, theme::MUTED));
-                });
-        }
-    });
-}
-
-fn toast(app: Res<App>, root: Single<Entity, With<Toast>>, mut commands: Commands, mut shown: Local<Option<String>>) {
-    let message = app.toast.as_ref().map(|(message, _)| message.clone());
-    if *shown == message {
-        return;
-    }
-    let mut root = commands.entity(*root);
-    root.despawn_related::<Children>();
-    if let Some(message) = &message {
-        root.with_child((
-            text(message, 24.0, 600, theme::LAMP),
-            UiTransform::default(),
-            theme::Reveal::new(0, Vec2::new(0.0, 18.0)),
-        ));
-    }
-    *shown = message;
 }

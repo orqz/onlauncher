@@ -17,6 +17,9 @@ const DISCS: &[&str] =
 /// Text files that name the real disc files.
 const LISTS: &[&str] = &["cue", "gdi", "m3u", "ccd"];
 
+/// Consoles whose emulators open the disc files, but not the lists that name them.
+const NO_LISTS: &[&str] = &["ps2"];
+
 #[derive(Clone, Copy)]
 pub enum Kind {
     Known(&'static Console),
@@ -27,24 +30,45 @@ pub enum Kind {
 
 /// `rom_dirs` may also hold single files, for ROMs added one at a time.
 pub fn scan(config: &Config) -> Vec<Game> {
+    find(&config.rom_dirs, config, &mut || true)
+}
+
+/// The games in these files and folders. `go_on` is asked before every step, and what was found until it
+/// says no is returned.
+pub fn find(roots: &[PathBuf], config: &Config, go_on: &mut dyn FnMut() -> bool) -> Vec<Game> {
     let mut files = Vec::new();
     let mut visited = HashSet::new();
-    for root in &config.rom_dirs {
+    for root in roots {
         if root.is_dir() {
-            collect(root, MAX_DEPTH, &mut visited, &mut files);
+            collect(root, MAX_DEPTH, &mut visited, &mut files, go_on);
         } else if root.is_file() {
             files.push(root.clone());
         }
     }
-    let hidden: HashSet<String> = files.iter().flat_map(|f| listed_files(f)).map(|p| key(&p)).collect();
-    let sheets: HashSet<String> = files
-        .iter()
-        .filter(|f| matches!(extension(f).as_str(), "cue" | "ccd" | "gdi"))
-        .map(|f| key(&f.with_extension("")))
-        .collect();
+    let (mut hidden, mut sheets) = (HashSet::new(), HashSet::new());
+    let mut discs = Vec::new();
+    for file in &files {
+        if !go_on() {
+            break;
+        }
+        let listed = listed_files(file);
+        let instead = discs_instead(file, config);
+        if instead.is_empty() {
+            hidden.extend(listed.iter().map(|p| key(p)));
+            if matches!(extension(file).as_str(), "cue" | "ccd" | "gdi") {
+                sheets.insert(key(&file.with_extension("")));
+            }
+        } else {
+            hidden.insert(key(file));
+            let others = listed.iter().filter(|p| !instead.contains(p));
+            hidden.extend(others.map(|p| key(p)));
+            discs.extend(instead);
+        }
+    }
+    files.extend(discs);
     let mut seen = HashSet::new();
     files.retain(|f| !hidden.contains(&key(f)) && !is_companion(f, &sheets) && seen.insert(f.clone()));
-    files.iter().filter_map(|path| game(path, config)).collect()
+    files.iter().take_while(|_| go_on()).filter_map(|path| game(path, config)).collect()
 }
 
 fn game(path: &Path, config: &Config) -> Option<Game> {
@@ -70,7 +94,13 @@ fn game(path: &Path, config: &Config) -> Option<Game> {
 }
 
 /// Follows links, but enters every real folder only once, so loops end.
-fn collect(dir: &Path, depth: usize, visited: &mut HashSet<PathBuf>, files: &mut Vec<PathBuf>) {
+fn collect(
+    dir: &Path,
+    depth: usize,
+    visited: &mut HashSet<PathBuf>,
+    files: &mut Vec<PathBuf>,
+    go_on: &mut dyn FnMut() -> bool,
+) {
     if !dir.canonicalize().is_ok_and(|real| visited.insert(real)) {
         return;
     }
@@ -81,14 +111,21 @@ fn collect(dir: &Path, depth: usize, visited: &mut HashSet<PathBuf>, files: &mut
     let Ok(entries) = dir.read_dir() else {
         return;
     };
-    let mut paths: Vec<PathBuf> =
-        entries.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()).collect();
+    let mut paths: Vec<PathBuf> = entries
+        .take_while(|_| go_on())
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .map(|e| e.path())
+        .collect();
     paths.sort();
     for path in paths {
+        if !go_on() {
+            return;
+        }
         if path.is_file() {
             files.push(path);
         } else if depth > 0 && path.is_dir() {
-            collect(&path, depth - 1, visited, files);
+            collect(&path, depth - 1, visited, files, go_on);
         }
     }
 }
@@ -126,12 +163,45 @@ pub fn identify(path: &Path, config: &Config) -> Kind {
     // A playlist without any discs in it is just music.
     let playlist = ext == "m3u"
         && !listed.iter().any(|p| DISCS.contains(&&*extension(p)) || consoles::by_extension(&extension(p)).is_some());
-    if DISCS.contains(&&*ext) && !playlist { Kind::Unknown } else { Kind::NotARom }
+    if DISCS.contains(&&*ext) && !playlist {
+        // The folder may know the discs of a playlist, but not the playlist itself.
+        let disc = listed.iter().find(|p| p.is_file() && extension(p) != "m3u");
+        match disc.filter(|_| ext == "m3u").map(|p| identify(p, config)) {
+            Some(Kind::Known(console)) if NO_LISTS.contains(&console.id) => Kind::Known(console),
+            _ => Kind::Unknown,
+        }
+    } else {
+        Kind::NotARom
+    }
+}
+
+/// The discs to open in place of this list. Empty when the list itself is what gets opened.
+pub fn discs_instead(path: &Path, config: &Config) -> Vec<PathBuf> {
+    let is_list = |path: &Path| LISTS.contains(&extension(path).as_str());
+    let unused =
+        is_list(path) && matches!(identify(path, config), Kind::Known(console) if NO_LISTS.contains(&console.id));
+    if !unused {
+        return Vec::new();
+    }
+    // A sheet names the tracks of one disc, a playlist has a disc on every line.
+    let first_track = |sheet: &Path| listed_files(sheet).into_iter().find(|p| p.is_file());
+    if extension(path) != "m3u" {
+        return first_track(path).into_iter().collect();
+    }
+    listed_files(path)
+        .into_iter()
+        .filter(|disc| disc.is_file())
+        .filter_map(|disc| if is_list(&disc) { first_track(&disc) } else { Some(disc) })
+        .collect()
 }
 
 fn is_document(path: &Path) -> bool {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    // Mega Drive games share their file type with notes, but are never plain text.
+    let mut start = Vec::new();
+    let read = File::open(path).is_ok_and(|file| file.take(512).read_to_end(&mut start).is_ok());
     ["readme", "license", "changelog", "notes"].iter().any(|word| stem.starts_with(word))
+        || (read && !start.is_empty() && !start.contains(&0))
 }
 
 /// Files that sit next to games without being one. `sheets` has every disc sheet without its type.
@@ -357,6 +427,7 @@ mod tests {
         }
         dir.file("misc/song.mp3", b"");
         dir.file("Mega Drive/README.md", b"");
+        dir.file("Mega Drive/Shopping.md", b"# Milk and eggs");
         dir.file("Mega Drive/Six.md", b"");
         assert_eq!(
             scan_dir(&dir),
@@ -387,6 +458,25 @@ mod tests {
         dir.file("music/mix.m3u", b"song.mp3\n");
         let titles: Vec<_> = scan_dir(&dir).into_iter().map(|(t, _)| t).collect();
         assert_eq!(titles, ["Empty", "Epic", "Race", "Solo"]);
+    }
+
+    #[test]
+    fn lists_the_discs_when_the_emulator_opens_no_lists() {
+        let dir = TempDir::new("roms-ps2");
+        dir.file("PS2/Epic.m3u", b"Epic (Disc 1).chd\nEpic (Disc 2).cue\n");
+        dir.file("PS2/Epic (Disc 1).chd", b"");
+        dir.file("PS2/Epic (Disc 2).cue", b"FILE \"Epic (Disc 2).bin\" BINARY\n");
+        dir.file("PS2/Epic (Disc 2).bin", b"");
+        dir.file("PS2/Solo.cue", b"FILE \"Solo (Track 1).bin\" BINARY\nFILE \"Solo (Track 2).bin\" BINARY\n");
+        dir.file("PS2/Solo (Track 1).bin", b"");
+        dir.file("PS2/Solo (Track 2).bin", b"");
+        let config = Config { rom_dirs: vec![dir.0.clone()], ..Default::default() };
+        let games = scan(&config);
+        assert!(games.iter().all(|g| g.platform == "PlayStation 2"));
+        let mut ids: Vec<_> = games.into_iter().map(|g| g.id).collect();
+        ids.sort();
+        let id = |name: &str| format!("rom:{}", dir.0.join("PS2").join(name).to_string_lossy());
+        assert_eq!(ids, [id("Epic (Disc 1).chd"), id("Epic (Disc 2).bin"), id("Solo (Track 1).bin")]);
     }
 
     #[test]

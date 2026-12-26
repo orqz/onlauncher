@@ -11,10 +11,10 @@ pub fn scan(config: &Config) -> Vec<Game> {
     config.local_games.iter().filter(|p| p.exists()).filter_map(|path| game(path, &host)).collect()
 }
 
-fn game(path: &Path, host: &Host) -> Option<Game> {
+pub(super) fn game(path: &Path, host: &Host) -> Option<Game> {
     let (title, launch, install_dir) = if extension(path) == "desktop" {
         let shortcut = Shortcut::read(path)?;
-        (shortcut.name, LaunchTarget::Exe { path: shortcut.program, args: shortcut.args }, None)
+        (shortcut.name, LaunchTarget::Exe { path: shortcut.program, args: shortcut.args }, shortcut.dir)
     } else if path.is_file() || host.is_program(path) {
         let launch = LaunchTarget::Exe { path: path.to_owned(), args: Vec::new() };
         (title(path), launch, path.parent().map(Path::to_owned))
@@ -43,11 +43,15 @@ pub fn add_path(path: &Path, config: &mut Config) -> Result<Added, String> {
     add_path_on(&Host::current(), path, config)
 }
 
-fn add_path_on(host: &Host, path: &Path, config: &mut Config) -> Result<Added, String> {
+pub(super) fn add_path_on(host: &Host, path: &Path, config: &mut Config) -> Result<Added, String> {
     let path = std::path::absolute(path).map_err(|_| "That file could not be opened.".to_owned())?;
     let name = name_of(&path);
     if !path.exists() {
         return Err(format!("{name} is no longer there."));
+    }
+    // The settings file holds plain text, so one such path would stop it from being saved.
+    if path.to_str().is_none() {
+        return Err(format!("{name} has unreadable characters in its path, so rename it first."));
     }
     let program = host.is_program(&path);
     if program && let Some(emulator) = programs::identify(&path) {
@@ -67,9 +71,22 @@ fn add_path_on(host: &Host, path: &Path, config: &mut Config) -> Result<Added, S
     if !is_binary(&path) {
         let path = sheet_for(&path).unwrap_or_else(|| path.clone());
         match roms::identify(&path, config) {
-            Kind::Known(_) => {
-                if !covered(&path, config) {
-                    config.rom_dirs.push(path);
+            Kind::Known(console) => {
+                let mut files = roms::discs_instead(&path, config);
+                for disc in &files {
+                    // The user may have named the console for the sheet only.
+                    if !matches!(roms::identify(disc, config), Kind::Known(_)) {
+                        let key = disc.to_string_lossy().into_owned();
+                        config.rom_systems.insert(key, console.id.into());
+                    }
+                }
+                if files.is_empty() {
+                    files.push(path);
+                }
+                for file in files {
+                    if !covered(&file, config) {
+                        config.rom_dirs.push(file);
+                    }
                 }
                 return Ok(Added::Game);
             }
@@ -100,6 +117,20 @@ pub fn add_game(path: &Path, config: &mut Config) {
     if !config.local_games.iter().any(|known| same(known, path)) {
         config.local_games.push(path.to_owned());
     }
+}
+
+/// Takes back what the user added. The files themselves stay. False when it was not added by itself.
+pub fn forget(path: &Path, config: &mut Config) -> bool {
+    let count = |config: &Config| config.rom_dirs.len() + config.local_games.len() + config.emulators.len();
+    let before = count(config);
+    config.rom_dirs.retain(|p| p != path);
+    config.local_games.retain(|p| p != path);
+    config.emulators.retain(|_, p| p != path);
+    let found = count(config) < before;
+    if found {
+        config.rom_systems.remove(&*path.to_string_lossy());
+    }
+    found
 }
 
 /// Whether a scan already finds this ROM or folder.
@@ -181,6 +212,8 @@ struct Shortcut {
     name: String,
     program: PathBuf,
     args: Vec<String>,
+    /// The folder to start in.
+    dir: Option<PathBuf>,
 }
 
 impl Shortcut {
@@ -204,7 +237,12 @@ impl Shortcut {
         }
         let mut words = split_exec(&value("Exec")?).into_iter();
         let program = words.next().filter(|p| !p.is_empty())?;
-        Some(Shortcut { name: value("Name")?, program: program.into(), args: words.collect() })
+        Some(Shortcut {
+            name: value("Name")?,
+            program: program.into(),
+            args: words.collect(),
+            dir: value("Path").map(PathBuf::from).filter(|dir| dir.is_absolute()),
+        })
     }
 }
 
@@ -223,7 +261,10 @@ fn split_exec(line: &str) -> Vec<String> {
                 quoted = !quoted;
                 started = true;
             }
-            '\\' if quoted => word.extend(chars.next()),
+            '\\' => {
+                word.extend(chars.next());
+                started = true;
+            }
             '%' => {
                 if let Some('%') = chars.next() {
                     word.push('%');
@@ -272,7 +313,24 @@ mod tests {
         let shortcut = Shortcut::parse(text).unwrap();
         assert_eq!(shortcut.program, Path::new("/opt/my cake/run"));
         assert_eq!(shortcut.args, ["--size=100%"]);
+        assert_eq!(shortcut.dir, None);
+        #[cfg(unix)]
+        {
+            let text = "[Desktop Entry]\nName=Cake\nExec=cake\nPath=/opt/my cake\n";
+            assert_eq!(Shortcut::parse(text).unwrap().dir, Some("/opt/my cake".into()));
+        }
         assert!(Shortcut::parse("[Desktop Entry]\nType=Link\nName=x\nURL=y").is_none());
+    }
+
+    #[test]
+    fn reads_shortcuts_made_by_wine() {
+        let text = r#"[Desktop Entry]
+Name=Cake
+Exec=env WINEPREFIX="/home/me/.wine" wine C:\\\\Cake\\\\Cake\\ Quest.lnk
+"#;
+        let shortcut = Shortcut::parse(text).unwrap();
+        assert_eq!(shortcut.program, Path::new("env"));
+        assert_eq!(shortcut.args, ["WINEPREFIX=/home/me/.wine", "wine", r"C:\Cake\Cake Quest.lnk"]);
     }
 
     #[cfg(unix)]
@@ -315,6 +373,19 @@ mod tests {
         assert_eq!(config.rom_dirs, [rom, folder, unclear]);
     }
 
+    /// Other systems refuse to create such a file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn refuses_paths_that_cannot_be_saved() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = TempDir::new("unreadable");
+        let rom = dir.0.join(std::ffi::OsStr::from_bytes(b"Cake\xff.gba"));
+        std::fs::write(&rom, b"").unwrap();
+        let mut config = Config::default();
+        assert!(add_path_on(&test_host(&dir.0), &rom, &mut config).is_err());
+        assert!(serde_json::to_vec(&config).is_ok() && config.rom_dirs.is_empty());
+    }
+
     #[test]
     fn picking_half_a_disc_adds_its_sheet() {
         let dir = TempDir::new("sheet");
@@ -323,5 +394,22 @@ mod tests {
         let mut config = Config::default();
         assert!(add_path_on(&test_host(&dir.0), &bin, &mut config).is_ok());
         assert_eq!(config.rom_dirs, [cue]);
+    }
+
+    #[test]
+    fn a_sheet_for_playstation_2_adds_its_disc() {
+        let dir = TempDir::new("sheet-ps2");
+        let host = test_host(&dir.0);
+        let cue = dir.file("misc/Cake.cue", b"FILE \"Cake.bin\" BINARY");
+        let bin = dir.file("misc/Cake.bin", b"");
+        let mut config = Config::default();
+        let asked = add_path_on(&host, &bin, &mut config);
+        assert!(matches!(asked, Ok(Added::WhichConsole(path)) if path == cue));
+        let key = cue.to_string_lossy().into_owned();
+        config.rom_systems.insert(key, "ps2".into());
+        assert!(matches!(add_path_on(&host, &cue, &mut config), Ok(Added::Game)));
+        assert_eq!(config.rom_dirs, [bin]);
+        let games = roms::scan(&config);
+        assert_eq!((games.len(), &*games[0].platform), (1, "PlayStation 2"));
     }
 }

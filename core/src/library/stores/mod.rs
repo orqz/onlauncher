@@ -1,14 +1,17 @@
 //! Games installed through other launchers.
 mod appinfo;
 mod epic;
+mod galaxy;
 mod gog;
 mod heroic;
 #[cfg(target_os = "linux")]
 mod lutris;
-mod registry;
+pub(crate) mod registry;
 mod steam;
 mod ubisoft;
 mod vdf;
+
+pub use steam::{App as SteamApp, mentions_anticheat};
 
 use crate::model::*;
 use std::collections::HashSet;
@@ -27,6 +30,32 @@ pub fn scan() -> Vec<Game> {
     games
 }
 
+/// Every game the user owns, installed or not. `steam` is what Steam says about
+/// the account; the rest is what other launchers keep in their own files.
+///
+/// The Epic, Ubisoft and EA launchers are missing here, as they keep no
+/// documented list of what the user owns.
+pub fn owned(steam: &[SteamApp]) -> Vec<Game> {
+    #[cfg(target_os = "linux")]
+    let (in_lutris, from_lutris) = lutris::owned();
+    #[cfg(not(target_os = "linux"))]
+    let (in_lutris, from_lutris) = (Vec::<SteamApp>::new(), Vec::<Game>::new());
+
+    let mut games = steam::owned(steam.iter().chain(&in_lutris));
+    games.extend(heroic::owned().into_iter().chain(galaxy::owned()).chain(from_lutris).filter(|g| !is_extra(&g.title)));
+    let mut seen = HashSet::new();
+    games.retain(|game| seen.insert(game.id.clone()));
+    games
+}
+
+/// Things stores sell next to games, told by name where a store does not say.
+fn is_extra(title: &str) -> bool {
+    const ENDINGS: &[&str] =
+        &["soundtrack", " ost", "original score", "artbook", "art book", "dedicated server", " sdk"];
+    let title = title.trim().to_lowercase();
+    ENDINGS.iter().any(|ending| title.ends_with(ending))
+}
+
 /// Ubisoft Connect also registers its games bought on Steam or Epic. Keep the
 /// entry of the store that installed them.
 fn drop_ubisoft_copies(games: &mut Vec<Game>) {
@@ -42,7 +71,13 @@ fn drop_ubisoft_copies(games: &mut Vec<Game>) {
 
 /// Windows launchers disagree on slashes and capitals for the same folder.
 fn folder_key(dir: &Path) -> String {
-    dir.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()
+    let dir = dir.to_string_lossy().replace('\\', "/").to_lowercase();
+    // Resolved Windows paths start with `\\?\`, and those on a network with `\\?\UNC\`.
+    let dir = match dir.strip_prefix("//?/unc/") {
+        Some(rest) => format!("//{rest}"),
+        None => dir.strip_prefix("//?/").unwrap_or(&dir).to_owned(),
+    };
+    dir.trim_end_matches('/').to_owned()
 }
 
 fn pc_game(id: String, title: String, source: Source, launch: LaunchTarget) -> Game {
@@ -135,6 +170,24 @@ mod tests {
         drop_ubisoft_copies(&mut games);
         assert_eq!(games.len(), 2);
         assert_eq!(games[1].install_dir, Some("D:/Ubisoft/Rayman/".into()));
+    }
+
+    #[test]
+    fn tells_extras_by_name() {
+        for extra in ["Quail Quest Soundtrack", "Quail Quest OST", "Quail Dedicated Server", "Quail SDK "] {
+            assert!(is_extra(extra), "{extra}");
+        }
+        for game in ["Quail Quest", "Frost", "Soundtrack Hero"] {
+            assert!(!is_extra(game), "{game}");
+        }
+    }
+
+    #[test]
+    fn resolved_windows_folders_are_the_same_folders() {
+        let same = |a: &str, b: &str| folder_key(Path::new(a)) == folder_key(Path::new(b));
+        assert!(same(r"\\?\D:\Steam\steamapps\common\Siege", "d:/steam/steamapps/common/Siege/"));
+        assert!(same(r"\\?\UNC\nas\games\Siege", r"\\nas\games\Siege"));
+        assert!(!same(r"\\?\D:\Siege", r"\\?\E:\Siege"));
     }
 
     #[test]

@@ -1,19 +1,130 @@
-//! Colours, type and small building blocks. Sizes assume a 1080-unit tall screen.
-use bevy::prelude::*;
+//! Colours and type. Sizes assume a 1080-unit tall screen.
+use bevy::{
+    prelude::*,
+    text::{Font, LetterSpacing},
+};
 
-pub const INK: Color = Color::srgb(0.055, 0.098, 0.118);
-pub const PAPER: Color = Color::srgb(0.945, 0.953, 0.937);
-pub const MUTED: Color = Color::srgb(0.675, 0.729, 0.733);
-pub const LAMP: Color = Color::srgb(1.0, 0.816, 0.384);
-pub const GOOD: Color = Color::srgb(0.525, 0.831, 0.592);
+/// Around the window.
+pub const GROUND: Color = Color::srgb(0.039, 0.039, 0.047);
+pub const DARK: Color = Color::srgb(0.047, 0.047, 0.059);
+/// The dark pill. Colours are mixed as light, which lets more through than a design tool does, so this is nearly solid.
+pub const PILL: Color = Color::srgba(0.047, 0.047, 0.059, 0.985);
+pub const PILL_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.006);
+/// The selected thing, and the only accent.
+pub const WHITE: Color = Color::WHITE;
+pub const SOFT: Color = Color::srgba(1.0, 1.0, 1.0, 0.72);
+pub const MUTED: Color = Color::srgb(0.663, 0.663, 0.690);
+/// Icons that are not chosen.
+pub const FAINT: Color = Color::srgb(0.553, 0.553, 0.580);
+/// Outlines on art and glass, and on white.
+pub const OUTLINE: Color = Color::srgba(1.0, 1.0, 1.0, 0.55);
+pub const OUTLINE_SOFT: Color = Color::srgba(1.0, 1.0, 1.0, 0.24);
+pub const OUTLINE_DARK: Color = Color::srgba(0.047, 0.047, 0.059, 0.42);
+/// Behind the letter of the user.
+pub const FACE: Color = Color::srgb(0.169, 0.169, 0.200);
+pub const ONLINE: Color = Color::srgb(0.263, 0.769, 0.420);
+pub const AWAY: Color = Color::srgb(0.910, 0.698, 0.235);
+pub const BUSY: Color = Color::srgb(0.941, 0.439, 0.361);
 pub const BAD: Color = Color::srgb(0.965, 0.529, 0.455);
-/// Left edge shared by every screen.
-pub const EDGE: f32 = 110.0;
 
-/// The system's own interface font, so nothing needs to be bundled.
-const FONTS: &str = "'Segoe UI Variable Display', 'Segoe UI', 'SF Pro Display', \
-    'Helvetica Neue', Inter, Cantarell, 'Noto Sans', 'DejaVu Sans', sans-serif";
+/// Left edge of screens that fill the window.
+pub const EDGE: f32 = 214.0;
 
+/// Figtree first, then the system's own font for letters it does not have.
+const FONTS: &str = "Figtree, 'Segoe UI', 'SF Pro Display', 'Noto Sans', 'DejaVu Sans', sans-serif";
+
+/// Keeps the fonts loaded.
+#[derive(Resource)]
+struct Fonts {
+    _figtree: [Handle<Font>; 4],
+}
+
+pub fn plugin(app: &mut bevy::app::App) {
+    app.add_systems(PreStartup, load).add_systems(Update, warm_up);
+}
+
+/// Sizes and weights in use, the ones seen first at the front. Add yours when a screen uses a new one.
+const STYLES: [(f32, u16); 43] = [
+    (30.0, 800),
+    (34.0, 700),
+    (32.0, 700),
+    (28.0, 700),
+    (28.0, 600),
+    (27.0, 500),
+    (26.0, 600),
+    (25.0, 600),
+    (25.0, 700),
+    (24.0, 600),
+    (23.0, 700),
+    (23.0, 600),
+    (23.0, 500),
+    (21.0, 700),
+    (21.0, 600),
+    (21.0, 500),
+    (20.0, 700),
+    (20.0, 500),
+    (19.0, 500),
+    (18.0, 500),
+    (17.0, 600),
+    (17.0, 700),
+    (27.0, 700),
+    (24.0, 700),
+    (22.0, 500),
+    (40.0, 700),
+    (56.0, 800),
+    (52.0, 800),
+    (31.0, 800),
+    (66.0, 800),
+    (84.0, 800),
+    (62.0, 800),
+    (50.0, 800),
+    (30.0, 600),
+    (30.0, 700),
+    (40.0, 800),
+    (32.0, 800),
+    (26.0, 800),
+    (20.0, 600),
+    (22.0, 600),
+    (22.0, 700),
+    (27.0, 600),
+    (34.0, 600),
+];
+
+const LETTERS: [&str; 2] = ["abcdefghijklmnopqrstuvwxyz0123456789.,:'", "ABCDEFGHIJKLMNOPQRSTUVWXYZ-%&+!?…()/€$"];
+
+/// Drawing letters for the first time takes long enough to drop frames, so it is done while the app starts,
+/// a few in each frame. They are drawn again when the size of the window changes.
+fn warm_up(
+    mut commands: Commands,
+    scale: Res<UiScale>,
+    mut done: Local<usize>,
+    mut warmed: Local<f32>,
+    mut last: Local<Option<Entity>>,
+) {
+    if let Some(letters) = last.take() {
+        commands.entity(letters).despawn();
+    }
+    if *warmed != scale.0 {
+        (*done, *warmed) = (0, scale.0);
+    }
+    let Some(&(size, weight)) = STYLES.get(*done / LETTERS.len()) else { return };
+    let letters = text(LETTERS[*done % LETTERS.len()], size, weight, Color::NONE);
+    let node = Node { position_type: PositionType::Absolute, ..default() };
+    *last = Some(commands.spawn((letters, node, Visibility::Hidden)).id());
+    *done += 1;
+}
+
+fn load(mut fonts: ResMut<Assets<Font>>, mut commands: Commands) {
+    let files: [&[u8]; 4] = [
+        include_bytes!("../assets/fonts/Figtree-Medium.ttf"),
+        include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
+        include_bytes!("../assets/fonts/Figtree-Bold.ttf"),
+        include_bytes!("../assets/fonts/Figtree-ExtraBold.ttf"),
+    ];
+    commands.insert_resource(Fonts { _figtree: files.map(|file| fonts.add(Font::from_bytes(file.to_vec()))) });
+}
+
+/// There are files for the weights 500, 600, 700 and 800.
 pub fn text(value: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
     (
         Text::new(value),
@@ -23,6 +134,8 @@ pub fn text(value: impl Into<String>, size: f32, weight: u16, color: Color) -> i
             weight: FontWeight(weight),
             ..default()
         },
+        // Large words look loose without this.
+        LetterSpacing::Px(if size >= 40.0 || weight >= 800 { size * -0.03 } else { 0.0 }),
         TextColor(color),
         Pickable::IGNORE,
     )
@@ -30,56 +143,20 @@ pub fn text(value: impl Into<String>, size: f32, weight: u16, color: Color) -> i
 
 /// A steady colour for games without art, picked from the title.
 pub fn tint(title: &str) -> Color {
-    let hash = title.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-    Color::oklch(0.46, 0.09, (hash % 360) as f32)
+    Color::oklch(0.46, 0.09, hue(title))
 }
 
-pub fn score_color(score: u32) -> Color {
-    match score {
-        75.. => GOOD,
-        50..=74 => LAMP,
-        _ => BAD,
-    }
+/// A brighter one for people without a picture.
+pub fn face(name: &str) -> Color {
+    Color::oklch(0.64, 0.15, hue(name))
 }
 
-/// Frame-rate independent easing towards a target.
+fn hue(name: &str) -> f32 {
+    let hash = name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    (hash % 360) as f32
+}
+
+/// Frame-rate independent easing towards a target, for light and colour. Things that move use `motion::Spring`.
 pub fn approach(value: f32, target: f32, speed: f32, dt: f32) -> f32 {
     if (value - target).abs() < 0.0005 { target } else { target + (value - target) * (-speed * dt).exp() }
-}
-
-/// Slides and fades a freshly spawned node into place.
-#[derive(Component)]
-pub struct Reveal {
-    age: f32,
-    from: Vec2,
-    alpha: Option<f32>,
-}
-
-impl Reveal {
-    pub fn new(order: usize, from: Vec2) -> Self {
-        Self { age: -(order as f32) * 0.035, from, alpha: None }
-    }
-}
-
-pub fn reveal(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut nodes: Query<(Entity, &mut Reveal, &mut UiTransform, Option<&mut TextColor>, Option<&mut ImageNode>)>,
-) {
-    for (entity, mut reveal, mut transform, color, image) in &mut nodes {
-        reveal.age += time.delta_secs().min(0.05);
-        let t = (reveal.age / 0.38).clamp(0.0, 1.0);
-        let eased = 1.0 - (1.0 - t).powi(4);
-        transform.translation = Val2::px(reveal.from.x * (1.0 - eased), reveal.from.y * (1.0 - eased));
-        if let Some(mut color) = color {
-            let full = *reveal.alpha.get_or_insert(color.0.alpha());
-            color.0.set_alpha(full * eased);
-        } else if let Some(mut image) = image {
-            let full = *reveal.alpha.get_or_insert(image.color.alpha());
-            image.color.set_alpha(full * eased);
-        }
-        if t >= 1.0 {
-            commands.entity(entity).remove::<Reveal>();
-        }
-    }
 }

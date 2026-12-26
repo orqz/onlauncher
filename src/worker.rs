@@ -1,7 +1,17 @@
 //! Slow work happens on background threads and reports back here, so frames never wait.
-use crate::state::Entry;
+use crate::{
+    art::{Key, Loaded},
+    settings::News,
+    state::Entry,
+};
 use bevy::prelude::*;
-use onlauncher_core::{Deal, Details, Game, Requirement, meta::BeatTimes};
+use onlauncher_core::{
+    Deal, Details, Game, Requirement,
+    library::{Peek, owned::Owned},
+    meta::{BeatTimes, SharpArt},
+    play::Session,
+};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Mutex, mpsc};
 
@@ -14,15 +24,35 @@ pub struct Beat {
 
 pub enum Msg {
     Library(Vec<Game>),
+    /// Games that are not installed, and the number of the question this answers.
+    Owned(Owned, u64),
+    /// A store was asked to install a game.
+    Installing(Result<(), String>),
     Details(String, Result<Details, String>),
     Offers(String, Result<Vec<Deal>, String>),
     Beat(String, Beat),
     Needs(String, Vec<Requirement>),
     Deals(Result<Vec<Deal>, String>),
+    /// Metacritic score and share of good reviews of a game on sale, by Steam id.
+    Scores(u32, (Option<u32>, Option<u32>)),
     /// What is in a folder, or None if it can't be opened.
     Folder(PathBuf, Option<Vec<Entry>>),
-    Launched(Result<(), String>),
-    Picture(PathBuf, Option<Image>),
+    Settings(News),
+    /// A game, and what is needed to follow it.
+    Launched(Game, Result<Box<Session>, String>),
+    /// The art of a Steam game that a friend plays.
+    FriendArt(u32, SharpArt),
+    Picture(Key, Option<Loaded>),
+    /// What adding a file or folder would bring, and the round it was asked in.
+    Peek(PathBuf, u64, Peek),
+    /// A job panicked, so its answer will never come.
+    Crashed,
+}
+
+/// None if the job panicked.
+pub fn catch<T>(job: impl FnOnce() -> T) -> Option<T> {
+    // The job owns what it works on, so nothing half-done is seen again.
+    catch_unwind(AssertUnwindSafe(job)).ok()
 }
 
 #[derive(Resource)]
@@ -41,11 +71,41 @@ impl Default for Worker {
 impl Worker {
     pub fn run(&self, job: impl FnOnce() -> Msg + Send + 'static) {
         let tx = self.tx.clone();
-        std::thread::spawn(move || tx.send(job()));
+        std::thread::spawn(move || {
+            // Nobody listens any more once the app closes.
+            let _ = tx.send(catch(job).unwrap_or(Msg::Crashed));
+        });
     }
 
-    /// A few at a time, so uploading pictures never costs a frame.
+    /// Runs a job again and again on its own thread, until it returns None.
+    pub fn keep_running(&self, mut job: impl FnMut() -> Option<Msg> + Send + 'static) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            loop {
+                // It may panic over one thing and still manage the next.
+                let Some(msg) = catch(&mut job).unwrap_or(Some(Msg::Crashed)) else { return };
+                if tx.send(msg).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// A few at a time, so a burst of answers never costs a frame.
     pub fn take(&self, limit: usize) -> Vec<Msg> {
         self.rx.lock().map(|rx| rx.try_iter().take(limit).collect()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_is_an_answer() {
+        let worker = Worker::default();
+        worker.run(|| panic!("on purpose"));
+        let answer = worker.rx.lock().unwrap().recv_timeout(std::time::Duration::from_secs(5));
+        assert!(matches!(answer, Ok(Msg::Crashed)));
     }
 }

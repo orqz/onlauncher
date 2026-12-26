@@ -1,9 +1,10 @@
 //! Steam games, and the shortcuts to other programs added to Steam.
 use super::registry::{self, Hive};
 use super::vdf::{self, Value};
-use super::{appinfo, env_dir, home, pc_game};
+use super::{appinfo, env_dir, home, is_extra, pc_game};
 use crate::model::*;
-use std::collections::{HashMap, HashSet};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -20,6 +21,11 @@ pub fn scan() -> Vec<Game> {
         .filter(|dir| seen.insert(dir.clone()))
         .flat_map(|dir| scan_install(&dir))
         .collect()
+}
+
+/// Whether Steam's data on the game mentions anti-cheat. None when there is no data.
+pub fn mentions_anticheat(appid: u32) -> Option<bool> {
+    install_dirs().iter().find_map(|dir| appinfo::mentions_anticheat(&dir.join("appcache"), appid))
 }
 
 fn install_dirs() -> Vec<PathBuf> {
@@ -68,7 +74,7 @@ fn scan_install(steam: &Path) -> Vec<Game> {
 
     let mut games: Vec<Game> = manifests
         .into_iter()
-        .filter(|m| is_game(m, kinds.get(&m.appid).map(String::as_str)))
+        .filter(|m| is_game(m.appid, &m.name, kinds.get(&m.appid).map(String::as_str)))
         .map(|m| {
             let played = history.remove(&m.appid).unwrap_or_default();
             let launch = LaunchTarget::Uri(format!("steam://rungameid/{}", m.appid));
@@ -86,6 +92,49 @@ fn scan_install(steam: &Path) -> Vec<Game> {
         games.extend(shortcuts(account));
     }
     games
+}
+
+/// An app in the user's account.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct App {
+    pub id: u32,
+    pub name: String,
+    pub minutes: Option<u32>,
+    pub last_played: Option<u64>,
+}
+
+/// The games among `apps`, which open Steam's install dialog when launched.
+pub fn owned<'a>(apps: impl Iterator<Item = &'a App>) -> Vec<Game> {
+    let installs: BTreeSet<_> = install_dirs().iter().filter_map(|dir| dir.canonicalize().ok()).collect();
+    owned_in(&installs, &apps.collect::<Vec<_>>())
+}
+
+fn owned_in(installs: &BTreeSet<PathBuf>, apps: &[&App]) -> Vec<Game> {
+    let ids = apps.iter().map(|app| app.id).collect();
+    let kinds: HashMap<_, _> =
+        installs.iter().flat_map(|steam| appinfo::kinds(&steam.join("appcache"), &ids)).collect();
+    let accounts: Vec<_> = installs.iter().map(|steam| (steam, account_dir(steam))).collect();
+    apps.iter()
+        .filter(|app| {
+            let kind = kinds.get(&app.id).map(String::as_str);
+            is_game(app.id, &app.name, kind) && (kind.is_some() || !is_extra(&app.name))
+        })
+        .map(|app| {
+            let install = LaunchTarget::Uri(format!("steam://install/{}", app.id));
+            let mut game = pc_game(format!("steam:{}", app.id), app.name.clone(), Source::Steam, install);
+            game.steam_appid = Some(app.id);
+            game.playtime = app.minutes;
+            game.last_played = app.last_played;
+            for (steam, account) in &accounts {
+                if game.cover.is_none() {
+                    add_custom_art(&mut game, account.as_deref(), app.id);
+                    add_store_art(&mut game, &steam.join("appcache/librarycache").join(app.id.to_string()));
+                }
+            }
+            game
+        })
+        .collect()
 }
 
 /// Folders that hold a `steamapps` folder.
@@ -137,14 +186,14 @@ fn timestamp(value: &Value, key: &str) -> Option<u64> {
     value.number(key)?.try_into().ok().filter(|&time| time > 0)
 }
 
-fn is_game(app: &Manifest, kind: Option<&str>) -> bool {
+fn is_game(appid: u32, name: &str, kind: Option<&str>) -> bool {
     const REDISTRIBUTABLES: u32 = 228_980;
-    if app.appid == REDISTRIBUTABLES {
+    if appid == REDISTRIBUTABLES {
         return false;
     }
     match kind {
         Some(kind) => matches!(kind, "game" | "demo" | "beta" | "mod"),
-        None => !is_tool_name(&app.name),
+        None => !is_tool_name(name),
     }
 }
 
@@ -352,11 +401,25 @@ mod tests {
 
     #[test]
     fn tells_games_from_tools() {
-        let app = |name: &str| Manifest { appid: 1, name: name.into(), install_dir: PathBuf::new(), last_played: None };
-        assert!(is_game(&app("Proton Pulse"), None));
-        assert!(!is_game(&app("Proton Experimental"), None));
-        assert!(!is_game(&app("Steam Linux Runtime 3.0 (sniper)"), None));
-        assert!(is_game(&app("Anything"), Some("game")));
-        assert!(!is_game(&app("Paint Program"), Some("application")));
+        assert!(is_game(1, "Proton Pulse", None));
+        assert!(!is_game(1, "Proton Experimental", None));
+        assert!(!is_game(1, "Steam Linux Runtime 3.0 (sniper)", None));
+        assert!(is_game(1, "Anything", Some("game")));
+        assert!(!is_game(1, "Paint Program", Some("application")));
+    }
+
+    #[test]
+    fn turns_owned_apps_into_games_to_install() {
+        let steam = TempDir::new("steam-owned");
+        let cover = steam.write("appcache/librarycache/30/aa/library_600x900.jpg", "");
+        let app = |id, name: &str| App { id, name: name.into(), minutes: Some(5), last_played: None };
+        let apps =
+            [app(30, "Quail Quest"), app(31, "Quail Quest Soundtrack"), app(32, "Proton 9.0"), app(228_980, "C")];
+        let games = owned_in(&BTreeSet::from([steam.0.clone()]), &apps.iter().collect::<Vec<_>>());
+        assert_eq!(games.len(), 1);
+        assert_eq!((games[0].id.as_str(), games[0].steam_appid), ("steam:30", Some(30)));
+        assert_eq!(games[0].launch, LaunchTarget::Uri("steam://install/30".into()));
+        assert_eq!((games[0].playtime, &games[0].cover), (Some(5), &Some(cover)));
+        assert_eq!(games[0].install_dir, None);
     }
 }

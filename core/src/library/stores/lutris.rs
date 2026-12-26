@@ -1,19 +1,74 @@
 //! Games installed through Lutris, from its SQLite database.
-use super::{env_dir, home, pc_game};
+use super::{SteamApp, encode, env_dir, home, pc_game};
 use crate::model::*;
 use rusqlite::{Connection, OpenFlags, Row, types::FromSql};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub fn scan() -> Vec<Game> {
+    installs().iter().flat_map(|(data, cache)| scan_install(data, cache).unwrap_or_default()).collect()
+}
+
+/// Data and cache folders.
+fn installs() -> [(PathBuf, PathBuf); 2] {
     let flatpak = home().join(".var/app/net.lutris.Lutris");
     [
         (env_dir("XDG_DATA_HOME", home().join(".local/share")), env_dir("XDG_CACHE_HOME", home().join(".cache"))),
         (flatpak.join("data"), flatpak.join("cache")),
     ]
-    .iter()
-    .flat_map(|(data, cache)| scan_install(&data.join("lutris"), &cache.join("lutris")).unwrap_or_default())
-    .collect()
+    .map(|(data, cache)| (data.join("lutris"), cache.join("lutris")))
+}
+
+/// What Lutris last saw in the user's accounts, with Steam's part on its own.
+pub fn owned() -> (Vec<SteamApp>, Vec<Game>) {
+    let mut found = (Vec::new(), Vec::new());
+    for (data, _) in installs() {
+        if let Ok((steam, games)) = owned_in(&data) {
+            found.0.extend(steam);
+            found.1.extend(games);
+        }
+    }
+    found
+}
+
+fn owned_in(data: &Path) -> rusqlite::Result<(Vec<SteamApp>, Vec<Game>)> {
+    let db = Connection::open_with_flags(data.join("pga.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut query = db.prepare(
+        "SELECT service, appid, name FROM service_games WHERE NOT EXISTS (
+             SELECT 1 FROM games WHERE installed = 1 AND games.service = service_games.service
+                                   AND service_id = service_games.appid)",
+    )?;
+    let mut rows = query.query([])?;
+    let (mut steam, mut games) = (Vec::new(), Vec::new());
+    while let Some(row) = rows.next()? {
+        let text = |name| column::<String>(row, name).filter(|text| !text.is_empty());
+        let (Some(service), Some(appid), Some(title)) = (text("service"), text("appid"), text("name")) else {
+            continue;
+        };
+        if service == "steam" {
+            steam.extend(appid.parse().ok().map(|id| SteamApp { id, name: title, ..Default::default() }));
+        } else {
+            games.extend(owned_game(&service, &appid, title));
+        }
+    }
+    Ok((steam, games))
+}
+
+/// None for services that list more than what the user bought, such as Flathub.
+fn owned_game(service: &str, appid: &str, title: String) -> Option<Game> {
+    // Epic and GOG ids match those of the stores' own launchers.
+    let (id, source) = match service {
+        "egs" => (format!("epic:{appid}"), Source::Epic),
+        "gog" => (format!("gog:{appid}"), Source::Gog),
+        // Not the number Ubisoft Connect uses.
+        "ubisoft" => (format!("lutris:ubisoft:{appid}"), Source::Ubisoft),
+        "amazon" | "ea_app" | "humblebundle" | "itchio" | "zoomplatform" => {
+            (format!("lutris:{service}:{appid}"), Source::Lutris)
+        }
+        _ => return None,
+    };
+    let install = LaunchTarget::Uri(format!("lutris:install/{service}:{}", encode(appid)));
+    Some(pc_game(id, title, source, install))
 }
 
 fn scan_install(data: &Path, cache: &Path) -> rusqlite::Result<Vec<Game>> {
@@ -108,9 +163,32 @@ mod tests {
     }
 
     #[test]
+    fn reads_what_the_user_owns() {
+        let lutris = TempDir::new("lutris-owned");
+        let db = Connection::open(lutris.0.join("pga.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE games (id INTEGER PRIMARY KEY, name TEXT, installed INTEGER, service TEXT, service_id TEXT);
+             CREATE TABLE service_games (id INTEGER PRIMARY KEY, service TEXT, appid TEXT, name TEXT);
+             INSERT INTO games VALUES (1, 'Old Quest', 1, 'gog', '77'), (2, 'Quail Quest', 0, 'egs', 'Quail');
+             INSERT INTO service_games (service, appid, name) VALUES
+                 ('gog', '77', 'Old Quest'), ('gog', '78', 'New Quest'), ('egs', 'Quail', 'Quail Quest'),
+                 ('steam', '10', 'Steam Quest'), ('steam', 'x', 'Broken'), ('humblebundle', 'a b', 'Bee'),
+                 ('flathub', 'org.example', 'Free For All'), ('gog', '79', NULL);",
+        )
+        .unwrap();
+        let (steam, games) = owned_in(&lutris.0).unwrap();
+        assert_eq!(steam, [SteamApp { id: 10, name: "Steam Quest".into(), ..Default::default() }]);
+        let ids: Vec<_> = games.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["gog:78", "epic:Quail", "lutris:humblebundle:a b"]);
+        assert_eq!(games[0].launch, LaunchTarget::Uri("lutris:install/gog:78".into()));
+        assert_eq!(games[2].launch, LaunchTarget::Uri("lutris:install/humblebundle:a%20b".into()));
+    }
+
+    #[test]
     fn missing_or_broken_database_is_an_error_not_a_panic() {
         let lutris = TempDir::new("lutris-broken");
         assert!(scan_install(&lutris.0, &lutris.0).is_err());
+        assert!(owned_in(&lutris.0).is_err());
         lutris.write("pga.db", "this is not a database");
         assert!(scan_install(&lutris.0, &lutris.0).is_err());
     }

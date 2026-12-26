@@ -1,18 +1,23 @@
 //! Ratings, art and deals from public web services, cached on disk.
 //!
-//! Only game titles, Steam app ids and the user's own Twitch keys (sent to
-//! Twitch and IGDB alone) ever leave the machine.
+//! Only game titles, Steam app ids, the country prices are for (sent to Steam
+//! alone) and the user's own Twitch keys (sent to Twitch and IGDB alone) ever
+//! leave the machine.
 use crate::model::*;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use std::{fs, thread};
 
 mod beat;
-pub use beat::{BEAT_SETUP, BeatTimes, beat_link, beat_ready, beat_times};
+mod price;
+mod sharp;
+pub use beat::{BEAT_SETUP, BeatTimes, beat_link, beat_ready, beat_times, check_beat};
+pub use price::{money, offers_in, price_country, top_deals_in};
+pub use sharp::{SharpArt, Sharpener, app_key, steam_art};
 
 const STEAM: &str = "https://store.steampowered.com";
 const STEAM_ART: &str = "https://shared.steamstatic.com/store_item_assets/steam/apps";
@@ -24,7 +29,7 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 const TOP_DEALS: usize = 24;
-const SCREENSHOTS: usize = 4;
+const SCREENSHOTS: usize = 7;
 const DOWNLOAD_THREADS: usize = 6;
 
 /// Blocking; call from a background thread.
@@ -40,9 +45,11 @@ pub fn details(game: &Game) -> Result<Details, String> {
 
     // Each entry lists candidates for one picture, best first.
     let art = |keys: &[&str]| keys.iter().map(|k| text(&app[*k])).collect::<Vec<_>>();
-    let mut cover = vec![format!("{STEAM_ART}/{appid}/library_600x900.jpg")];
+    let addresses = sharp::addresses(&[appid]).remove(&appid).unwrap_or_default();
+    // The normal size does until the [`Sharpener`] brings the sharp one.
+    let mut cover: Vec<_> = addresses.cover.into_iter().rev().collect();
     cover.extend(art(&["header_image"]));
-    let mut hero = vec![format!("{STEAM_ART}/{appid}/library_hero.jpg")];
+    let mut hero: Vec<_> = addresses.hero.into_iter().rev().collect();
     hero.extend(art(&["background_raw", "background", "header_image"]));
     if on_disk(&game.cover) {
         cover.clear();
@@ -60,19 +67,42 @@ pub fn details(game: &Game) -> Result<Details, String> {
     Ok(details)
 }
 
-/// Best current deals, biggest first. Blocking.
+/// The Metacritic score of any Steam game and its share of positive reviews. Blocking.
+pub fn scores(appid: u32) -> (Option<u32>, Option<u32>) {
+    let app = steam_app(appid).unwrap_or_default();
+    let positive = steam_reviews(appid).map(|(percent, _)| percent);
+    (score(&app["metacritic"]["score"]), positive)
+}
+
+/// Best current deals in the United States, biggest first; see
+/// [`top_deals_in`] for other countries. Blocking.
 pub fn top_deals() -> Result<Vec<Deal>, String> {
+    let raw = top_deals_raw()?;
+    Ok(with_images(parse_top_deals(&raw, &stores()?)))
+}
+
+fn top_deals_raw() -> Result<Value, String> {
     let url = format!("{CHEAPSHARK}/api/1.0/deals?sortBy=DealRating&onSale=1&pageSize=60");
-    let raw = cached_json("deals-top.json", HOUR, &url, Value::is_array)?;
-    let found = parse_top_deals(&raw, &stores()?);
-    let (mut deals, art): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+    cached_json("deals-top.json", HOUR, &url, Value::is_array)
+}
+
+fn with_images(found: Vec<(Deal, Vec<String>)>) -> Vec<Deal> {
+    let (mut deals, mut art): (Vec<Deal>, Vec<_>) = found.into_iter().unzip();
+    let ids: Vec<u32> = deals.iter().filter_map(|deal| deal.steam_appid).collect();
+    let mut known = sharp::addresses(&ids);
+    for (deal, urls) in deals.iter().zip(&mut art) {
+        if let Some(found) = deal.steam_appid.and_then(|id| known.remove(&id)) {
+            urls.splice(0..0, found.capsule);
+        }
+    }
     for (deal, image) in deals.iter_mut().zip(download_all(&art)) {
         deal.image = image;
     }
-    Ok(deals)
+    deals
 }
 
-/// Current offers for one game, cheapest first. Blocking.
+/// Current offers for one game in the United States, cheapest first; see
+/// [`offers_in`] for other countries. Blocking.
 pub fn deals_for(title: &str) -> Result<Vec<Deal>, String> {
     if match_key(title).is_empty() {
         return Ok(Vec::new());
@@ -299,10 +329,13 @@ fn parse_deal(
         store: stores.get(&text(&item["storeID"]))?.clone(),
         price: number(&item[price])? as f32,
         normal_price: number(&item[normal_price])? as f32,
+        currency: "USD".into(),
         savings_percent: number(&item["savings"]).unwrap_or(0.0).round() as u32,
         metacritic: score(&item["metacriticScore"]),
+        steam_positive: score(&item["steamRatingPercent"]),
+        steam_appid: price::steam_id(item),
         url: format!("{CHEAPSHARK}/redirect?dealID={id}"),
-        image: None,
+        ..Deal::default()
     })
 }
 
@@ -331,7 +364,7 @@ fn matching(title: &str, candidates: &[String], strict: bool) -> Vec<usize> {
 }
 
 /// Lowercase letters and digits only, with common accents folded.
-fn match_key(title: &str) -> String {
+pub(crate) fn match_key(title: &str) -> String {
     let mut key = String::new();
     for c in title.chars().flat_map(char::to_lowercase) {
         match c {
@@ -390,7 +423,7 @@ fn without_tags(title: &str) -> String {
 
 // ---- JSON and text helpers ----
 
-fn list(value: &Value) -> &[Value] {
+pub(crate) fn list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
@@ -453,7 +486,7 @@ fn entity(name: &str) -> Option<char> {
 }
 
 /// Percent-encodes a query value.
-fn encode(value: &str) -> String {
+pub(crate) fn encode(value: &str) -> String {
     let mut out = String::new();
     for b in value.bytes() {
         match b {
@@ -469,9 +502,19 @@ fn hash(value: &str) -> u64 {
     value.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
+// ---- Anti-cheat ----
+
+/// The games known to use anti-cheat, as kept by the AreWeAntiCheatYet community.
+pub(crate) fn anticheat_list() -> Result<Value, String> {
+    const URL: &str = "https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/master/games.json";
+    // An answer that is far too short must not pass for "no anti-cheat anywhere".
+    let whole = |list: &Value| list.as_array().is_some_and(|games| games.len() > 500);
+    cached_json("anticheat.json", WEEK, URL, whole)
+}
+
 // ---- Network ----
 
-fn agent() -> &'static ureq::Agent {
+pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         ureq::Agent::config_builder()
@@ -504,8 +547,36 @@ fn receive(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>, limit:
 
 // ---- Cache ----
 
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     data_dir().join("cache")
+}
+
+/// Marks a file as used, so [`prune`] keeps it longer.
+pub(crate) fn touch(path: &Path) {
+    let file = fs::File::options().append(true).open(path);
+    // Only the order of removal depends on this.
+    let _ = file.and_then(|file| file.set_modified(SystemTime::now()));
+}
+
+/// Deletes the files unused for longest until at most `limit` bytes are left.
+pub(crate) fn prune(dir: &Path, limit: u64) {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
+        .filter_map(|entry| {
+            let about = entry.metadata().ok().filter(fs::Metadata::is_file)?;
+            Some((about.modified().ok()?, about.len(), entry.path()))
+        })
+        .collect();
+    files.sort();
+    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+    for (_, size, path) in files {
+        if total <= limit {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            total -= size;
+        }
+    }
 }
 
 /// [`cached`] for a plain web address.
@@ -547,7 +618,7 @@ fn is_fresh(path: &Path, max_age: Duration) -> bool {
 }
 
 /// Readers see the old file or the new one, never half of it.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -577,23 +648,36 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn image(url: &str) -> Option<PathBuf> {
+/// Where a picture is kept, without its extension.
+fn image_base(dir: &Path, url: &str) -> PathBuf {
+    dir.join(format!("image-{:016x}", hash(url)))
+}
+
+pub(crate) fn saved_image(dir: &Path, url: &str) -> Option<PathBuf> {
+    let base = image_base(dir, url);
+    let saved = ["jpg", "png", "webp"].map(|ext| base.with_extension(ext));
+    saved.into_iter().find(|p| p.is_file())
+}
+
+fn image(dir: &Path, url: &str) -> Option<PathBuf> {
     if !url.starts_with("https://") {
         return None;
     }
-    let base = cache_dir().join(format!("image-{:016x}", hash(url)));
-    let cached = ["jpg", "png", "webp"].map(|ext| base.with_extension(ext));
-    if let Some(path) = cached.into_iter().find(|p| p.is_file()) {
+    if let Some(path) = saved_image(dir, url) {
         return Some(path);
     }
     let bytes = fetch(url, IMAGE_LIMIT).ok()?;
-    let path = base.with_extension(image_extension(&bytes)?);
+    let path = image_base(dir, url).with_extension(image_extension(&bytes)?);
     // Another thread may have just saved the same picture.
     (write_atomic(&path, &bytes).is_ok() || path.is_file()).then_some(path)
 }
 
 /// Fetches one picture per entry, trying its candidates in order.
 fn download_all(wanted: &[Vec<String>]) -> Vec<Option<PathBuf>> {
+    download_to(&cache_dir(), wanted)
+}
+
+pub(crate) fn download_to(dir: &Path, wanted: &[Vec<String>]) -> Vec<Option<PathBuf>> {
     let next = AtomicUsize::new(0);
     let results = Mutex::new(vec![None; wanted.len()]);
     thread::scope(|scope| {
@@ -602,7 +686,7 @@ fn download_all(wanted: &[Vec<String>]) -> Vec<Option<PathBuf>> {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(urls) = wanted.get(i) else { break };
-                    let found = urls.iter().find_map(|url| image(url));
+                    let found = urls.iter().find_map(|url| image(dir, url));
                     if let Ok(mut results) = results.lock() {
                         results[i] = found;
                     }
@@ -748,6 +832,7 @@ mod tests {
         assert_eq!(deals.len(), 2);
         assert_eq!((deals[0].0.price, deals[1].0.price), (4.0, 1.0));
         assert_eq!(deals[0].0.savings_percent, 80);
+        assert_eq!(deals[0].0.steam_appid, Some(400));
         assert_eq!(deals[0].0.metacritic, None);
         assert_eq!(deals[0].0.url, "https://www.cheapshark.com/redirect?dealID=d");
         assert!(deals[0].1[0].ends_with("/400/header.jpg"));
@@ -759,6 +844,23 @@ mod tests {
         let offers = parse_offers(&offers, &stores);
         assert_eq!(offers[0].price, 1.99);
         assert_eq!(offers[0].url, "https://www.cheapshark.com/redirect?dealID=a%2Fb");
+    }
+
+    #[test]
+    fn pruning_removes_the_oldest_first() {
+        let dir = std::env::temp_dir().join(format!("onlauncher-prune-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let paths = ["new", "old", "used"].map(|name| dir.join(name));
+        for (path, age) in paths.iter().zip([10, 30, 60]) {
+            fs::write(path, [0; 100]).unwrap();
+            let file = fs::File::options().append(true).open(path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+        }
+        touch(&paths[2]);
+        prune(&dir, 200);
+        let left = paths.map(|path| path.exists());
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, [true, false, true]);
     }
 
     #[test]

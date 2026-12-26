@@ -1,28 +1,61 @@
-//! Steam's local cache of store data, read only to tell games from tools and
-//! apps. The format is undocumented, so anything unexpected counts as unknown.
-use super::vdf::{self, Reader};
+//! Steam's local cache of store data, read to tell games from tools and apps and
+//! to spot anti-cheat. The format is undocumented, so anything unexpected counts
+//! as unknown.
+use super::vdf::{self, Reader, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// The kind of each app in `wanted`, in lowercase: "game", "tool", "application"...
 pub fn kinds(appcache: &Path, wanted: &HashSet<u32>) -> HashMap<u32, String> {
-    let mut kinds = HashMap::new();
+    collect(appcache, wanted, kind)
+}
+
+/// Whether Steam's data on the game mentions anti-cheat. None when there is no data.
+pub fn mentions_anticheat(appcache: &Path, appid: u32) -> Option<bool> {
+    collect(appcache, &HashSet::from([appid]), anticheat).remove(&appid)
+}
+
+fn collect<T>(appcache: &Path, wanted: &HashSet<u32>, pick: Pick<T>) -> HashMap<u32, T> {
+    let mut found = HashMap::new();
     if let Ok(bytes) = std::fs::read(appcache.join("appinfo.vdf")) {
-        single_file(&bytes, wanted, &mut kinds);
+        single_file(&bytes, wanted, pick, &mut found);
     }
     // Newer Steam versions split the cache over a folder of files. A single file
     // next to it is a leftover, so the folder has the last word.
     for file in std::fs::read_dir(appcache.join("appinfo")).into_iter().flatten().flatten() {
         if let Ok(bytes) = std::fs::read(file.path()) {
-            split_file(&bytes, wanted, &mut kinds);
+            split_file(&bytes, wanted, pick, &mut found);
         }
     }
-    kinds
+    found
 }
 
-fn kind(data: &[u8], keys: Option<&[&str]>) -> Option<String> {
-    let info = vdf::parse_binary(data, keys)?;
+/// Takes what is needed from the data of one app.
+type Pick<T> = fn(&Value) -> Option<T>;
+
+fn kind(info: &Value) -> Option<String> {
     Some(info.at(&["appinfo", "common", "type"])?.as_str()?.to_lowercase())
+}
+
+fn anticheat(info: &Value) -> Option<bool> {
+    // The number of the store category "Valve Anti-Cheat enabled".
+    const VAC: &str = "category_8";
+    let common = info.at(&["appinfo", "common"])?;
+    let vac = common.get("category").and_then(|list| list.number(VAC)) == Some(1);
+    Some(vac || mentions(info))
+}
+
+/// Start options, test results and versions give anti-cheats away.
+fn mentions(value: &Value) -> bool {
+    let named = |text: &str| {
+        let text = text.to_lowercase().replace([' ', '-', '_'], "");
+        text.contains("anticheat") || text.contains("battleye")
+    };
+    match value {
+        Value::Text(text) => named(text),
+        Value::Number(_) => false,
+        Value::Map(entries) => entries.iter().any(|(key, value)| named(key) || mentions(value)),
+    }
 }
 
 fn key_table(bytes: &[u8]) -> Vec<&str> {
@@ -31,7 +64,7 @@ fn key_table(bytes: &[u8]) -> Vec<&str> {
 }
 
 /// Apps one after the other: id, length, a fixed header, then the data.
-fn single_file(bytes: &[u8], wanted: &HashSet<u32>, kinds: &mut HashMap<u32, String>) -> Option<()> {
+fn single_file<T>(bytes: &[u8], wanted: &HashSet<u32>, pick: Pick<T>, found: &mut HashMap<u32, T>) -> Option<()> {
     let mut reader = Reader(bytes);
     let magic = reader.u32()?;
     let _universe = reader.u32()?;
@@ -53,16 +86,16 @@ fn single_file(bytes: &[u8], wanted: &HashSet<u32>, kinds: &mut HashMap<u32, Str
         let len = reader.u32()? as usize;
         let app = reader.take(len)?;
         if wanted.contains(&id)
-            && let Some(kind) = app.get(header..).and_then(|data| kind(data, keys.as_deref()))
+            && let Some(value) = app.get(header..).and_then(|data| pick(&vdf::parse_binary(data, keys.as_deref())?))
         {
-            kinds.insert(id, kind);
+            found.insert(id, value);
         }
     }
 }
 
 /// An index of apps, then the key table, then the data the index points into,
 /// where each app starts with a checksum.
-fn split_file(bytes: &[u8], wanted: &HashSet<u32>, kinds: &mut HashMap<u32, String>) -> Option<()> {
+fn split_file<T>(bytes: &[u8], wanted: &HashSet<u32>, pick: Pick<T>, found: &mut HashMap<u32, T>) -> Option<()> {
     const CHECKSUM: usize = 20;
     let mut reader = Reader(bytes);
     if reader.u32()? != 0x0756_442a {
@@ -86,9 +119,9 @@ fn split_file(bytes: &[u8], wanted: &HashSet<u32>, kinds: &mut HashMap<u32, Stri
         index.take(extra_len)?;
         if wanted.contains(&id)
             && let Some(app) = data.get(start..).and_then(|rest| rest.get(..len))
-            && let Some(kind) = app.get(CHECKSUM..).and_then(|data| kind(data, Some(&keys)))
+            && let Some(value) = app.get(CHECKSUM..).and_then(|data| pick(&vdf::parse_binary(data, Some(&keys))?))
         {
-            kinds.insert(id, kind);
+            found.insert(id, value);
         }
     }
     Some(())
@@ -131,7 +164,7 @@ mod tests {
     #[test]
     fn reads_split_cache() {
         let mut kinds = HashMap::new();
-        split_file(&split_fixture(), &HashSet::from([10, 20, 30]), &mut kinds).unwrap();
+        split_file(&split_fixture(), &HashSet::from([10, 20, 30]), kind, &mut kinds).unwrap();
         assert_eq!(kinds, HashMap::from([(10, "game".into()), (20, "application".into())]));
     }
 
@@ -151,16 +184,29 @@ mod tests {
         file.extend(KEYS);
 
         let mut kinds = HashMap::new();
-        single_file(&file, &HashSet::from([20]), &mut kinds).unwrap();
+        single_file(&file, &HashSet::from([20]), kind, &mut kinds).unwrap();
         assert_eq!(kinds, HashMap::from([(20, "tool".into())]));
+    }
+
+    #[test]
+    fn notices_anticheat_in_store_data() {
+        let game = |more: &str| {
+            let text = format!(r#""appinfo" {{ "common" {{ "type" "Game" {more} }} }}"#);
+            anticheat(&vdf::parse(&text).unwrap())
+        };
+        assert_eq!(game(""), Some(false));
+        assert_eq!(game(r#""category" { "category_1" "1" }"#), Some(false));
+        assert_eq!(game(r#""category" { "category_8" "1" }"#), Some(true));
+        assert_eq!(game(r#""launch" { "description" "Without Easy Anti-Cheat" }"#), Some(true));
+        assert_eq!(anticheat(&Value::Map(Vec::new())), None);
     }
 
     #[test]
     fn survives_cut_off_files() {
         let file = split_fixture();
         for len in 0..file.len() {
-            split_file(&file[..len], &HashSet::from([10, 20]), &mut HashMap::new());
-            single_file(&file[..len], &HashSet::from([10, 20]), &mut HashMap::new());
+            split_file(&file[..len], &HashSet::from([10, 20]), kind, &mut HashMap::new());
+            single_file(&file[..len], &HashSet::from([10, 20]), kind, &mut HashMap::new());
         }
     }
 }

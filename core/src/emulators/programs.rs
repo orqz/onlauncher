@@ -228,6 +228,16 @@ pub static EMULATORS: &[Emulator] = &[
     },
 ];
 
+/// File types that belong to a console, but that this emulator for it cannot open.
+const CANNOT_OPEN: &[(&str, &[&str])] =
+    &[("ares", &["7z", "m3u"]), ("dosbox", &["zip", "dosz"]), ("flycast", &["m3u"])];
+
+impl Emulator {
+    pub fn opens(&self, extension: &str) -> bool {
+        !CANNOT_OPEN.iter().any(|(id, types)| *id == self.id && types.contains(&extension))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Program {
     File(PathBuf),
@@ -301,6 +311,13 @@ mod tests {
         for emulator in EMULATORS {
             assert!(super::super::consoles::by_id(emulator.id).is_none(), "{} is also a console", emulator.id);
             assert!(emulator.args.iter().any(|a| matches!(*a, "{rom}" | "{stem}")));
+        }
+    }
+
+    #[test]
+    fn exceptions_name_real_emulators() {
+        for (id, _) in CANNOT_OPEN {
+            assert!(by_id(id).is_some(), "{id} is not in the table");
         }
     }
 

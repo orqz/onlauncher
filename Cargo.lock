@@ -4353,9 +4353,12 @@ name = "onlauncher"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "cpal",
  "image",
+ "libc",
  "onlauncher-core",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4365,6 +4368,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sysinfo",
  "ureq",
  "windows-registry",
 ]

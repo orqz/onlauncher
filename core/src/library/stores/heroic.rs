@@ -36,6 +36,30 @@ fn scan_config(config: &Path) -> Vec<Game> {
     games.into_iter().map(|(_, game)| game).collect()
 }
 
+/// Games in the user's Epic and GOG accounts, from the lists Heroic saved.
+pub fn owned() -> Vec<Game> {
+    config_dirs().iter().flat_map(|dir| owned_in(dir)).collect()
+}
+
+/// Asked to start a game that is not installed, Heroic offers to install it.
+fn owned_in(config: &Path) -> Vec<Game> {
+    [("legendary_library", "library", Source::Epic), ("gog_library", "games", Source::Gog)]
+        .into_iter()
+        .flat_map(|(file, key, source)| {
+            let library = read_json(&config.join(format!("store_cache/{file}.json"))).unwrap_or_default();
+            let games = list(&library, key)
+                .iter()
+                .filter(|info| !info.get("install").is_some_and(is_dlc))
+                .filter(|info| info.get("installable").and_then(Value::as_bool) != Some(false))
+                .filter_map(|info| {
+                    let title = json_text(info, "title")?.to_owned();
+                    Some(game(json_text(info, "app_name")?, title, source, None).1)
+                });
+            games.collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// Games paired with the name Heroic files them under.
 type Named = Vec<(String, Game)>;
 
@@ -174,8 +198,30 @@ mod tests {
     }
 
     #[test]
+    fn reads_what_the_user_owns() {
+        let config = TempDir::new("heroic-owned");
+        config.write(
+            "store_cache/legendary_library.json",
+            r#"{ "library": [
+                { "app_name": "Quail", "title": "Quail Quest", "is_installed": false, "install": { "is_dlc": false } },
+                { "app_name": "Hat", "title": "Quail Hat", "install": { "is_dlc": true } },
+                { "app_name": "Web", "title": "Only Elsewhere", "installable": false },
+                { "title": "Nameless" } ],
+                "__timestamp.library": "yesterday" }"#,
+        );
+        config.write("store_cache/gog_library.json", r#"{ "games": [ { "app_name": "77", "title": "Old Quest" } ] }"#);
+        let games = owned_in(&config.0);
+        let found: Vec<_> = games.iter().map(|g| (g.id.as_str(), g.title.as_str(), g.source)).collect();
+        assert_eq!(found, [("epic:Quail", "Quail Quest", Source::Epic), ("gog:77", "Old Quest", Source::Gog)]);
+        assert_eq!(games[1].launch, LaunchTarget::Uri("heroic://launch/gog/77".into()));
+    }
+
+    #[test]
     fn missing_or_broken_files_give_nothing() {
         let config = TempDir::new("heroic-broken");
+        config.write("store_cache/legendary_library.json", r#"{ "library": 5 }"#);
+        config.write("store_cache/gog_library.json", "[");
+        assert!(owned_in(&config.0).is_empty());
         assert!(scan_config(&config.0).is_empty());
         config.write("legendaryConfig/legendary/installed.json", "[1, 2]");
         config.write("gog_store/installed.json", r#"{ "installed": {} }"#);

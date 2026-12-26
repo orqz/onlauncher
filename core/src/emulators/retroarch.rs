@@ -6,9 +6,28 @@ use std::path::{Path, PathBuf};
 
 const FLATPAK_DATA: &str = ".var/app/org.libretro.RetroArch/config/retroarch";
 
-pub fn find_core(console: &Console, program: &Program, host: &Host) -> Option<PathBuf> {
+/// File types that belong to a console, but that this core for it does not list as supported.
+const CANNOT_OPEN: &[(&str, &[&str])] = &[
+    ("dosbox_core", &["zip", "dosz", "ima"]),
+    ("kronos", &["bin"]),
+    ("mame2003_plus", &["7z"]),
+    ("mednafen_pce_fast", &["sgx"]),
+    ("mednafen_psx", &["iso", "img"]),
+    ("mednafen_psx_hw", &["iso", "img"]),
+    ("mednafen_saturn", &["iso", "bin"]),
+    ("swanstation", &["ccd"]),
+    ("yabasanshiro", &["m3u"]),
+];
+
+fn opens(core: &str, extension: &str) -> bool {
+    !CANNOT_OPEN.iter().any(|(name, types)| *name == core && types.contains(&extension))
+}
+
+/// The best installed core that opens this type of file.
+pub fn find_core(console: &Console, extension: &str, program: &Program, host: &Host) -> Option<PathBuf> {
     let dirs = folders(program, host, "libretro_directory", "cores");
-    console.cores.iter().find_map(|core| {
+    let mut cores = console.cores.iter().filter(|core| opens(core, extension));
+    cores.find_map(|core| {
         dirs.iter()
             .flat_map(|dir| ["so", "dll", "dylib"].map(|ext| dir.join(format!("{core}_libretro.{ext}"))))
             .find(|p| p.is_file())
@@ -65,6 +84,14 @@ fn configured(text: &str, key: &str, home: &Path, beside: Option<&Path>) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exceptions_name_real_cores() {
+        for (core, _) in CANNOT_OPEN {
+            let known = |c: &Console| c.cores.contains(core);
+            assert!(super::super::consoles::CONSOLES.iter().any(known), "{core}");
+        }
+    }
 
     #[test]
     fn reads_the_config_file() {

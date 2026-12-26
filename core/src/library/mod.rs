@@ -1,13 +1,17 @@
 //! Finds installed games and starts them.
 mod launch;
 mod local;
+pub mod owned;
+mod peek;
 mod roms;
-mod stores;
+pub(crate) mod stores;
 
 use crate::model::*;
 pub use launch::{launch, open_url};
-pub use local::{add_game, add_path};
+pub use local::{add_game, add_path, forget};
+pub use peek::{Kind, Peek, peek};
 use std::path::PathBuf;
+pub(crate) use stores::mentions_anticheat;
 
 /// What came of adding something the user picked.
 pub enum Added {

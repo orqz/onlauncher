@@ -10,6 +10,8 @@ const WIKIDATA: &str = "https://query.wikidata.org/sparql";
 const HLTB: &str = "https://howlongtobeat.com";
 
 const MONTH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// The list had about 41,000 entries in December 2026.
+const FEWEST_PAGES: usize = 20_000;
 /// IGDB allows four requests a second.
 const REQUEST_GAP: Duration = Duration::from_millis(260);
 /// How long to leave Wikidata alone after it could not answer.
@@ -36,6 +38,17 @@ pub fn beat_ready(config: &Config) -> bool {
     Keys::from(config).is_some()
 }
 
+/// Asks Twitch whether it knows the client ID and secret. Blocking.
+pub fn check_beat(config: &Config) -> Check {
+    let unknown = || Check::Refused("Twitch does not know this client ID and secret.".into());
+    let Some(keys) = Keys::from(config) else { return unknown() };
+    match new_token(&keys, 0) {
+        Ok(_) => Check::Works,
+        Err(error) if error == refused() => unknown(),
+        Err(error) => Check::Unsure(error),
+    }
+}
+
 /// `None` when the game is not known for sure or nobody has sent in times.
 /// Blocking; call from a background thread.
 pub fn beat_times(game: &Game, config: &Config) -> Result<Option<BeatTimes>, String> {
@@ -57,32 +70,58 @@ pub fn beat_link(game: &Game) -> String {
 }
 
 /// Wikidata (CC0) lists which HowLongToBeat page belongs to a Steam id.
+///
+/// It turns away apps that ask often without giving contact details, so the
+/// whole list is fetched once a month instead of asking per game. That also
+/// keeps the user's games private.
 fn hltb_page(game: &Game) -> Option<String> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let appid = sure_appid(game).ok()?;
-    let query = format!("SELECT DISTINCT ?id WHERE {{ ?game wdt:P1733 \"{appid}\"; wdt:P2816 ?id }}");
-    let url = format!("{WIKIDATA}?format=json&query={}", encode(&query));
-    let raw =
-        cached(&format!("hltb-{appid}.json"), MONTH, || ask_wikidata(&url), |v| v["results"]["bindings"].is_array());
-    parse_hltb_page(&raw.ok()?)
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let pages = cached("hltb-pages.json", MONTH, ask_wikidata, Value::is_object);
+    hltb_link(&pages.ok()?, appid)
 }
 
-fn ask_wikidata(url: &str) -> Result<Vec<u8>, String> {
-    static LAST_FAILURE: Mutex<Option<Instant>> = Mutex::new(None);
-    let mut failed = LAST_FAILURE.lock().unwrap_or_else(|e| e.into_inner());
-    if failed.is_some_and(|time| time.elapsed() < WIKIDATA_PAUSE) {
+/// All pages by Steam id, as JSON.
+fn ask_wikidata() -> Result<Vec<u8>, String> {
+    // A file, so that restarting the app does not cut the pause short.
+    let failure = cache_dir().join("wikidata-failed");
+    if is_fresh(&failure, WIKIDATA_PAUSE) {
         return Err("Wikidata is not answering right now.".into());
     }
-    let answer = fetch(url, JSON_LIMIT);
-    *failed = answer.is_err().then(Instant::now);
-    answer
+    let query = "SELECT DISTINCT ?steam ?page WHERE { ?game wdt:P1733 ?steam; wdt:P2816 ?page }";
+    let request = agent().get(format!("{WIKIDATA}?query={}", encode(query))).header("Accept", "text/csv");
+    let pages = receive(request.call(), JSON_LIMIT).and_then(|csv| {
+        let pages = parse_hltb_pages(&String::from_utf8_lossy(&csv));
+        // Wikidata cuts an answer short when it runs out of time.
+        let whole = pages.as_object().is_some_and(|p| p.len() >= FEWEST_PAGES);
+        whole.then(|| pages.to_string().into_bytes()).ok_or_else(|| "Wikidata's answer was cut short.".into())
+    });
+    if pages.is_err() {
+        let _ = write_atomic(&failure, b"");
+    }
+    pages
 }
 
-fn parse_hltb_page(raw: &Value) -> Option<String> {
-    let [row] = list(&raw["results"]["bindings"]) else {
+/// Turns lines such as `620,7231` into `{"620": [7231]}`.
+fn parse_hltb_pages(csv: &str) -> Value {
+    let mut pages: HashMap<String, Vec<u64>> = HashMap::new();
+    for line in csv.lines() {
+        if let Some((steam, page)) = line.trim().split_once(',')
+            && let (Ok(steam), Ok(page)) = (steam.parse::<u32>(), page.parse())
+        {
+            pages.entry(steam.to_string()).or_default().push(page);
+        }
+    }
+    serde_json::json!(pages)
+}
+
+/// None when several pages claim the same game.
+fn hltb_link(pages: &Value, appid: u32) -> Option<String> {
+    let [page] = list(&pages[appid.to_string()]) else {
         return None;
     };
-    let id: u64 = text(&row["id"]["value"]).parse().ok()?;
-    Some(format!("{HLTB}/game/{id}"))
+    Some(format!("{HLTB}/game/{}", page.as_u64()?))
 }
 
 // ---- Finding the game ----
@@ -238,12 +277,15 @@ struct Keys {
 
 impl Keys {
     fn from(config: &Config) -> Option<Self> {
-        let set = |value: &Option<String>| {
-            let value = value.as_deref()?.trim();
+        let set = |value: Option<&str>| {
+            let value = value?.trim();
             let valid = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric());
             valid.then(|| value.to_owned())
         };
-        Some(Keys { id: set(&config.twitch_client_id)?, secret: set(&config.twitch_client_secret)? })
+        Some(Keys {
+            id: set(config.twitch_client_id.as_deref())?,
+            secret: set(config.twitch_client_secret.as_ref().map(Secret::reveal))?,
+        })
     }
 }
 
@@ -339,11 +381,11 @@ mod tests {
         assert!(!beat_ready(&config));
         assert_eq!(beat_times(&portal, &config), Err(BEAT_SETUP.into()));
         config.twitch_client_id = Some("abc".into());
-        config.twitch_client_secret = Some(" \n".into());
+        config.twitch_client_secret = Some(Secret::new(" \n"));
         assert!(!beat_ready(&config));
-        config.twitch_client_secret = Some(" def\n".into());
+        config.twitch_client_secret = Some(Secret::new(" def\n"));
         assert!(beat_ready(&config));
-        config.twitch_client_secret = Some("d\r\nef".into());
+        config.twitch_client_secret = Some(Secret::new("d\r\nef"));
         assert!(!beat_ready(&config));
     }
 
@@ -439,14 +481,12 @@ mod tests {
 
     #[test]
     fn links_only_to_a_single_page() {
-        let answer = |ids: &[&str]| {
-            let rows: Vec<Value> = ids.iter().map(|i| json!({"id": {"value": i}})).collect();
-            json!({"results": {"bindings": rows}})
-        };
-        assert_eq!(parse_hltb_page(&answer(&["42"])).as_deref(), Some("https://howlongtobeat.com/game/42"));
-        assert_eq!(parse_hltb_page(&answer(&["42", "43"])), None);
-        assert_eq!(parse_hltb_page(&answer(&["../x"])), None);
-        assert_eq!(parse_hltb_page(&answer(&[])), None);
+        let pages = parse_hltb_pages("steam,page\r\n620,42\r\n7,1\r\n7,2\r\n8,../x\r\n9");
+        assert_eq!(hltb_link(&pages, 620).as_deref(), Some("https://howlongtobeat.com/game/42"));
+        // Two pages for one game, a broken one, a cut-off line, and none at all.
+        for appid in [7, 8, 9, 10] {
+            assert_eq!(hltb_link(&pages, appid), None);
+        }
     }
 
     #[test]

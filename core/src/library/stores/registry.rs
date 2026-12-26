@@ -11,6 +11,10 @@ pub fn text(hive: Hive, path: &str, name: &str) -> Option<String> {
     system::text(hive, path, name).filter(|value| !value.is_empty())
 }
 
+pub fn number(hive: Hive, path: &str, name: &str) -> Option<u32> {
+    system::number(hive, path, name)
+}
+
 /// The names of the keys directly below `path`.
 pub fn subkeys(hive: Hive, path: &str) -> Vec<String> {
     system::subkeys(hive, path).unwrap_or_default()
@@ -33,6 +37,10 @@ mod system {
         open(hive, path)?.get_string(name).ok()
     }
 
+    pub fn number(hive: Hive, path: &str, name: &str) -> Option<u32> {
+        open(hive, path)?.get_u32(name).ok()
+    }
+
     pub fn subkeys(hive: Hive, path: &str) -> Option<Vec<String>> {
         Some(open(hive, path)?.keys().ok()?.collect())
     }
@@ -43,6 +51,10 @@ mod system {
     use super::Hive;
 
     pub fn text(_: Hive, _: &str, _: &str) -> Option<String> {
+        None
+    }
+
+    pub fn number(_: Hive, _: &str, _: &str) -> Option<u32> {
         None
     }
 
