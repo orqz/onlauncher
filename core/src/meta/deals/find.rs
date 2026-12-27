@@ -1,5 +1,6 @@
 //! Finding a game to buy, and everything there is to know about its price.
 use super::*;
+use crate::files::hash;
 
 /// Games a search looks at.
 const RESULTS: usize = 20;
@@ -19,7 +20,7 @@ pub struct Found {
     pub free: bool,
     pub image: Option<PathBuf>,
     /// What Steam says about it.
-    pub facts: Option<Facts>,
+    pub facts: Option<StoreFacts>,
 }
 
 /// Looks a game up in all stores at once. Blocking; ask when the user pauses typing.
@@ -79,7 +80,7 @@ fn search_stores(term: &str) -> Result<Vec<Deal>, String> {
 const EXTRAS: [&str; 6] = ["soundtrack", "ost", "artbook", "dlc", "season pass", "art book"];
 
 /// Whether this is something for a game, or music, and not a game. By its name where Steam says nothing.
-pub(super) fn is_extra(title: &str, facts: Option<&Facts>) -> bool {
+pub(super) fn is_extra(title: &str, facts: Option<&StoreFacts>) -> bool {
     if let Some(facts) = facts {
         return facts.kind != Kind::Game;
     }
@@ -152,7 +153,7 @@ pub struct Prices {
     /// Official offers: those that can be paid here, cheapest first, then those with `us_only`. The
     /// latter are what people pay in the United States, and have to say so.
     pub offers: Vec<Deal>,
-    /// What key sites ask. None when the user hides them.
+    /// What GG.deals knows. None without the user's own key for it.
     pub key_sites: Option<KeySites>,
     /// Official shops to look in by hand, because nobody gives their prices.
     pub links: Vec<Link>,
@@ -208,17 +209,23 @@ pub fn prices_of(title: &str, appid: Option<u32>, config: &Config) -> Result<Pri
     }
     let money = steam::currency(&country).ok().zip(rates().ok());
     let mut prices = put_together(item, local, abroad, country == "US", money);
-    prices.key_sites = keys::key_sites(title, appid, &country, config);
+    prices.key_sites = keys::key_sites(appid, &country, config);
     prices.links = keys::official_searches(title);
     prices.links.retain(|link| !prices.offers.iter().any(|deal| match_key(&deal.store) == match_key(link.name)));
     prices.problem = problem;
     Ok(prices)
 }
 
+/// Only the offers, for a game that the user has. Such pages are opened often, so it does without the user's keys. Blocking.
+pub fn offers(game: &Game, config: &Config) -> Result<Vec<Deal>, String> {
+    let config = Config { country: config.country.clone(), hide_key_sites: true, ..Config::default() };
+    // Games from other stores have a Steam price as well.
+    prices_of(game.original_title(), sure_appid(game).ok(), &config).map(|prices| prices.offers)
+}
+
 /// Where to look by hand when no prices can be had. Asks nobody.
-pub fn places(title: &str, config: &Config) -> Prices {
-    let key_sites = (!config.hide_key_sites).then(|| KeySites { links: keys::searches(title), ..KeySites::default() });
-    Prices { links: keys::official_searches(title), key_sites, ..Prices::default() }
+pub fn places(title: &str) -> Prices {
+    Prices { links: keys::official_searches(title), ..Prices::default() }
 }
 
 fn parse_lowest(raw: &Value, us_only: bool) -> Option<Lowest> {
@@ -308,7 +315,7 @@ pub fn feed(country: &str) -> Result<(Vec<Deal>, Option<String>), String> {
         match cached_json(&format!("deals-list-{at}.json"), HOUR, &url, Value::is_array) {
             Ok(raw) => {
                 for item in list(&raw) {
-                    let Some(id) = price::steam_id(item) else { continue };
+                    let Some(id) = shark::steam_id(item) else { continue };
                     ids.push(id);
                     scores.insert(id, (score(&item["metacriticScore"]), link(item)));
                 }

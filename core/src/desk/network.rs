@@ -11,18 +11,20 @@ pub fn read(folder: &Path) -> Option<bool> {
         .filter_map(|card| fs::read_to_string(card.path().join("operstate")).ok())
         .collect();
     let is = |state: &str| states.iter().any(|known| known.trim() == state);
-    match () {
-        _ if is("up") => Some(true),
+    if is("up") {
+        Some(true)
+    } else if states.is_empty() || is("unknown") {
         // Tunnels and some modems never say more than this.
-        _ if states.is_empty() || is("unknown") => None,
-        _ => Some(false),
+        None
+    } else {
+        Some(false)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
+    use crate::testing::TempDir;
 
     #[test]
     fn one_card_that_works_is_enough() {

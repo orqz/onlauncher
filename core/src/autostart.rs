@@ -83,15 +83,22 @@ pub fn set(on: bool) -> io::Result<()> {
     if on { system::write(&system::program()?) } else { system::remove() }
 }
 
-/// Points the entry at the running program when the one it names is gone. Never turns anything on that was off.
-/// Returns whether something was changed.
-pub fn repair() -> io::Result<bool> {
-    let State::OtherProgram(old) = state() else { return Ok(false) };
-    if !is_gone(&old) {
-        return Ok(false);
+/// Points the entry at the running program when the one it names is gone, for example because onlauncher was moved.
+/// Never turns anything on that was off. The program may be on a drive that is slow to answer.
+pub fn repair() -> io::Result<()> {
+    // The entry on this PC is none of the business of a test copy.
+    if crate::desk::only_pretends() {
+        return Ok(());
     }
-    set(true)?;
-    Ok(true)
+    correct(system::read()?, &system::program()?, system::write)
+}
+
+/// `found` is the program named by an active entry.
+fn correct(found: Option<String>, program: &str, write: impl FnOnce(&str) -> io::Result<()>) -> io::Result<()> {
+    match compare(Ok(found), program) {
+        State::OtherProgram(old) if is_gone(&old) => write(program),
+        _ => Ok(()),
+    }
 }
 
 fn state() -> State {
@@ -145,20 +152,6 @@ fn read_file(file: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Writes beside the entry first, so that a full disk never leaves half an entry.
-#[cfg(any(not(windows), test))]
-fn write_file(file: &Path, content: &str) -> io::Result<()> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let new = file.with_extension("new");
-    let written = std::fs::write(&new, content).and_then(|()| std::fs::rename(&new, file));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&new);
-    }
-    written
-}
-
 #[cfg(any(not(windows), test))]
 fn remove_file(file: &Path) -> io::Result<()> {
     match std::fs::remove_file(file) {
@@ -170,23 +163,8 @@ fn remove_file(file: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    pub struct TempDir(pub PathBuf);
-
-    impl TempDir {
-        pub fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("onlauncher-autostart-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::files::write_atomic;
+    use crate::testing::TempDir;
 
     #[test]
     fn compares_the_entry_with_the_running_program() {
@@ -215,6 +193,34 @@ mod tests {
     }
 
     #[test]
+    fn follows_a_program_that_was_moved() {
+        let dir = TempDir::new("moved");
+        let entry = dir.0.join("onlauncher.desktop");
+        let other = text(&dir.program("other/onlauncher")).unwrap();
+        let new = text(&dir.program("new/onlauncher")).unwrap();
+        let gone = text(&dir.0.join("old/onlauncher")).unwrap();
+        let after = |written: Option<String>| {
+            let _ = remove_file(&entry);
+            if let Some(written) = written {
+                write_atomic(&entry, written.as_bytes()).unwrap();
+            }
+            let read =
+                || Ok::<_, io::Error>(read_file(&entry)?.and_then(|text| xdg::parse(&String::from_utf8_lossy(&text))));
+            let write = |program: &str| write_atomic(&entry, xdg::entry(program, "", FLAG).as_bytes());
+            correct(read().unwrap(), &new, write).unwrap();
+            read().unwrap()
+        };
+        let names = |program: &str| xdg::entry(program, "", FLAG);
+        assert_eq!(after(Some(names(&gone))), Some(new.clone()));
+        assert_eq!(after(Some(names(&other))), Some(other.clone()));
+        assert_eq!(after(Some(names("onlauncher"))), Some("onlauncher".into()));
+        // Off stays off.
+        assert_eq!(after(Some(names(&gone) + "Hidden=true\n")), None);
+        assert_eq!(after(None), None);
+        assert!(!entry.exists());
+    }
+
+    #[test]
     fn refuses_paths_no_entry_can_hold() {
         assert!(text(Path::new("/games/on\nlauncher")).is_err());
         assert_eq!(text(Path::new("/my games/ö")).unwrap(), "/my games/ö");
@@ -226,8 +232,8 @@ mod tests {
         let file = dir.0.join("new folder/entry.desktop");
         assert_eq!(read_file(&file).unwrap(), None);
         remove_file(&file).unwrap();
-        write_file(&file, "one").unwrap();
-        write_file(&file, "two").unwrap();
+        write_atomic(&file, b"one").unwrap();
+        write_atomic(&file, b"two").unwrap();
         assert_eq!(read_file(&file).unwrap().unwrap(), b"two");
         assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
         remove_file(&file).unwrap();

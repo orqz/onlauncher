@@ -4,13 +4,15 @@
 //! comes from files other launchers leave on this computer, which are only read.
 use super::launch::open_store;
 use super::stores::{self, SteamApp};
-use crate::meta::{cache_dir, match_key, write_atomic};
+use crate::files::write_atomic;
+use crate::history;
+use crate::meta::{cache_dir, match_key};
 use crate::model::*;
+use crate::steam_web::Trouble;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 mod steam;
 
@@ -19,31 +21,12 @@ const PAUSE: u64 = 24 * 60 * 60;
 /// Seconds until the next try after a failure. Doubles with every failure in a row.
 const FIRST_RETRY: u64 = 15 * 60;
 
-/// What to show when Steam is not set up yet.
-pub const OWNED_SETUP: &str =
-    "Add your own free Steam Web API key and your Steam profile to see the games you own but have not installed.";
-
-/// A game to install rather than to play.
-#[derive(Clone, Debug)]
-pub struct OwnedGame {
-    /// Has no `install_dir`, and its `launch` leads to the store's install dialog.
-    pub game: Game,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Owned {
-    /// By title.
-    pub games: Vec<OwnedGame>,
+    /// By title. They have no `install_dir`, and their `launch` leads to the dialog of the store to install them.
+    pub games: Vec<Game>,
     /// One sentence to show when Steam's part is missing or needs the user's attention.
     pub problem: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Trouble {
-    /// Worth another try later.
-    Passing(String),
-    /// Stays until the user changes something.
-    Lasting(String),
 }
 
 /// Whether the key and the profile for Steam are set.
@@ -69,8 +52,7 @@ pub fn refresh(config: &Config, installed: &[Game], now: bool) -> Owned {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|broken| broken.into_inner());
 
     let mut saved = Saved::load(&file());
-    let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    saved.ask_steam(account(config), time, now, steam::fetch);
+    saved.ask_steam(account(config), history::now(), now, steam::fetch);
     saved.games = stores::owned(&saved.steam);
     saved.store(&file());
     saved.shown(installed)
@@ -78,10 +60,10 @@ pub fn refresh(config: &Config, installed: &[Game], now: bool) -> Owned {
 
 /// Opens the store's own dialog or page to install the game. Nothing is
 /// installed until the user confirms there.
-pub fn install(owned: &OwnedGame) -> Result<(), String> {
-    match &owned.game.launch {
-        LaunchTarget::Uri(uri) => open_store(uri, &owned.game.title),
-        _ => Err(format!("{} cannot be installed from here.", owned.game.title)),
+pub fn install(game: &Game) -> Result<(), String> {
+    match &game.launch {
+        LaunchTarget::Uri(uri) => open_store(uri, &game.title),
+        _ => Err(format!("{} cannot be installed from here.", game.title)),
     }
 }
 
@@ -170,7 +152,7 @@ fn retry_after(failures: u32) -> u64 {
     FIRST_RETRY.saturating_mul(2u64.saturating_pow(failures)).min(PAUSE)
 }
 
-fn not_installed(mut games: Vec<Game>, installed: &[Game]) -> Vec<OwnedGame> {
+fn not_installed(mut games: Vec<Game>, installed: &[Game]) -> Vec<Game> {
     let ids: HashSet<&str> = installed.iter().map(|game| game.id.as_str()).collect();
     let mut sources: HashMap<String, HashSet<Source>> = HashMap::new();
     for game in installed.iter().filter(|game| game.source != Source::Emulated) {
@@ -185,7 +167,7 @@ fn not_installed(mut games: Vec<Game>, installed: &[Game]) -> Vec<OwnedGame> {
         !copy && !ids.contains(game.id.as_str())
     });
     games.sort_by_cached_key(|game| (game.title.to_lowercase(), game.id.clone()));
-    games.into_iter().map(|game| OwnedGame { game }).collect()
+    games
 }
 
 #[cfg(test)]
@@ -193,21 +175,7 @@ mod tests {
     use super::*;
 
     fn game(id: &str, title: &str, source: Source) -> Game {
-        Game {
-            id: id.into(),
-            title: title.into(),
-            source,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri("steam://install/1".into()),
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        }
+        Game::new(id, title, source, LaunchTarget::Uri("steam://install/1".into()))
     }
 
     fn apps() -> Vec<SteamApp> {
@@ -234,7 +202,7 @@ mod tests {
             game("steam:10", "Quail Quest", Source::Steam),
             game("rom:x", "Old Console Game", Source::Emulated),
         ];
-        let left: Vec<_> = not_installed(owned, &installed).into_iter().map(|owned| owned.game.id).collect();
+        let left: Vec<_> = not_installed(owned, &installed).into_iter().map(|game| game.id).collect();
         assert_eq!(left, ["gog:7", "gog:8", "steam:2", "steam:3"]);
     }
 
@@ -309,8 +277,8 @@ mod tests {
 
     #[test]
     fn the_saved_list_survives_and_holds_no_key() {
-        let dir = std::env::temp_dir().join(format!("onlauncher-owned-{}", std::process::id()));
-        let path = dir.join("owned.json");
+        let dir = crate::testing::TempDir::new("owned");
+        let path = dir.0.join("owned.json");
         let key = Secret::new("VERYSECRET");
         let mut saved = Saved { games: vec![game("steam:30", "Quail Quest", Source::Steam)], ..Saved::default() };
         saved.profile = Some("someone".into());
@@ -320,7 +288,6 @@ mod tests {
         let loaded = Saved::load(&path);
         std::fs::write(&path, "{ half a fi").unwrap();
         let broken = Saved::load(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
 
         assert!(!text.contains("VERYSECRET"));
         assert_eq!((loaded.steam, loaded.next), (apps(), 7 + PAUSE));

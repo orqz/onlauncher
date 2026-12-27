@@ -1,0 +1,13 @@
+{
+  "steam:10:EUR": {
+    "currency": "EUR",
+    "points": [
+      {
+        "from": 1,
+        "until": 5,
+        "now": 999,
+        "normal": 1999
+      }
+    ]
+  }
+}

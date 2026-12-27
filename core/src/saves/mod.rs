@@ -8,8 +8,8 @@ mod copy;
 mod find;
 mod known;
 
+use crate::files::{hash, write_atomic};
 use crate::history::now;
-use crate::meta::write_atomic;
 use crate::model::*;
 use crate::overlay::anticheat::{self, Verdict};
 use crate::play;
@@ -162,7 +162,7 @@ pub(crate) fn folder_name(id: &str) -> String {
     let readable: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     // From the end, because ids of files start with the same folders.
     let start = readable.len().saturating_sub(40);
-    format!("{}-{:016x}", readable[start..].trim_matches('-'), crate::meta::hash(id))
+    format!("{}-{:016x}", readable[start..].trim_matches('-'), hash(id))
 }
 
 fn backups_in(home: &Path) -> Vec<Backup> {

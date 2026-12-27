@@ -79,19 +79,15 @@ fn game(path: &Path, config: &Config) -> Option<Game> {
         Kind::NotARom => return None,
     };
     Some(Game {
-        id: rom_id(path),
-        title: title(path),
-        source: Source::Emulated,
         platform: console.map_or("Unknown console", |c| c.name).into(),
-        launch: LaunchTarget::Rom { path: path.to_owned(), system: console.map_or("unknown", |c| c.id).into() },
         install_dir: path.parent().map(Path::to_owned),
-        steam_appid: None,
         cover: art_beside(path),
-        hero: None,
-        logo: None,
-        playtime: None,
-        last_played: None,
-        original: None,
+        ..Game::new(
+            rom_id(path),
+            title(path),
+            Source::Emulated,
+            LaunchTarget::Rom { path: path.to_owned(), system: console.map_or("unknown", |c| c.id).into() },
+        )
     })
 }
 
@@ -402,7 +398,7 @@ fn move_article(text: &str, article: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
+    use crate::testing::TempDir;
 
     fn scan_dir(dir: &TempDir) -> Vec<(String, String)> {
         let config = Config { rom_dirs: vec![dir.0.clone()], ..Default::default() };

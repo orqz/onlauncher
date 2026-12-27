@@ -1,10 +1,10 @@
 //! Finds installed games and starts them.
 pub mod arrange;
+pub mod backup;
 pub mod care;
 pub mod copies;
 pub mod disk;
 pub mod facts;
-pub mod keep;
 mod launch;
 mod local;
 mod options;
@@ -19,6 +19,7 @@ pub mod search;
 mod shortcut;
 pub(crate) mod stores;
 pub mod suggest;
+pub mod table;
 
 use crate::model::*;
 pub use launch::{Refused, launch, open_folder, open_steam_options, open_url};
@@ -73,11 +74,11 @@ pub fn newly_added(games: &[Game], library: &Library, now: u64) -> std::collecti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::tests::game;
+    use crate::testing::game;
 
     #[test]
     fn notices_new_games() {
-        let dir = crate::emulators::host::TempDir::new("added");
+        let dir = crate::testing::TempDir::new("added");
         let there = Game { source: Source::Epic, install_dir: Some(dir.0.clone()), ..game("a") };
         let now = crate::history::now();
         let mut library = Library::default();

@@ -1,26 +1,8 @@
 use super::*;
-
-fn process(pid: u32, parent: u32, command: &str) -> Process {
-    let command = command.split('|').map(String::from).collect();
-    Process { pid, parent, group: 0, started: u64::from(pid), command, file: String::new() }
-}
+use crate::testing::process;
 
 fn game(source: Source, launch: LaunchTarget, dir: Option<&str>) -> Game {
-    Game {
-        id: "x".into(),
-        title: "Cake".into(),
-        source,
-        platform: "PC".into(),
-        launch,
-        install_dir: dir.map(Into::into),
-        steam_appid: None,
-        cover: None,
-        hero: None,
-        logo: None,
-        playtime: None,
-        last_played: None,
-        original: None,
-    }
+    Game { install_dir: dir.map(Into::into), ..Game::new("x", "Cake", source, launch) }
 }
 
 fn uri(source: Source, uri: &str, dir: Option<&str>) -> Signs {

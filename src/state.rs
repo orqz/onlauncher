@@ -901,7 +901,7 @@ impl App {
             self.offers.insert(game.id.clone(), None);
             let (game, config, number) = (game.clone(), self.config.clone(), self.countries);
             worker.run(move || {
-                let offers = meta::offers_in(&game, &meta::price_country(&config));
+                let offers = meta::deals::offers(&game, &config);
                 Msg::Priced(Msg::Offers(game.id, offers).into(), number)
             });
         }

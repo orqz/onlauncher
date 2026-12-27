@@ -1242,7 +1242,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use onlauncher_core::Facts;
+    use onlauncher_core::StoreFacts;
 
     fn deal(title: &str, id: u32, cents: u64, saving: u32) -> Deal {
         let price = cents as f32 / 100.0;
@@ -1254,7 +1254,7 @@ mod tests {
             normal_price: price * 100.0 / (100 - saving) as f32,
             savings_percent: saving,
             currency: "EUR".into(),
-            facts: Some(Facts { controller: id.is_multiple_of(2), ..Facts::default() }),
+            facts: Some(StoreFacts { controller: id.is_multiple_of(2), ..StoreFacts::default() }),
             ..Deal::default()
         }
     }

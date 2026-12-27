@@ -14,7 +14,7 @@ use onlauncher_core::{
     meta::{self, SharpArt, Sharpener},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -43,7 +43,6 @@ pub struct Online {
 struct Settings {
     key: Option<String>,
     profile: Option<String>,
-    links: BTreeMap<String, String>,
     discord: (Option<String>, Discord),
     /// Games hidden in the library are hidden on Discord too.
     hidden: BTreeSet<String>,
@@ -54,7 +53,6 @@ impl Settings {
         Self {
             key: config.steam_api_key.as_ref().map(|key| key.reveal().to_owned()),
             profile: config.steam_profile.clone(),
-            links: config.friend_links.clone(),
             discord: (config.discord_app_id.clone(), config.discord.clone()),
             hidden: config.library.hidden.clone(),
         }
@@ -63,7 +61,6 @@ impl Settings {
     fn fit(&self, config: &Config) -> bool {
         self.key.as_deref() == config.steam_api_key.as_ref().map(|key| key.reveal())
             && self.profile == config.steam_profile
-            && self.links == config.friend_links
             && self.discord.0 == config.discord_app_id
             && self.discord.1 == config.discord
             && self.hidden == config.library.hidden
@@ -101,10 +98,7 @@ impl Online {
                     steam_appid: playing.steam_appid,
                 }
             }),
-            profile: friend.accounts.iter().find_map(|account| {
-                let id = account.strip_prefix("steam:")?;
-                Some(format!("https://steamcommunity.com/profiles/{id}"))
-            }),
+            profile: friend.id.strip_prefix("steam:").map(|id| format!("https://steamcommunity.com/profiles/{id}")),
         });
         Friends {
             connected: self.watcher.is_some(),

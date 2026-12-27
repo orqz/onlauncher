@@ -2,7 +2,7 @@
 #[cfg(target_os = "linux")]
 use crate::{
     data_dir,
-    meta::write_atomic,
+    files::write_atomic,
     play::hyprland::{Hyprland, Screen, Window},
 };
 #[cfg(target_os = "linux")]

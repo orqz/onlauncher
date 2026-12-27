@@ -51,7 +51,7 @@ fn private(text: &str, home: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
+    use crate::testing::TempDir;
 
     #[test]
     fn keeps_the_newest_and_leaves_other_files_alone() {

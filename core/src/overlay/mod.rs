@@ -13,6 +13,7 @@
 pub(crate) mod anticheat;
 mod hud;
 
+use crate::desk::run;
 use crate::emulators::Invocation;
 use crate::emulators::host::{Host, Os, name_of};
 use crate::library;
@@ -22,17 +23,6 @@ pub use hud::HOTKEY;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Whether the overlay will show in a game, and if not, why.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Status {
-    Off,
-    Ready,
-    /// Ready, unless the game draws with OpenGL. Then it needs [`steam_launch_option`].
-    ReadyForVulkan,
-    /// The reason, as a sentence for the user.
-    Not(String),
-}
-
 #[cfg(target_os = "linux")]
 static LAYERS: [(&str, &[u8]); 2] = [
     ("x86_64", include_bytes!(concat!(env!("OUT_DIR"), "/layer64.so"))),
@@ -41,41 +31,14 @@ static LAYERS: [(&str, &[u8]); 2] = [
 #[cfg(not(target_os = "linux"))]
 static LAYERS: [(&str, &[u8]); 0] = [];
 
-/// Reads the game's folder and may go online, so call it from a background thread.
-pub fn status(game: &Game, config: &Config) -> Status {
-    status_on(game, config, &Host::current(), anticheat::check)
-}
-
-fn status_on(game: &Game, config: &Config, host: &Host, check: fn(&Game) -> Verdict) -> Status {
-    let no = |reason: &str| Status::Not(reason.into());
-    if !wanted(game, config) {
-        return Status::Off;
-    }
-    if let Err(reason) = available_on(host) {
-        return Status::Not(reason);
-    }
+/// Whether the numbers will show in this game. Reads its folder and may go online.
+fn will_show(game: &Game, config: &Config, host: &Host, check: fn(&Game) -> Verdict) -> bool {
     let way_in = match &game.launch {
-        LaunchTarget::Uri(uri) => {
-            if marker(game).is_none() {
-                return no(if uri.starts_with("lutris:") {
-                    "Lutris has its own switch for this, called FPS counter (MangoHud)."
-                } else {
-                    "The overlay does not work with this launcher."
-                });
-            }
-            if game.install_dir.as_deref().is_some_and(in_sandbox) {
-                return no("The overlay does not work with the Flatpak or Snap version of this launcher.");
-            }
-            Status::ReadyForVulkan
-        }
-        _ if library::way(game) == library::Way::Store => return no("The overlay does not work with this launcher."),
-        _ => Status::Ready,
+        // The Flatpak and Snap versions of launchers don't see our layer.
+        LaunchTarget::Uri(_) => marker(game).is_some() && !game.install_dir.as_deref().is_some_and(in_sandbox),
+        _ => library::way(game) != library::Way::Store,
     };
-    match check(game) {
-        Verdict::Clear => way_in,
-        Verdict::Protected(name) => Status::Not(format!("The overlay stays out of this game because it uses {name}.")),
-        Verdict::Unknown => no("The overlay stays out of this game because it could not be checked for anti-cheat."),
-    }
+    wanted(game, config) && available_on(host).is_ok() && way_in && check(game) == Verdict::Clear
 }
 
 /// The choice for this game, or else for all games.
@@ -96,11 +59,6 @@ fn available_on(host: &Host) -> Result<(), String> {
         return Err("The overlay needs MangoHud, which is not installed.".into());
     }
     Ok(())
-}
-
-/// For games from Steam that draw with OpenGL: what to paste into the game's launch options.
-pub fn steam_launch_option() -> String {
-    format!("MANGOHUD_CONFIGFILE=\"{}\" mangohud %command%", settings_file().display())
 }
 
 /// Brings the files on disk in line with the settings. A running game follows within a second.
@@ -191,7 +149,7 @@ pub(crate) fn prepare(
     in_gamescope: bool,
 ) -> Option<PathBuf> {
     let _ = forget();
-    if !matches!(status_on(game, config, host, anticheat::check), Status::Ready | Status::ReadyForVulkan) {
+    if !will_show(game, config, host, anticheat::check) {
         return None;
     }
     let _ = std::fs::remove_file(changed());
@@ -295,9 +253,7 @@ fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
     if std::fs::read(path).is_ok_and(|old| old == contents) {
         return Ok(());
     }
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, contents)?;
-    std::fs::rename(temporary, path)
+    crate::files::write_atomic(path, contents)
 }
 
 fn write_settings(overlay: &Overlay) -> io::Result<()> {
@@ -316,11 +272,9 @@ fn font(folder: &Path) -> Option<PathBuf> {
     if copy.is_file() {
         return Some(copy);
     }
-    let found = std::process::Command::new("fc-match")
-        .args(["-f", "%{file}", "Inter,Adwaita Sans,Cantarell,Noto Sans,sans:weight=medium"])
-        .output()
-        .ok()?;
-    let original = PathBuf::from(String::from_utf8(found.stdout).ok()?);
+    let names = "Inter,Adwaita Sans,Cantarell,Noto Sans,sans:weight=medium";
+    let found = run("fc-match", &["-f", "%{file}", names]).ok()?;
+    let original = PathBuf::from(String::from_utf8(found).ok()?);
     if original.extension()? != "ttf" {
         return None;
     }
@@ -331,24 +285,11 @@ fn font(folder: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::{TempDir, test_host};
+    use crate::emulators::host::test_host;
+    use crate::testing::TempDir;
 
     fn game(launch: LaunchTarget, dir: &Path) -> Game {
-        Game {
-            id: "epic:a b".into(),
-            title: "Cake".into(),
-            source: Source::Local,
-            platform: "PC".into(),
-            launch,
-            install_dir: Some(dir.into()),
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        }
+        Game { install_dir: Some(dir.into()), ..Game::new("epic:a b", "Cake", Source::Local, launch) }
     }
 
     fn uri(text: &str) -> LaunchTarget {
@@ -356,29 +297,28 @@ mod tests {
     }
 
     #[test]
-    fn says_why_it_stays_out() {
+    fn stays_out_where_it_has_to() {
         let dir = TempDir::new("overlay-status");
         dir.file("game/cake", b"");
         let host = test_host(&dir.0);
         let folder = dir.0.join("game");
         let mut config = Config::default();
         let steam = game(uri("steam://rungameid/10"), &folder);
-        let check = |game: &Game| anticheat::search(game.install_dir.as_deref().unwrap(), 100);
-        assert_eq!(status_on(&steam, &config, &host, check), Status::Off);
-        config.overlay.on = true;
-        let reason = |game: &Game| match status_on(game, &config, &host, check) {
-            Status::Not(reason) => reason,
-            other => format!("{other:?}"),
-        };
-        assert!(reason(&steam).contains("not installed"));
-        dir.program("bin/mangohud");
-        assert_eq!(reason(&steam), "ReadyForVulkan");
         let local = game(LaunchTarget::Exe { path: folder.join("cake"), args: vec![] }, &folder);
-        assert_eq!(reason(&local), "Ready");
-        assert!(reason(&game(uri("lutris:rungameid/1"), &folder)).contains("Lutris"));
+        let check = |game: &Game| anticheat::search(game.install_dir.as_deref().unwrap(), 100);
+        let shows = |game: &Game, config: &Config| will_show(game, config, &host, check);
+        dir.program("bin/mangohud");
+        assert!(!shows(&steam, &config));
+        config.overlay.on = true;
+        assert!(shows(&steam, &config) && shows(&local, &config));
+        assert!(!shows(&game(uri("lutris:rungameid/1"), &folder), &config));
+        let flatpak = game(uri("steam://rungameid/10"), Path::new("/home/a/.var/app/steam/game"));
+        assert!(!will_show(&flatpak, &config, &host, |_| Verdict::Clear));
+        std::fs::remove_file(dir.0.join("bin/mangohud")).unwrap();
+        assert!(!shows(&steam, &config));
+        dir.program("bin/mangohud");
         dir.file("game/BattlEye/BEClient_x64.dll", b"");
-        assert!(reason(&steam).contains("BattlEye"));
-        assert!(reason(&local).contains("BattlEye"));
+        assert!(!shows(&steam, &config) && !shows(&local, &config));
     }
 
     #[test]

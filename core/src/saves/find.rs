@@ -309,7 +309,8 @@ fn fits(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::{TempDir, test_host};
+    use crate::emulators::host::test_host;
+    use crate::testing::TempDir;
 
     #[test]
     fn stars_fit_like_in_a_shell() {

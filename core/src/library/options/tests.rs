@@ -1,22 +1,9 @@
 use super::*;
-use crate::emulators::host::{TempDir, test_host};
+use crate::emulators::host::test_host;
+use crate::testing::TempDir;
 
 fn game(launch: LaunchTarget) -> Game {
-    Game {
-        id: "x".into(),
-        title: "Cake".into(),
-        source: Source::Local,
-        platform: "PC".into(),
-        launch,
-        install_dir: None,
-        steam_appid: None,
-        cover: None,
-        hero: None,
-        logo: None,
-        playtime: None,
-        last_played: None,
-        original: None,
-    }
+    Game::new("x", "Cake", Source::Local, launch)
 }
 
 fn with(options: StartOptions) -> Config {

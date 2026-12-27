@@ -42,21 +42,7 @@ mod tests {
 
     #[test]
     fn finds_what_is_meant_or_asks() {
-        let game = |id: &str, title: &str| Game {
-            id: id.into(),
-            title: title.into(),
-            source: Source::Local,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        };
+        let game = |id: &str, title: &str| Game::new(id, title, Source::Local, LaunchTarget::Uri(String::new()));
         let games = [
             game("steam:1", "Cake"),
             game("steam:2", "Cake 2"),

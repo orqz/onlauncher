@@ -7,7 +7,7 @@ const MOST: usize = 24;
 
 fn home() -> PathBuf {
     // Tests must not look at the files of whoever runs them.
-    if cfg!(any(test, feature = "throwaway-home")) {
+    if crate::desk::only_pretends() {
         return crate::model::data_dir().parent().map(Path::to_owned).unwrap_or_default();
     }
     std::env::home_dir().unwrap_or_default()
@@ -119,7 +119,7 @@ pub fn pictures(game: &Game) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
+    use crate::testing::TempDir;
     use std::fs;
 
     #[test]

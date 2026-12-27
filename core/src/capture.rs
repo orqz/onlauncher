@@ -39,11 +39,6 @@ pub fn folder() -> Option<PathBuf> {
     Some(std::env::home_dir()?.join("Videos/onlauncher"))
 }
 
-/// Whether this PC has what recording takes.
-pub fn can_record() -> bool {
-    recorder().is_some()
-}
-
 fn recorder() -> Option<PathBuf> {
     Host::current().which("gpu-screen-recorder").filter(|_| cfg!(target_os = "linux"))
 }
@@ -174,9 +169,10 @@ pub fn screenshot(title: &str, screen: Option<&str>) -> Result<PathBuf, String> 
         return Err("Install grim to take screenshots.".into());
     };
     let status = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    match status.is_ok_and(|status| status.success()) && path.is_file() {
-        true => Ok(path),
-        false => Err("The screenshot could not be taken.".into()),
+    if status.is_ok_and(|status| status.success()) && path.is_file() {
+        Ok(path)
+    } else {
+        Err("The screenshot could not be taken.".into())
     }
 }
 
@@ -287,7 +283,8 @@ mod tests {
         assert_eq!(file_name("../../etc: \"x\"\n"), "etc x");
         assert_eq!(file_name("..."), "Game");
         assert_eq!(file_name(&"é".repeat(300)).chars().count(), 80);
-        assert_eq!(stamp().len(), if cfg!(unix) { 19 } else { stamp().len() });
+        #[cfg(unix)]
+        assert_eq!(stamp().len(), 19);
     }
 
     #[test]
@@ -307,9 +304,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_recording_ends_with_a_whole_file() {
-        let folder = std::env::temp_dir().join(format!("onlauncher-capture-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("film");
+        let folder = crate::testing::TempDir::new("capture");
+        let path = folder.0.join("film");
         // Completes its file only when it is asked to stop.
         let script = r#"trap 'printf whole > "$0"; exit 0' INT; printf half > "$0"; while :; do sleep 0.05; done"#;
         let args = ["-c".into(), script.into(), path.clone().into_os_string()];
@@ -321,9 +317,8 @@ mod tests {
         assert_eq!(thread.join().unwrap(), News::Saved(path.clone()));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "whole");
 
-        let gone = run(Path::new("/bin/false"), &[], &folder.join("nothing"), &mpsc::channel().1);
+        let gone = run(Path::new("/bin/false"), &[], &folder.0.join("nothing"), &mpsc::channel().1);
         assert_eq!(gone, News::Failed("The recording could not be started.".into()));
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[cfg(target_os = "linux")]

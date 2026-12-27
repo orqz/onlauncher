@@ -1,0 +1,16 @@
+[
+  {
+    "id": "steam:10",
+    "parts": [
+      {
+        "seconds": 600,
+        "start": 1700200000
+      },
+      {
+        "seconds": 60,
+        "start": 1700205000
+      }
+    ],
+    "title": "STEAM:10"
+  }
+]

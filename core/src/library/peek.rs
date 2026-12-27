@@ -132,7 +132,8 @@ fn describe(look: Peek, games: &[Game], config: &Config) -> Peek {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::emulators::host::{TempDir, test_host};
+    use crate::emulators::host::test_host;
+    use crate::testing::TempDir;
     use std::cell::Cell;
 
     #[test]

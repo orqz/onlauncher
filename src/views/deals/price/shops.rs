@@ -1,4 +1,4 @@
-//! Every place that sells the game, best first, and key sites in a group of their own.
+//! Every place that sells the game, best first, then gifts, editions and bundles in groups of their own.
 //! The white plate and the dark words on it work as in the row of deals.
 use super::{CARD, Layout, REACH, Root, Screen};
 use crate::words::count;
@@ -6,7 +6,7 @@ use crate::{
     backdrop::{Glass, Pane, Stage},
     input::Click,
     motion::{Feel, Spring, Still, snap},
-    parts::{Covered, Fade, Paint, Pose, Press, at, filling, label, plate},
+    parts::{Covered, Fade, Icon, Paint, Pose, Press, at, filling, icon, label, plate},
     state::{
         Action, App,
         prices::{Entry, Offer, Part},
@@ -273,22 +273,34 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
         ..column(AlignItems::FlexStart)
     };
     let left = commands.spawn((node, Pose::default(), Pickable::IGNORE, ChildOf(card))).id();
-    let mut line = |words: &str, size: f32, weight, color, room: f32| {
+    let line = |commands: &mut Commands, parent: Entity, words: &str, size: f32, weight, color, room: f32| {
         let node = Node { width: px(room), overflow: Overflow::clip_x(), ..default() };
-        let line = commands.spawn((node, Pickable::IGNORE, ChildOf(left))).id();
+        let line = commands.spawn((node, Pickable::IGNORE, ChildOf(parent))).id();
         commands.spawn((label(words, size, weight, color), Cut::new(words), ChildOf(line)));
     };
     // A long name next to a price in dollars gets smaller letters rather than an end cut off.
     let size = if count(&offer.name) as f32 * 15.0 > room && front > 0.0 { 21.0 } else { 25.0 };
-    line(&crate::words::name(&offer.name), size, 700, ink, room);
+    line(commands, left, &crate::words::name(&offer.name), size, 700, ink, room);
+    // Three lines need smaller letters, and all of them end before the price.
+    let small = if offer.hint.is_empty() { 20.0 } else { 18.0 };
+    let mut below = CARD - 2.0 * SIDE - if offer.saving > 0 { 80.0 } else { 60.0 };
     if !offer.note.is_empty() {
-        line(
-            &offer.note,
-            20.0,
-            500,
-            soft,
-            if offer.saving > 0 { CARD - 2.0 * SIDE - 80.0 } else { CARD - 2.0 * SIDE - 60.0 },
-        );
+        let node = Node { align_items: AlignItems::Center, column_gap: px(5), ..default() };
+        let row = commands.spawn((node, Pickable::IGNORE, ChildOf(left))).id();
+        // The second of three lines stands next to the price, the second of two below it.
+        let mut room = if offer.hint.is_empty() { below } else { room + 14.0 };
+        if let Some(score) = &offer.score {
+            commands.spawn((icon(Icon::StarFilled, 16.0, soft), ChildOf(row)));
+            commands
+                .spawn((label(score, small, 700, ink), ChildOf(row)))
+                .insert(Node { margin: px(5).right(), ..default() });
+            room -= 58.0;
+        }
+        line(commands, row, &offer.note, small, 500, soft, room);
+    }
+    if !offer.hint.is_empty() {
+        below = below.min(CARD - 2.0 * SIDE - 80.0);
+        line(commands, left, &offer.hint, small, 600, soft, below);
     }
     let node = Node { position_type: PositionType::Absolute, right: px(SIDE), ..column(AlignItems::FlexEnd) };
     let right = commands.spawn((node, Pickable::IGNORE, ChildOf(card))).id();

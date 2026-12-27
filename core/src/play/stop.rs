@@ -200,7 +200,6 @@ pub(super) mod system {
 
 #[cfg(windows)]
 pub(super) mod system {
-    use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
@@ -214,11 +213,11 @@ pub(super) mod system {
     }
 
     fn run(pid: u32, force: bool, same: &dyn Fn() -> bool) -> bool {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let Some(system) = std::env::var_os("SystemRoot").map(PathBuf::from) else { return false };
         let mut command = Command::new(system.join("System32/taskkill.exe"));
         command.args(["/PID", &pid.to_string()]).args(force.then_some("/F"));
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        crate::desk::without_window(&mut command);
         same() && command.status().is_ok_and(|status| status.success())
     }
 }
@@ -226,11 +225,7 @@ pub(super) mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn process(pid: u32, parent: u32, command: &str) -> Process {
-        let command = command.split('|').map(String::from).collect();
-        Process { pid, parent, group: 0, started: u64::from(pid), command, file: String::new() }
-    }
+    use crate::testing::process;
 
     fn targets(signs: Signs, before: &[(u32, u64)], processes: &[Process]) -> Vec<u32> {
         let mut known = Known {
@@ -327,7 +322,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_linked_folder_is_still_the_game() {
-        let dir = crate::emulators::host::TempDir::new("stop-linked");
+        let dir = crate::testing::TempDir::new("stop-linked");
         let real = dir.program("disk/cake/run.sh").canonicalize().unwrap();
         std::os::unix::fs::symlink(real.parent().unwrap().parent().unwrap(), dir.0.join("link")).unwrap();
         let link = dir.0.join("link/cake");
@@ -342,7 +337,7 @@ mod tests {
         // Whichever of the two names is known.
         for known in [home, &link] {
             let launch = crate::model::LaunchTarget::Uri("steam://rungameid/10".into());
-            let mut game = crate::history::tests::game("a");
+            let mut game = crate::testing::game("a");
             (game.source, game.launch, game.install_dir) =
                 (crate::model::Source::Steam, launch, Some(known.to_owned()));
             let signs = Signs { steam: Some(10), folder: None, ..Signs::of(&game, None) };

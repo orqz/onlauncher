@@ -166,11 +166,6 @@ impl Case<'_> {
     }
 }
 
-/// Hours of play for one euro, dollar or whatever the price is in.
-pub fn hours_per_unit(hours: f32, price: &Money) -> Option<f32> {
-    (hours > 0.0 && price.cents > 0).then(|| hours / price.units())
-}
-
 // ---- Bundles on Steam ----
 
 /// A bundle, against buying what is in it one by one.
@@ -376,12 +371,5 @@ mod tests {
         assert_eq!((set.games.cents, set.owned, set.missing.len()), (612, 1, 1));
         assert_eq!(of(2000, &inside, &[1, 2]).unwrap().words(), "You have all the games in it.");
         assert_eq!(of(2000, &[item(5, "Not sold", None)], &[]), None);
-    }
-
-    #[test]
-    fn hours_need_a_price() {
-        assert_eq!(hours_per_unit(20.0, &eur(1000)), Some(2.0));
-        assert_eq!(hours_per_unit(20.0, &eur(0)), None);
-        assert_eq!(hours_per_unit(0.0, &eur(1000)), None);
     }
 }

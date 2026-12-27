@@ -122,7 +122,7 @@ mod tests {
         let before = requests();
         let answer = offline(|| {
             let _ = std::panic::catch_unwind(|| offline(|| panic!("on purpose")));
-            fetch("https://example.invalid/", 10)
+            fetch("https://example.invalid/", 10).and(polite::fetch("https://example.invalid/", 10))
         });
         assert_eq!((answer.is_err(), requests()), (true, before));
         assert!(may_ask().is_ok() && requests() == before + 1);

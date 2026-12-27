@@ -29,7 +29,7 @@ pub struct Heavy {
 
 /// None when there is enough memory, or nothing to close. Also where it is not known, which is everywhere but on Linux.
 pub fn crowd() -> Option<Crowd> {
-    let free = left().filter(|free| *free < ENOUGH)?;
+    let free = system_memory("MemAvailable:").filter(|free| *free < ENOUGH)?;
     let programs = group(&others(), memory);
     (!programs.is_empty()).then_some(Crowd { free, programs })
 }
@@ -41,9 +41,10 @@ fn others() -> Vec<Process> {
     processes
 }
 
-fn left() -> Option<u64> {
+/// Bytes, by the name of a line in what Linux says about memory.
+pub(crate) fn system_memory(name: &str) -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    kilobytes(text.lines().find_map(|line| line.strip_prefix("MemAvailable:"))?)
+    kilobytes(text.lines().find_map(|line| line.strip_prefix(name))?)
 }
 
 /// Asks a program from [`crowd`] to close, as if its window was closed. Ask the user first: some programs lose what was

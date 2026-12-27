@@ -17,7 +17,23 @@ struct Host {
     silent_until: Option<Instant>,
 }
 
+type Answer = Result<ureq::http::Response<ureq::Body>, ureq::Error>;
+
 pub(super) fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    receive(ask(url)?, limit)
+}
+
+/// A page that may not be there, which is no error then.
+pub(super) fn page(url: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
+    match ask(url)? {
+        Ok(answer) if answer.status().is_redirection() => Ok(None),
+        Err(ureq::Error::StatusCode(404 | 410)) => Ok(None),
+        answer => receive(answer, limit).map(Some),
+    }
+}
+
+fn ask(url: &str) -> Result<Answer, String> {
+    store::may_ask()?;
     let host = host(url);
     let mut host = host.lock().unwrap_or_else(|broken| broken.into_inner());
     if host.silent_until.is_some_and(|until| Instant::now() < until) {
@@ -36,11 +52,10 @@ pub(super) fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
         }
     }
     drop(host);
-    let answer = answer.and_then(|answer| match answer.status().as_u16() {
+    Ok(answer.and_then(|answer| match answer.status().as_u16() {
         code @ 400.. => Err(ureq::Error::StatusCode(code)),
         _ => Ok(answer),
-    });
-    receive(answer, limit)
+    }))
 }
 
 fn host(url: &str) -> Arc<Mutex<Host>> {

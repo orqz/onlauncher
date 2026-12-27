@@ -1,0 +1,257 @@
+{
+  "rom_dirs": [
+    "/games/roms"
+  ],
+  "local_games": [
+    "/games/quail/quail"
+  ],
+  "emulators": {
+    "pcsx2": "/opt/pcsx2"
+  },
+  "rom_systems": {
+    "/games/roms/a.iso": "ps2"
+  },
+  "shelves": {
+    "gog:7": "Backlog",
+    "steam:10": "Finished"
+  },
+  "finished": {
+    "steam:10": 1700000000
+  },
+  "opinions": {
+    "steam:10": {
+      "rating": 4.5,
+      "note": "Good, \"really\"\nÉ"
+    }
+  },
+  "starts": {
+    "steam:10": {
+      "args": [
+        "-windowed"
+      ],
+      "env": {
+        "A": "1"
+      },
+      "runner": "/opt/proton",
+      "prefix": "/games/prefix",
+      "gamemode": true,
+      "gamescope": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 60
+      },
+      "overlay": true,
+      "beside": "/opt/beside",
+      "emulator": "pcsx2",
+      "save_folder": "/games/saves",
+      "backup": true,
+      "remind": 60
+    }
+  },
+  "favourites": [
+    "steam:10"
+  ],
+  "reduce_motion": true,
+  "twitch_client_id": "made-up",
+  "twitch_client_secret": "made-up",
+  "steam_api_key": "made-up",
+  "steam_profile": "made-up",
+  "friend_links": {
+    "discord:1": "steam:2"
+  },
+  "discord_app_id": "1",
+  "discord": {
+    "on": false,
+    "stores": "Title",
+    "emulated": "Nothing",
+    "private": "Neutral",
+    "browsing": true,
+    "games": {
+      "steam:10": "Nothing"
+    }
+  },
+  "overlay": {
+    "on": true,
+    "corner": "BottomRight",
+    "detailed": true,
+    "size": 30,
+    "fps": false,
+    "frame_time": false,
+    "low": false,
+    "cpu": false,
+    "gpu": false,
+    "ram": false,
+    "video_memory": false,
+    "clock": false,
+    "session": false
+  },
+  "country": "NL",
+  "itad_key": "made-up",
+  "gg_deals_key": "made-up",
+  "hide_key_sites": true,
+  "sound": {
+    "on": false,
+    "volume": 0.5,
+    "tone": "Deep"
+  },
+  "library": {
+    "collections": [
+      {
+        "id": 1,
+        "name": "Almost finished",
+        "games": [],
+        "rule": {
+          "shelves": [],
+          "collections": [],
+          "genres": [],
+          "consoles": [],
+          "sources": [],
+          "drives": [],
+          "hours": null,
+          "controller": false,
+          "coop": false,
+          "couch": false,
+          "favourites": false,
+          "unplayed": false,
+          "almost_finished": true,
+          "installed": null,
+          "rated": null,
+          "years": null
+        }
+      },
+      {
+        "id": 2,
+        "name": "Never played",
+        "games": [],
+        "rule": {
+          "shelves": [],
+          "collections": [],
+          "genres": [],
+          "consoles": [],
+          "sources": [],
+          "drives": [],
+          "hours": null,
+          "controller": false,
+          "coop": false,
+          "couch": false,
+          "favourites": false,
+          "unplayed": true,
+          "almost_finished": false,
+          "installed": null,
+          "rated": null,
+          "years": null
+        }
+      },
+      {
+        "id": 3,
+        "name": "Best",
+        "games": [
+          "steam:10",
+          "gog:7"
+        ],
+        "rule": null
+      },
+      {
+        "id": 4,
+        "name": "Smart",
+        "games": [],
+        "rule": {
+          "shelves": [
+            "Backlog",
+            "Playing"
+          ],
+          "collections": [
+            1
+          ],
+          "genres": [
+            "Puzzle"
+          ],
+          "consoles": [
+            "PlayStation 2"
+          ],
+          "sources": [
+            "Steam",
+            "Gog"
+          ],
+          "drives": [
+            "Games"
+          ],
+          "hours": 12,
+          "controller": true,
+          "coop": true,
+          "couch": true,
+          "favourites": true,
+          "unplayed": true,
+          "almost_finished": true,
+          "installed": true,
+          "rated": 4.5,
+          "years": [
+            1998,
+            2024
+          ]
+        }
+      }
+    ],
+    "hidden": [
+      "epic:1"
+    ],
+    "names": {
+      "steam:10": "Mine"
+    },
+    "art": {
+      "steam:10": {
+        "cover": "/art/c.png",
+        "hero": "/art/h.png",
+        "logo": "/art/l.png"
+      }
+    },
+    "added": {
+      "steam:10": 5
+    },
+    "merged": {
+      "gog:7": "steam:10"
+    },
+    "split": [
+      "epic:2"
+    ],
+    "starts": {
+      "steam:10": "gog:7"
+    },
+    "searches": [
+      "quail"
+    ],
+    "sort": "Rating",
+    "reversed": true,
+    "ask": {
+      "time": "Weekend",
+      "company": "Couch",
+      "mood": "Old"
+    },
+    "begun": true
+  },
+  "comfort": {
+    "swap": true,
+    "buttons": {
+      "Top": "Left"
+    },
+    "rumble": false,
+    "microphone": true,
+    "clock": "Hours12",
+    "screensaver": 10,
+    "dim_at_night": true,
+    "contrast": true,
+    "text_size": 2,
+    "language": "Greek",
+    "start": "Deals",
+    "windowed": true,
+    "monitor": "DP-1",
+    "frames": 60,
+    "light": true,
+    "lock": [
+      "Top",
+      "Left"
+    ],
+    "locked": true,
+    "welcomed": true
+  }
+}

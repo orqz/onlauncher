@@ -1,0 +1,156 @@
+{
+  "onlauncher": 2,
+  "made": 1798380238,
+  "sum": "17ad4b70c5640428",
+  "shelves": {
+    "gog:7": "Backlog",
+    "steam:10": "Finished"
+  },
+  "finished": {
+    "steam:10": 1700000000
+  },
+  "opinions": {
+    "steam:10": {
+      "rating": 4.5,
+      "note": "Good, \"really\"\nÉ"
+    }
+  },
+  "favourites": [
+    "steam:10"
+  ],
+  "library": {
+    "collections": [
+      {
+        "id": 1,
+        "name": "Almost finished",
+        "games": [],
+        "rule": {
+          "shelves": [],
+          "collections": [],
+          "genres": [],
+          "consoles": [],
+          "sources": [],
+          "drives": [],
+          "hours": null,
+          "controller": false,
+          "coop": false,
+          "couch": false,
+          "favourites": false,
+          "unplayed": false,
+          "almost_finished": true,
+          "installed": null,
+          "rated": null,
+          "years": null
+        }
+      },
+      {
+        "id": 2,
+        "name": "Never played",
+        "games": [],
+        "rule": {
+          "shelves": [],
+          "collections": [],
+          "genres": [],
+          "consoles": [],
+          "sources": [],
+          "drives": [],
+          "hours": null,
+          "controller": false,
+          "coop": false,
+          "couch": false,
+          "favourites": false,
+          "unplayed": true,
+          "almost_finished": false,
+          "installed": null,
+          "rated": null,
+          "years": null
+        }
+      },
+      {
+        "id": 3,
+        "name": "Best",
+        "games": [
+          "steam:10",
+          "gog:7"
+        ],
+        "rule": null
+      },
+      {
+        "id": 4,
+        "name": "Smart",
+        "games": [],
+        "rule": {
+          "shelves": [
+            "Backlog",
+            "Playing"
+          ],
+          "collections": [
+            1
+          ],
+          "genres": [
+            "Puzzle"
+          ],
+          "consoles": [
+            "PlayStation 2"
+          ],
+          "sources": [
+            "Steam",
+            "Gog"
+          ],
+          "drives": [
+            "Games"
+          ],
+          "hours": 12,
+          "controller": true,
+          "coop": true,
+          "couch": true,
+          "favourites": true,
+          "unplayed": true,
+          "almost_finished": true,
+          "installed": true,
+          "rated": 4.5,
+          "years": [
+            1998,
+            2024
+          ]
+        }
+      }
+    ],
+    "hidden": [
+      "epic:1"
+    ],
+    "names": {
+      "steam:10": "Mine"
+    },
+    "art": {
+      "steam:10": {
+        "cover": "/art/c.png",
+        "hero": "/art/h.png",
+        "logo": "/art/l.png"
+      }
+    },
+    "added": {
+      "steam:10": 5
+    },
+    "merged": {
+      "gog:7": "steam:10"
+    },
+    "split": [
+      "epic:2"
+    ],
+    "starts": {
+      "steam:10": "gog:7"
+    },
+    "searches": [
+      "quail"
+    ],
+    "sort": "Rating",
+    "reversed": true,
+    "ask": {
+      "time": "Weekend",
+      "company": "Couch",
+      "mood": "Old"
+    },
+    "begun": true
+  }
+}

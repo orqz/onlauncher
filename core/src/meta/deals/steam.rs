@@ -3,9 +3,8 @@
 //! One file per country holds every answer, so a game that turns up in the deals, on the wishlist
 //! and in a search is asked about once.
 use super::*;
+use crate::files::write_atomic;
 
-const BROWSE: &str = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/";
-const AT_ONCE: usize = 50;
 const TAGS: usize = 12;
 /// Games in the file, and how long one stays there unused.
 const KEPT: usize = 4000;
@@ -51,7 +50,7 @@ pub struct Item {
     pub choices: Vec<Choice>,
     /// Percentage of good reviews.
     pub positive: Option<u32>,
-    pub facts: Facts,
+    pub facts: StoreFacts,
 }
 
 impl Item {
@@ -101,8 +100,8 @@ pub fn ask(ids: &[u32], country: &str, max_age: Duration) -> Answer {
     if !due.is_empty() {
         match currency(country) {
             Ok(currency) => {
-                for ids in due.chunks(AT_ONCE) {
-                    let answer = polite::fetch(&address(ids, country), JSON_LIMIT);
+                for ids in due.chunks(browse::AT_ONCE) {
+                    let answer = polite::fetch(&question(browse::games(ids), country, false), JSON_LIMIT);
                     match answer.and_then(|bytes| read(&bytes, &currency, time)) {
                         Ok(items) => fresh.extend(items),
                         Err(error) => {
@@ -145,32 +144,23 @@ fn tidy(known: &mut HashMap<u32, Item>, time: u64) {
     }
 }
 
-fn address(ids: &[u32], country: &str) -> String {
-    let ids: Vec<Value> = ids.iter().map(|id| serde_json::json!({ "appid": id })).collect();
-    question(ids, country, false)
-}
-
-fn question(ids: Vec<Value>, country: &str, contents: bool) -> String {
-    let input = serde_json::json!({
-        "ids": ids,
-        "context": { "language": "english", "country_code": country },
-        "data_request": {
-            "include_release": true,
-            "include_platforms": true,
-            "include_all_purchase_options": true,
-            "include_tag_count": TAGS,
-            "include_reviews": true,
-            "include_basic_info": true,
-            "include_included_items": contents,
-        },
+fn question(ids: Value, country: &str, contents: bool) -> String {
+    let wanted = serde_json::json!({
+        "include_release": true,
+        "include_platforms": true,
+        "include_all_purchase_options": true,
+        "include_tag_count": TAGS,
+        "include_reviews": true,
+        "include_basic_info": true,
+        "include_included_items": contents,
     });
-    format!("{BROWSE}?input_json={}", encode(&input.to_string()))
+    browse::address(ids, country, wanted)
 }
 
 /// A bundle and what is in it. Blocking.
 pub(super) fn bundle(id: u32, country: &str) -> Result<(Price, Vec<Item>), String> {
     let currency = currency(country)?;
-    let url = question(vec![serde_json::json!({ "bundleid": id })], country, true);
+    let url = question(serde_json::json!([{ "bundleid": id }]), country, true);
     let name = format!("bundle-{id}-{country}.json");
     let raw = cached_json(&name, HOUR, &url, |v| v["response"]["store_items"].is_array())?;
     let time = saved_at(&name).unwrap_or_else(now);
@@ -250,14 +240,14 @@ fn parse(raw: &Value, currency: &str, time: u64) -> Option<Item> {
     })
 }
 
-fn parse_facts(raw: &Value, reviews: u32) -> Facts {
+fn parse_facts(raw: &Value, reviews: u32) -> StoreFacts {
     let has = |group: &str, wanted: &[u64]| {
         let ids = list(&raw["categories"][group]).iter().filter_map(Value::as_u64);
         ids.into_iter().any(|id| wanted.contains(&id))
     };
     let release = &raw["release"];
     let platforms = &raw["platforms"];
-    Facts {
+    StoreFacts {
         kind: match raw["type"].as_u64() {
             Some(0) => Kind::Game,
             Some(4) => Kind::Dlc,
@@ -374,7 +364,6 @@ pub mod tests {
         assert_eq!(due(&[1, 2, 3, 3, 0], &known, 1_050, 60), [2, 3]);
         // The clock went back.
         assert_eq!(due(&[1], &known, 900, 60), [1]);
-        assert!(address(&[1, 2], "PT").starts_with(BROWSE));
     }
 
     #[test]

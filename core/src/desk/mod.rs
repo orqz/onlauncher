@@ -9,13 +9,13 @@ mod pretend;
 // Left out of tests altogether, so that no mistake in one can reach the PC.
 #[cfg(not(any(test, feature = "throwaway-home")))]
 mod real;
-#[cfg(not(any(test, feature = "throwaway-home")))]
 mod run;
 mod volume;
 
 pub use battery::Charge;
 pub use music::{Picture, Press, Song, sleeve};
 pub use pretend::Pretend;
+pub(crate) use run::{run, without_window};
 pub use volume::{Output, Speakers};
 
 use crate::play::Crowd;

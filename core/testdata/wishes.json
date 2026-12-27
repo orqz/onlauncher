@@ -1,0 +1,45 @@
+{
+  "list": [
+    {
+      "title": "Quail Quest",
+      "steam_appid": 10,
+      "target": {
+        "cents": 999,
+        "currency": "EUR"
+      },
+      "added": 5,
+      "waiting": true,
+      "news": [
+        {
+          "cents": 899,
+          "currency": "EUR"
+        },
+        9
+      ]
+    },
+    {
+      "title": "Cake",
+      "steam_appid": null,
+      "target": null,
+      "added": 6,
+      "waiting": false,
+      "news": null
+    }
+  ],
+  "bought": [
+    {
+      "title": "Boat",
+      "paid": {
+        "cents": 100,
+        "currency": "EUR"
+      },
+      "normal": {
+        "cents": 900,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "claimed": [
+    "epic:x"
+  ]
+}

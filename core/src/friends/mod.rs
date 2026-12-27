@@ -1,10 +1,9 @@
 //! Who is online and what they play, from services that officially allow it.
 //!
 //! Every service is a [`Source`] and ends up in the same list of [`Friend`]s.
-//! Two accounts count as one person only when the user says so with [`link`].
 use crate::meta::{download_to, prune, saved_image, touch};
 use crate::model::{Check, Config, data_dir};
-use std::collections::BTreeMap;
+use crate::steam_web::Trouble;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread;
@@ -14,7 +13,6 @@ mod discord;
 mod steam;
 
 pub use discord::{RichPresence, Shown, check_discord, discord_preview, discord_ready};
-pub(crate) use steam::{Profile, parse_profile};
 
 /// Room for several thousand faces.
 const DISK_LIMIT: u64 = 64 << 20;
@@ -64,8 +62,6 @@ pub struct Friend {
     pub playing: Option<Playing>,
     /// Where the status and the game come from.
     pub service: Service,
-    /// This person's accounts: `id`, then those linked to it by the user.
-    pub accounts: Vec<String>,
     /// Filled in as `avatar` once downloaded.
     pub avatar_url: String,
 }
@@ -86,75 +82,12 @@ trait Source: Send {
     fn pause(&self) -> Duration;
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum Trouble {
-    /// Worth another try later.
-    Passing(String),
-    /// Stays until the user changes something.
-    Lasting(String),
-}
-
-// ---- Linking ----
-
-/// Makes two accounts one person, shown under the name of `main`.
-pub fn link(config: &mut Config, main: &str, other: &str) {
-    let main = root(&config.friend_links, main).to_owned();
-    let other = root(&config.friend_links, other).to_owned();
-    if main != other {
-        config.friend_links.insert(other, main);
-    }
-}
-
-/// Makes every account of this person someone of their own again.
-pub fn unlink(config: &mut Config, account: &str) {
-    let person = root(&config.friend_links, account).to_owned();
-    let links = config.friend_links.clone();
-    config.friend_links.retain(|other, _| root(&links, other) != person);
-}
-
-fn root<'a>(links: &'a BTreeMap<String, String>, account: &'a str) -> &'a str {
-    let mut at = account;
-    // The file can be edited by hand, so links might go in circles.
-    for _ in 0..links.len() {
-        match links.get(at) {
-            Some(next) => at = next,
-            None => break,
-        }
-    }
-    at
-}
-
-fn merge(friends: Vec<Friend>, links: &BTreeMap<String, String>) -> Vec<Friend> {
-    let mut people: BTreeMap<String, Vec<Friend>> = BTreeMap::new();
-    for friend in friends {
-        let person = root(links, &friend.id).to_owned();
-        people.entry(person).or_default().push(friend);
-    }
-    let mut merged: Vec<Friend> = people
-        .into_iter()
-        .filter_map(|(person, mut accounts)| {
-            accounts.sort_by_key(|account| (account.id != person, account.id.clone()));
-            let ids = accounts.iter().map(|account| account.id.clone()).collect();
-            // The account in use says what the person is doing.
-            let active = accounts.iter().min_by_key(|a| (a.playing.is_none(), a.status))?;
-            let (status, playing, service) = (active.status, active.playing.clone(), active.service);
-            let main = accounts.into_iter().next()?;
-            Some(Friend { status, playing, service, accounts: ids, ..main })
-        })
-        .collect();
-    merged.sort_by_cached_key(|f| (f.playing.is_none(), f.status, f.name.to_lowercase(), f.id.clone()));
-    merged
-}
-
 // ---- Watching ----
 
 /// Asks Steam whether it accepts the key and shows the friends of the profile. Blocking.
 pub fn check_steam(config: &Config) -> Check {
     steam::check(config)
 }
-
-/// What to show when no service is set up yet.
-pub const FRIENDS_SETUP: &str = "Add your own free Steam Web API key and your Steam profile to see who is online.";
 
 /// Asks the services now and then, on a thread of its own.
 pub struct Watcher {
@@ -164,7 +97,7 @@ pub struct Watcher {
 
 impl Watcher {
     /// None until at least one service is set up. Starts out paused.
-    /// Make a new one when the settings or links change.
+    /// Make a new one when the settings change.
     pub fn new(config: &Config) -> Option<Self> {
         let steam = steam::Steam::new(config).map(|steam| Box::new(steam) as Box<dyn Source>);
         let sources: Vec<_> = steam.into_iter().map(Schedule::new).collect();
@@ -173,8 +106,8 @@ impl Watcher {
         }
         let control = Arc::new(Control::default());
         let (tx, rx) = mpsc::channel();
-        let (theirs, links) = (control.clone(), config.friend_links.clone());
-        thread::spawn(move || watch(sources, &links, &theirs, &tx));
+        let theirs = control.clone();
+        thread::spawn(move || watch(sources, &theirs, &tx));
         Some(Self { control, updates: Mutex::new(rx) })
     }
 
@@ -288,12 +221,12 @@ fn backed_off(pause: Duration, failures: u32) -> Duration {
     longer.min(LONGEST_PAUSE.max(pause))
 }
 
-fn watch(
-    mut sources: Vec<Schedule>,
-    links: &BTreeMap<String, String>,
-    control: &Control,
-    updates: &mpsc::Sender<Update>,
-) {
+/// People in a game first.
+fn sort(friends: &mut [Friend]) {
+    friends.sort_by_cached_key(|f| (f.playing.is_none(), f.status, f.name.to_lowercase(), f.id.clone()));
+}
+
+fn watch(mut sources: Vec<Schedule>, control: &Control, updates: &mpsc::Sender<Update>) {
     loop {
         let due = sources.iter().filter_map(|source| source.due).min();
         if !control.wait(due) {
@@ -303,11 +236,9 @@ fn watch(
         for source in sources.iter_mut().filter(|s| s.due.is_some_and(|due| due <= now)) {
             source.poll();
         }
-        let friends = sources.iter().flat_map(|source| source.friends.clone()).collect();
-        let mut update = Update {
-            friends: merge(friends, links),
-            problem: sources.iter().find_map(|source| source.problem.clone()),
-        };
+        let mut friends: Vec<_> = sources.iter().flat_map(|source| source.friends.clone()).collect();
+        sort(&mut friends);
+        let mut update = Update { friends, problem: sources.iter().find_map(|source| source.problem.clone()) };
         let missing = saved_faces(&mut update.friends);
         if updates.send(update.clone()).is_err() {
             return;
@@ -370,53 +301,21 @@ mod tests {
             status,
             playing: game.map(|title| Playing { title: title.into(), steam_appid: None }),
             service: Service::Steam,
-            accounts: vec![id.into()],
             avatar_url: String::new(),
         }
     }
 
     #[test]
     fn people_in_a_game_come_first() {
-        let friends = vec![
+        let mut friends = vec![
             friend("steam:1", "zoe", Status::Offline, None),
             friend("steam:2", "Bo", Status::Online, None),
             friend("steam:3", "ada", Status::Online, None),
             friend("steam:4", "Max", Status::Away, Some("Chess")),
         ];
-        let names: Vec<_> = merge(friends, &BTreeMap::new()).into_iter().map(|f| f.name).collect();
+        sort(&mut friends);
+        let names: Vec<_> = friends.into_iter().map(|f| f.name).collect();
         assert_eq!(names, ["Max", "ada", "Bo", "zoe"]);
-    }
-
-    #[test]
-    fn accounts_are_merged_only_by_hand() {
-        let friends = vec![
-            friend("steam:1", "Ada", Status::Offline, None),
-            friend("steam:2", "Ada", Status::Online, Some("Chess")),
-        ];
-        let mut config = Config::default();
-        assert_eq!(merge(friends.clone(), &config.friend_links).len(), 2);
-
-        link(&mut config, "steam:1", "steam:2");
-        let merged = merge(friends.clone(), &config.friend_links);
-        assert_eq!(merged.len(), 1);
-        assert_eq!((merged[0].id.as_str(), merged[0].status), ("steam:1", Status::Online));
-        assert_eq!(merged[0].accounts, ["steam:1", "steam:2"]);
-        assert_eq!(merged[0].playing.as_ref().unwrap().title, "Chess");
-
-        unlink(&mut config, "steam:2");
-        assert_eq!(merge(friends, &config.friend_links).len(), 2);
-    }
-
-    #[test]
-    fn links_never_go_in_circles() {
-        let mut config = Config::default();
-        link(&mut config, "a", "b");
-        link(&mut config, "b", "c");
-        link(&mut config, "c", "a");
-        assert_eq!(config.friend_links.len(), 2);
-        assert_eq!(root(&config.friend_links, "c"), "a");
-        let broken = BTreeMap::from([("a".into(), "b".into()), ("b".into(), "a".into())]);
-        root(&broken, "a");
     }
 
     #[test]

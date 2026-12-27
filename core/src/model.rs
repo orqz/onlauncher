@@ -100,6 +100,25 @@ pub struct Game {
 }
 
 impl Game {
+    /// A game for the PC of which nothing else is known yet.
+    pub fn new(id: impl Into<String>, title: impl Into<String>, source: Source, launch: LaunchTarget) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            source,
+            platform: "PC".into(),
+            launch,
+            install_dir: None,
+            steam_appid: None,
+            cover: None,
+            hero: None,
+            logo: None,
+            playtime: None,
+            last_played: None,
+            original: None,
+        }
+    }
+
     /// What the game is really called. For looking it up, and for telling others about it.
     pub fn original_title(&self) -> &str {
         self.original.as_deref().unwrap_or(&self.title)
@@ -146,9 +165,6 @@ pub struct Config {
     pub steam_api_key: Option<Secret>,
     /// The user's Steam id, profile address or custom profile name.
     pub steam_profile: Option<String>,
-    /// Friend account to the account it was linked to by hand, e.g.
-    /// `steam:123`. See [`crate::friends::link`].
-    pub friend_links: std::collections::BTreeMap<String, String>,
     /// Another Discord application than the one onlauncher has, for trying things out.
     pub discord_app_id: Option<String>,
     pub discord: Discord,
@@ -382,13 +398,13 @@ pub struct Deal {
     /// About what a foreign price is in the user's own currency. Has to be shown as such.
     pub about: Option<crate::meta::deals::Money>,
     /// None when only the price is known.
-    pub facts: Option<Facts>,
+    pub facts: Option<StoreFacts>,
 }
 
 /// What a store tells about a game besides its price.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Facts {
+pub struct StoreFacts {
     pub kind: Kind,
     /// How many people reviewed it.
     pub reviews: u32,

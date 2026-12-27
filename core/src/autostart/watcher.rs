@@ -36,9 +36,10 @@ mod here {
 #[cfg(not(any(windows, target_os = "macos")))]
 mod here {
     use super::{
-        super::{remove_file, write_file, xdg},
+        super::{remove_file, xdg},
         *,
     };
+    use crate::files::write_atomic;
     use std::{
         path::Path,
         process::{Command, Stdio},
@@ -69,7 +70,7 @@ mod here {
             return remove_file(&xdg::file(FILE)?);
         }
         let program = xdg::program()?;
-        write_file(&xdg::file(FILE)?, &xdg::entry(&program, "Open onlauncher with a controller", FLAG))?;
+        write_atomic(&xdg::file(FILE)?, xdg::entry(&program, "Open onlauncher with a controller", FLAG).as_bytes())?;
         start(&program, Some(FLAG))
     }
 
@@ -106,7 +107,7 @@ pub fn set(on: bool) -> io::Result<()> {
 
 #[cfg(all(test, not(any(windows, target_os = "macos"))))]
 mod tests {
-    use super::super::tests::TempDir;
+    use crate::testing::TempDir;
 
     #[test]
     fn notices_a_helper_that_does_the_same() {

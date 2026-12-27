@@ -1,11 +1,11 @@
 //! Steam games, and the shortcuts to other programs added to Steam.
 use super::registry::{self, Hive};
 use super::vdf::{self, Value};
-use super::{appinfo, env_dir, home, is_extra, pc_game};
+use super::{appinfo, env_dir, home, is_extra};
 use crate::library::facts::Facts;
 use crate::model::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -14,25 +14,28 @@ use std::time::SystemTime;
 const FIRST_STEAM_ID: u64 = 76_561_197_960_265_728;
 
 pub fn scan() -> Vec<Game> {
-    let mut seen = HashSet::new();
-    install_dirs()
-        .into_iter()
-        .filter_map(|dir| dir.canonicalize().ok())
-        // On Linux most of these are links to the same folder.
-        .filter(|dir| seen.insert(dir.clone()))
-        .flat_map(|dir| scan_install(&dir))
-        .collect()
+    installs().iter().flat_map(|dir| scan_install(dir)).collect()
 }
 
 /// Whether Steam's data on the game mentions anti-cheat. None when there is no data.
 pub fn mentions_anticheat(appid: u32) -> Option<bool> {
-    install_dirs().iter().find_map(|dir| appinfo::mentions_anticheat(&dir.join("appcache"), appid))
+    installs().iter().find_map(|dir| appinfo::mentions_anticheat(&dir.join("appcache"), appid))
 }
 
 /// What Steam's data says about each game in `wanted`, as far as Steam has seen them.
 pub fn facts(wanted: &HashSet<u32>) -> HashMap<u32, Facts> {
-    let installs: BTreeSet<_> = install_dirs().iter().filter_map(|dir| dir.canonicalize().ok()).collect();
-    installs.iter().flat_map(|dir| appinfo::facts(&dir.join("appcache"), wanted)).collect()
+    installs().iter().flat_map(|dir| appinfo::facts(&dir.join("appcache"), wanted)).collect()
+}
+
+/// Every Steam on this PC once. On Linux most of the usual places are links to the same folder.
+fn installs() -> Vec<PathBuf> {
+    distinct(install_dirs())
+}
+
+/// Those that exist, once each and in the same order.
+fn distinct(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    dirs.into_iter().filter_map(|dir| dir.canonicalize().ok()).filter(|dir| seen.insert(dir.clone())).collect()
 }
 
 fn install_dirs() -> Vec<PathBuf> {
@@ -62,9 +65,7 @@ fn install_dirs() -> Vec<PathBuf> {
 
 /// Bytes on disk by game id, as Steam counts them.
 pub fn sizes() -> HashMap<String, u64> {
-    let installs: BTreeSet<_> = install_dirs().iter().filter_map(|dir| dir.canonicalize().ok()).collect();
-    let libraries: BTreeSet<_> = installs.iter().flat_map(|steam| libraries(steam)).collect();
-    libraries
+    all_libraries()
         .iter()
         .flat_map(|library| manifests(library))
         .filter_map(|m| Some((format!("steam:{}", m.appid), m.size?)))
@@ -97,7 +98,7 @@ fn scan_install(steam: &Path) -> Vec<Game> {
         .map(|m| {
             let played = history.remove(&m.appid).unwrap_or_default();
             let launch = LaunchTarget::Uri(format!("steam://rungameid/{}", m.appid));
-            let mut game = pc_game(format!("steam:{}", m.appid), m.name, Source::Steam, launch);
+            let mut game = Game::new(format!("steam:{}", m.appid), m.name, Source::Steam, launch);
             game.install_dir = Some(m.install_dir);
             game.steam_appid = Some(m.appid);
             game.playtime = played.minutes;
@@ -125,11 +126,10 @@ pub struct App {
 
 /// The games among `apps`, which open Steam's install dialog when launched.
 pub fn owned<'a>(apps: impl Iterator<Item = &'a App>) -> Vec<Game> {
-    let installs: BTreeSet<_> = install_dirs().iter().filter_map(|dir| dir.canonicalize().ok()).collect();
-    owned_in(&installs, &apps.collect::<Vec<_>>())
+    owned_in(&installs(), &apps.collect::<Vec<_>>())
 }
 
-fn owned_in(installs: &BTreeSet<PathBuf>, apps: &[&App]) -> Vec<Game> {
+fn owned_in(installs: &[PathBuf], apps: &[&App]) -> Vec<Game> {
     let ids = apps.iter().map(|app| app.id).collect();
     let kinds: HashMap<_, _> =
         installs.iter().flat_map(|steam| appinfo::kinds(&steam.join("appcache"), &ids)).collect();
@@ -141,7 +141,7 @@ fn owned_in(installs: &BTreeSet<PathBuf>, apps: &[&App]) -> Vec<Game> {
         })
         .map(|app| {
             let install = LaunchTarget::Uri(format!("steam://install/{}", app.id));
-            let mut game = pc_game(format!("steam:{}", app.id), app.name.clone(), Source::Steam, install);
+            let mut game = Game::new(format!("steam:{}", app.id), app.name.clone(), Source::Steam, install);
             game.steam_appid = Some(app.id);
             game.playtime = app.minutes;
             game.last_played = app.last_played;
@@ -169,8 +169,7 @@ fn libraries(steam: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    let mut seen = HashSet::new();
-    dirs.into_iter().filter_map(|dir| dir.canonicalize().ok()).filter(|dir| seen.insert(dir.clone())).collect()
+    distinct(dirs)
 }
 
 fn manifests(library: &Path) -> Vec<Manifest> {
@@ -267,7 +266,7 @@ fn shortcuts(account: &Path) -> Vec<Game> {
             // Stored as a signed number, used everywhere else as an unsigned one.
             let id = i32::try_from(item.number("appid")?).ok()?.cast_unsigned();
             let run_id = u64::from(id) << 32 | 0x0200_0000;
-            let mut game = pc_game(
+            let mut game = Game::new(
                 format!("steam-shortcut:{id}"),
                 item.text("AppName")?.to_owned(),
                 Source::Steam,
@@ -339,7 +338,7 @@ fn manifest_in(libraries: &[PathBuf], appid: u32) -> Option<Value> {
 
 fn all_libraries() -> Vec<PathBuf> {
     let mut seen = HashSet::new();
-    let dirs = install_dirs().into_iter().flat_map(|dir| libraries(&dir));
+    let dirs = installs().into_iter().flat_map(|dir| libraries(&dir));
     dirs.filter(|dir| seen.insert(dir.clone())).collect()
 }
 
@@ -358,9 +357,8 @@ pub fn windows_folder(install_dir: &Path, appid: u32) -> Option<PathBuf> {
 
 /// The user's own pictures of a game, taken with Steam. Newest first.
 pub fn screenshots(appid: u32) -> Vec<PathBuf> {
-    let accounts = install_dirs().into_iter().filter_map(|dir| account_dir(&dir.canonicalize().ok()?));
-    let mut seen = HashSet::new();
-    accounts.filter(|dir| seen.insert(dir.clone())).flat_map(|dir| screenshots_in(&dir, appid)).collect()
+    let accounts = installs().into_iter().filter_map(|dir| account_dir(&dir));
+    accounts.flat_map(|dir| screenshots_in(&dir, appid)).collect()
 }
 
 fn screenshots_in(account: &Path, appid: u32) -> Vec<PathBuf> {
@@ -419,8 +417,8 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::TempDir;
     use super::*;
+    use crate::testing::TempDir;
 
     fn acf(id: u32, name: &str, flags: u32) -> String {
         format!(
@@ -430,17 +428,17 @@ mod tests {
 
     fn fake_steam(name: &str) -> TempDir {
         let steam = TempDir::new(name);
-        let second = steam.write("second/steamapps/appmanifest_20.acf", acf(20, "Second Drive", 6));
+        let second = steam.file("second/steamapps/appmanifest_20.acf", acf(20, "Second Drive", 6));
         let second = second.ancestors().nth(2).unwrap().to_string_lossy().replace('\\', "\\\\");
-        steam.write(
+        steam.file(
             "steamapps/libraryfolders.vdf",
             format!(r#""libraryfolders" {{ "0" {{ "path" "/nowhere" }} "1" {{ "path" "{second}" }} }}"#),
         );
-        steam.write("steamapps/appmanifest_10.acf", acf(10, "First", 4));
-        steam.write("steamapps/appmanifest_11.acf", acf(11, "Downloading", 1026));
-        steam.write("steamapps/appmanifest_12.acf", acf(12, "Proton 9.0", 4));
-        steam.write("steamapps/appmanifest_228980.acf", acf(228_980, "Common Files", 4));
-        steam.write("steamapps/appmanifest_13.acf", "\"AppState\" { \"appid\"");
+        steam.file("steamapps/appmanifest_10.acf", acf(10, "First", 4));
+        steam.file("steamapps/appmanifest_11.acf", acf(11, "Downloading", 1026));
+        steam.file("steamapps/appmanifest_12.acf", acf(12, "Proton 9.0", 4));
+        steam.file("steamapps/appmanifest_228980.acf", acf(228_980, "Common Files", 4));
+        steam.file("steamapps/appmanifest_13.acf", "\"AppState\" { \"appid\"");
         steam
     }
 
@@ -460,7 +458,7 @@ mod tests {
     #[test]
     fn uses_the_most_recent_account() {
         let steam = fake_steam("steam-accounts");
-        steam.write(
+        steam.file(
             "config/loginusers.vdf",
             format!(
                 r#""users" {{ "{}" {{ "Timestamp" "100" }} "{}" {{ "timestamp" "200" }} "{}" {{ "Timestamp" "300" }} }}"#,
@@ -470,7 +468,7 @@ mod tests {
             ),
         );
         for (account, minutes) in [(1, 11), (2, 22)] {
-            steam.write(
+            steam.file(
                 &format!("userdata/{account}/config/localconfig.vdf"),
                 format!(
                     r#""UserLocalConfigStore" {{ "Software" {{ "valve" {{ "Steam" {{ "apps" {{
@@ -487,10 +485,10 @@ mod tests {
     fn finds_art_at_either_depth() {
         let steam = fake_steam("steam-art");
         let cache = "appcache/librarycache/10";
-        let cover = steam.write(&format!("{cache}/aa/library_capsule.jpg"), "");
-        let logo = steam.write(&format!("{cache}/logo.png"), "");
-        steam.write(&format!("{cache}/bb/library_hero_blur.jpg"), "");
-        let mut game = pc_game(String::new(), String::new(), Source::Steam, LaunchTarget::Uri(String::new()));
+        let cover = steam.file(&format!("{cache}/aa/library_capsule.jpg"), "");
+        let logo = steam.file(&format!("{cache}/logo.png"), "");
+        steam.file(&format!("{cache}/bb/library_hero_blur.jpg"), "");
+        let mut game = Game::new(String::new(), String::new(), Source::Steam, LaunchTarget::Uri(String::new()));
         add_store_art(&mut game, &steam.0.join(cache));
         assert_eq!((game.cover, game.hero, game.logo), (Some(cover), None, Some(logo)));
     }
@@ -505,8 +503,8 @@ mod tests {
             file.extend([b"\x02IsHidden\0", &[hidden, 0, 0, 0][..], b"\x02LastPlayTime\0\x07\0\0\0\x08"].concat());
         }
         file.extend(b"\x08\x08");
-        steam.write("config/shortcuts.vdf", file);
-        let cover = steam.write("config/grid/2147483649p.png", "");
+        steam.file("config/shortcuts.vdf", file);
+        let cover = steam.file("config/grid/2147483649p.png", "");
 
         let games = shortcuts(&steam.0);
         assert_eq!(games.len(), 1);
@@ -530,11 +528,11 @@ mod tests {
     #[test]
     fn turns_owned_apps_into_games_to_install() {
         let steam = TempDir::new("steam-owned");
-        let cover = steam.write("appcache/librarycache/30/aa/library_600x900.jpg", "");
+        let cover = steam.file("appcache/librarycache/30/aa/library_600x900.jpg", "");
         let app = |id, name: &str| App { id, name: name.into(), minutes: Some(5), last_played: None };
         let apps =
             [app(30, "Quail Quest"), app(31, "Quail Quest Soundtrack"), app(32, "Proton 9.0"), app(228_980, "C")];
-        let games = owned_in(&BTreeSet::from([steam.0.clone()]), &apps.iter().collect::<Vec<_>>());
+        let games = owned_in(std::slice::from_ref(&steam.0), &apps.iter().collect::<Vec<_>>());
         assert_eq!(games.len(), 1);
         assert_eq!((games[0].id.as_str(), games[0].steam_appid), ("steam:30", Some(30)));
         assert_eq!(games[0].launch, LaunchTarget::Uri("steam://install/30".into()));
@@ -566,7 +564,7 @@ mod tests {
     fn finds_own_screenshots_newest_first() {
         let account = TempDir::new("steam-screenshots");
         for name in ["20260101120000_1.jpg", "20260301120000_1.jpg", "notes.txt", "thumbnails/20260301120000_1.jpg"] {
-            account.write(&format!("760/remote/10/screenshots/{name}"), "");
+            account.file(&format!("760/remote/10/screenshots/{name}"), "");
         }
         let names: Vec<_> =
             screenshots_in(&account.0, 10).iter().map(|path| path.file_name().unwrap().to_owned()).collect();
@@ -577,7 +575,7 @@ mod tests {
     #[test]
     fn finds_the_windows_of_a_game() {
         let steam = TempDir::new("steam-prefix");
-        steam.write("steamapps/compatdata/10/pfx/drive_c/a", "");
+        steam.file("steamapps/compatdata/10/pfx/drive_c/a", "");
         let game = steam.0.join("steamapps/common/Cake");
         assert_eq!(windows_folder(&game, 10), Some(steam.0.join("steamapps/compatdata/10/pfx")));
         assert_eq!(windows_folder(&game, 11), None);

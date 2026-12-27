@@ -727,10 +727,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::{state::Button, worker::Msg};
-    use onlauncher_core::{
-        Config, LaunchTarget,
-        library::owned::{Owned, OwnedGame},
-    };
+    use onlauncher_core::{Config, LaunchTarget, library::owned::Owned};
 
     fn game(title: &str) -> Game {
         Game {
@@ -751,7 +748,7 @@ mod tests {
     }
 
     fn owned(titles: &[&str]) -> Msg {
-        let games = titles.iter().map(|title| OwnedGame { game: game(title) }).collect();
+        let games = titles.iter().map(|title| game(title)).collect();
         Msg::Owned(Owned { games, problem: None }, 0)
     }
 

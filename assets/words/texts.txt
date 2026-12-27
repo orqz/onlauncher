@@ -101,7 +101,7 @@ Time | Tijd | Uhrzeit | Heure | Hora | Ώρα
 Another copy of onlauncher starts at the moment | Nu start er een andere kopie van onlauncher | Zurzeit startet eine andere Kopie von onlauncher | Une autre copie d'onlauncher démarre pour l'instant | Ahora se inicia otra copia de onlauncher | Προς το παρόν ξεκινά άλλο αντίγραφο του onlauncher
 Add it to your desktop's own startup settings | Zet hem bij de opstartinstellingen van je desktop | Füge ihn in den Autostart deines Desktops ein | À ajouter aux programmes au démarrage de votre bureau | Añádelo a los programas de inicio de tu escritorio | Πρόσθεσέ την στις ρυθμίσεις εκκίνησης του συστήματος
 Short fades instead of travel | Kort vervagen in plaats van bewegen | Kurzes Blenden statt Bewegung | De courts fondus à la place | Fundidos cortos en su lugar | Σύντομο σβήσιμο αντί για κίνηση
-Resellers, always apart from official stores | Doorverkopers, altijd los van officiële winkels | Wiederverkäufer, immer getrennt von offiziellen Shops | Des revendeurs, toujours à part des boutiques officielles | Revendedores, siempre aparte de las tiendas oficiales | Μεταπωλητές, πάντα χωριστά από τα επίσημα καταστήματα
+Prices from resellers, found by AllKeyShop | Prijzen van doorverkopers, gevonden door AllKeyShop | Preise von Wiederverkäufern, gefunden von AllKeyShop | Prix de revendeurs, trouvés par AllKeyShop | Precios de revendedores, encontrados por AllKeyShop | Τιμές μεταπωλητών, από το AllKeyShop
 The two buttons change places on every controller | De twee knoppen ruilen op elke controller van plaats | Die beiden Tasten tauschen auf jedem Controller | Les deux boutons s'échangent sur chaque manette | Los dos botones se intercambian en todos los mandos | Τα δύο κουμπιά αλλάζουν θέση σε κάθε χειριστήριο
 A short tap when a game starts or something is wrong | Een tikje als een game start of er iets mis is | Ein kurzer Tipp, wenn ein Spiel startet oder etwas fehlt | Un petit coup quand un jeu démarre ou en cas d'erreur | Un toque al iniciar un juego o si algo va mal | Ένα χτύπημα όταν ξεκινά παιχνίδι ή κάτι πάει στραβά
 Only favourites play. The PC itself stays open | Alleen favorieten starten. De pc zelf blijft open | Nur Favoriten starten. Der PC selbst bleibt offen | Seuls les favoris se lancent. Le PC reste ouvert | Solo se juegan favoritos. El PC sigue abierto | Παίζουν μόνο τα αγαπημένα. Ο υπολογιστής μένει ανοιχτός
@@ -658,6 +658,39 @@ In a bundle, until {w} | In een bundel, tot {w} | In einem Bundle, bis {w} | Dan
 Look for the price there | Kijk daar voor de prijs | Preis dort nachsehen | Voir le prix sur place | Mira allí el precio | Δες εκεί την τιμή
 Bundles of today | Bundels van vandaag | Bundles von heute | Packs du jour | Packs de hoy | Πακέτα της ημέρας
 Lowest on key sites | Laagste op keysites | Am günstigsten in Key-Shops | Le plus bas des sites de clés | Lo más bajo en webs de claves | Χαμηλότερη σε ιστότοπους κλειδιών
+{} key, worldwide | {}-key, wereldwijd | {}-Key, weltweit | Clé {}, monde | Clave {}, mundial | Κλειδί {}, παντού
+{} key for Europe | {}-key, Europa | {}-Key, Europa | Clé {}, Europe | Clave {}, Europa | Κλειδί {}, Ευρώπη
+{} key: {w} | {}-key: {w} | {}-Key: {w} | Clé {} : {w} | Clave de {}: {w} | Κλειδί {}: {w}
+{} key from {} | {}-key van {} | {}-Key von {} | Clé {} chez {} | Clave de {} en {} | Κλειδί {} από {}
+Gift, worldwide | Cadeau, wereldwijd | Geschenk, weltweit | Cadeau, monde entier | Regalo, todo el mundo | Δώρο, παντού
+Gift for Europe | Cadeau voor Europa | Geschenk für Europa | Cadeau pour l'Europe | Regalo para Europa | Δώρο για Ευρώπη
+Gift: {w} | Cadeau: {w} | Geschenk: {w} | Cadeau : {w} | Regalo: {w} | Δώρο: {w}
+English only | alleen Engels | nur Englisch | anglais seulement | solo inglés | μόνο αγγλικά
+Code {} | Code {} | Code {} | Code {} | Código {} | Κωδικός {}
+Code {}, by card | Code {}, met kaart | Code {}, mit Karte | Code {}, par carte | Código {}, con tarjeta | Κωδικός {}, με κάρτα
+Code {}, with PayPal | Code {}, met PayPal | Code {}, mit PayPal | Code {}, avec PayPal | Código {}, con PayPal | Κωδικός {}, με PayPal
+Pay by card | Betaal met kaart | Zahlung mit Karte | Payer par carte | Paga con tarjeta | Πληρωμή με κάρτα
+Pay with PayPal | Betaal met PayPal | Zahlung mit PayPal | Payer avec PayPal | Paga con PayPal | Πληρωμή με PayPal
+Official shop | Officiële winkel | Offizieller Händler | Vendeur officiel | Tienda autorizada | Επίσημος πωλητής
+{n} there | {n} daar | {n} dort | {n} sur place | {n} allí | {n} εκεί
+Gifts | Cadeaus | Geschenke | Cadeaux | Regalos | Δώρα
+Not a key: a seller adds you on Steam and sends you the game there. | Geen key: een verkoper voegt je toe op Steam en stuurt je daar het spel. | Kein Key: Ein Verkäufer fügt dich auf Steam hinzu und schickt dir dort das Spiel. | Pas une clé : un vendeur vous ajoute sur Steam et vous y envoie le jeu. | No es una clave: un vendedor te añade en Steam y te envía allí el juego. | Όχι κλειδί: ένας πωλητής σε προσθέτει στο Steam και σου στέλνει εκεί το παιχνίδι.
+Keys for other editions | Keys voor andere edities | Keys für andere Editionen | Clés pour d'autres éditions | Claves de otras ediciones | Κλειδιά για άλλες εκδόσεις
+The cheapest shop for each. | De goedkoopste winkel voor elk. | Jeweils der günstigste Shop. | La boutique la moins chère pour chacune. | La tienda más barata para cada una. | Το φθηνότερο κατάστημα για την καθεμία.
+Asking key shops… | Keywinkels worden gevraagd… | Key-Shops werden gefragt… | On demande aux boutiques de clés… | Preguntando a las tiendas de claves… | Ρωτάμε τα καταστήματα κλειδιών…
+No key prices found for this game on AllKeyShop. | Geen keyprijzen voor dit spel gevonden op AllKeyShop. | Keine Key-Preise für dieses Spiel auf AllKeyShop gefunden. | Aucun prix de clé trouvé pour ce jeu sur AllKeyShop. | No se han encontrado precios de claves de este juego en AllKeyShop. | Δεν βρέθηκαν τιμές κλειδιών για αυτό το παιχνίδι στο AllKeyShop.
+Key prices from AllKeyShop, {w} | Keyprijzen van AllKeyShop, {w} | Key-Preise von AllKeyShop, {w} | Prix des clés : AllKeyShop, {w} | Precios de claves de AllKeyShop, {w} | Τιμές κλειδιών από το AllKeyShop, {w}
+No shop on AllKeyShop has a key that works here right now. | Geen winkel op AllKeyShop heeft nu een key die hier werkt. | Kein Shop auf AllKeyShop hat gerade einen Key, der hier gilt. | Aucune boutique sur AllKeyShop n'a de clé valable ici pour l'instant. | Ninguna tienda en AllKeyShop tiene ahora una clave que valga aquí. | Κανένα κατάστημα στο AllKeyShop δεν έχει τώρα κλειδί που να ισχύει εδώ.
+AllKeyShop does not answer right now. | AllKeyShop antwoordt nu niet. | AllKeyShop antwortet gerade nicht. | AllKeyShop ne répond pas pour l'instant. | AllKeyShop no responde ahora mismo. | Το AllKeyShop δεν απαντά αυτή τη στιγμή.
+AllKeyShop's page has changed, so its prices can't be read right now. | De pagina van AllKeyShop is veranderd, dus de prijzen zijn nu niet te lezen. | Die Seite von AllKeyShop hat sich geändert, daher sind die Preise gerade nicht lesbar. | La page d'AllKeyShop a changé, ses prix sont illisibles pour l'instant. | La página de AllKeyShop ha cambiado y ahora no se pueden leer sus precios. | Η σελίδα του AllKeyShop άλλαξε, οπότε οι τιμές δεν διαβάζονται τώρα.
+Prices of keys come from AllKeyShop, {w}, with all fees. | Prijzen van keys komen van AllKeyShop, {w}, met alle kosten. | Key-Preise kommen von AllKeyShop, {w}, mit allen Gebühren. | Les prix des clés viennent d'AllKeyShop, {w}, frais compris. | Los precios de claves son de AllKeyShop, {w}, con todos los cargos. | Οι τιμές κλειδιών είναι από το AllKeyShop, {w}, με όλες τις χρεώσεις.
+They change often. | Ze veranderen vaak. | Sie ändern sich oft. | Ils changent souvent. | Cambian a menudo. | Αλλάζουν συχνά.
+Most key shops are resellers and decide about refunds themselves. | De meeste keywinkels zijn doorverkopers en beslissen zelf over terugbetaling. | Die meisten Key-Shops sind Wiederverkäufer und entscheiden selbst über Erstattungen. | La plupart des boutiques de clés sont des revendeurs et décident elles-mêmes des remboursements. | Casi todas las tiendas de claves son revendedores y deciden ellas los reembolsos. | Τα περισσότερα καταστήματα κλειδιών είναι μεταπωλητές και αποφασίζουν τα ίδια για επιστροφές.
+Best price, a key from {} | Beste prijs, een key van {} | Bester Preis, ein Key von {} | Meilleur prix, une clé de {} | Mejor precio, una clave de {} | Καλύτερη τιμή, κλειδί από {}
+{n} less than on {}. | {n} goedkoper dan op {}. | {n} weniger als auf {}. | {n} de moins que sur {}. | {n} menos que en {}. | {n} λιγότερο από το {}.
+With the code {}. | Met de code {}. | Mit dem Code {}. | Avec le code {}. | Con el código {}. | Με τον κωδικό {}.
+Lowest key price seen here since {w} {n} | Laagste keyprijs hier gezien sinds {w}: {n} | Niedrigster hier gesehener Key-Preis seit {w}: {n} | Prix de clé le plus bas vu ici depuis le {w} : {n} | Clave más barata vista aquí desde el {w}: {n} | Χαμηλότερη τιμή κλειδιού εδώ από {w}: {n}
+{} has it for {n}. You wished for {n} | {} heeft het voor {n}. Je wenste {n} | {} hat es für {n}. Du wolltest {n} | {} l'a à {n}. Vous vouliez {n} | {} lo tiene a {n}. Querías {n} | Το {} το έχει {n}. Ήθελες {n}
 Key site | Keysite | Key-Shop | Site de clés | Web de claves | Ιστότοπος κλειδιών
 Official store | Officiële winkel | Offizieller Shop | Boutique officielle | Tienda oficial | Επίσημο κατάστημα
 Official key seller | Officiële keyverkoper | Offizieller Key-Händler | Vendeur de clés officiel | Vendedor oficial de claves | Επίσημος πωλητής κλειδιών

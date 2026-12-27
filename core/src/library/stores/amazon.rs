@@ -1,7 +1,7 @@
 //! Games installed by Amazon Games on Windows. Elsewhere, Heroic installs them.
-use super::{encode, env_dir, home, pc_game};
+use super::{database, env_dir, home};
+use crate::meta::encode;
 use crate::model::*;
-use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
 pub fn scan() -> Vec<Game> {
@@ -13,7 +13,7 @@ pub fn scan() -> Vec<Game> {
 }
 
 fn installed(database: &Path) -> rusqlite::Result<Vec<Game>> {
-    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = database::open(database)?;
     let mut query = db.prepare("SELECT Id, ProductTitle, InstallDirectory FROM DbSet WHERE Installed = 1")?;
     let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
     Ok(rows.flatten().map(|(id, title, dir)| game(id, title, dir)).collect())
@@ -21,15 +21,16 @@ fn installed(database: &Path) -> rusqlite::Result<Vec<Game>> {
 
 fn game(id: String, title: String, dir: Option<String>) -> Game {
     let launch = LaunchTarget::Uri(format!("amazon-games://play/{}", encode(&id)));
-    let mut game = pc_game(format!("amazon:{id}"), title, Source::Amazon, launch);
+    let mut game = Game::new(format!("amazon:{id}"), title, Source::Amazon, launch);
     game.install_dir = dir.map(PathBuf::from);
     game
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::TempDir;
     use super::*;
+    use crate::testing::TempDir;
+    use rusqlite::Connection;
 
     #[test]
     fn reads_the_database() {

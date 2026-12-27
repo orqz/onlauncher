@@ -1,5 +1,4 @@
 //! GOG games on Windows, from Galaxy or the offline installers.
-use super::pc_game;
 use super::registry::{self, Hive};
 use crate::model::*;
 use std::path::PathBuf;
@@ -22,7 +21,7 @@ fn game(id: &str, value: impl Fn(&str) -> Option<String>) -> Option<Game> {
         path: value("exe")?.trim_matches('"').into(),
         args: value("launchParam").map(|params| split_args(&params)).unwrap_or_default(),
     };
-    let mut game = pc_game(format!("gog:{id}"), value("gameName")?, Source::Gog, launch);
+    let mut game = Game::new(format!("gog:{id}"), value("gameName")?, Source::Gog, launch);
     game.install_dir = value("path").map(Into::into);
     Some(game)
 }

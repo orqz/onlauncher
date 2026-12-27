@@ -66,11 +66,6 @@ fn gone(name: &str, path: &Path) -> String {
     }
 }
 
-/// Which pictures a game lacks, by what the caller can show for it.
-pub fn missing_art(has: [bool; 3]) -> Vec<super::own_art::Slot> {
-    super::own_art::Slot::ALL.into_iter().zip(has).filter(|(_, has)| !has).map(|(slot, _)| slot).collect()
-}
-
 /// Shows the folder of a game in the file manager.
 pub fn show_folder(game: &Game) -> Result<(), String> {
     super::open_folder(&folder(game).ok_or_else(|| format!("The folder of {} is not there.", game.title))?)
@@ -135,8 +130,8 @@ pub fn remove(game: &Game) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::{TempDir, test_host};
-    use crate::history::tests::game;
+    use crate::emulators::host::test_host;
+    use crate::testing::{TempDir, game};
 
     #[test]
     fn finds_what_leads_nowhere() {
@@ -183,11 +178,5 @@ mod tests {
             LaunchTarget::Exe { path: "prismlauncher".into(), args: vec!["--launch".into(), "Cubes".into()] };
         let shows = Removal::Program { program: "prismlauncher".into(), args: vec!["--show".into(), "Cubes".into()] };
         assert_eq!(removal(&cubes), shows);
-    }
-
-    #[test]
-    fn tells_which_art_is_missing() {
-        use super::super::own_art::Slot;
-        assert_eq!(missing_art([true, false, false]), [Slot::Hero, Slot::Logo]);
     }
 }

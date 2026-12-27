@@ -136,6 +136,7 @@ fn keep(folder: &Path, year: i32, png: &[u8]) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use crate::history::{Part, PlaySession};
+    use crate::testing::TempDir;
 
     const DAY: u64 = 24 * 60 * 60;
     /// The first of January 2026 at noon, in UTC.
@@ -193,10 +194,9 @@ mod tests {
 
     #[test]
     fn pictures_never_replace_each_other() {
-        let folder = std::env::temp_dir().join(format!("onlauncher-year-{}", std::process::id()));
-        let (first, second) = (keep(&folder, 2026, b"1").unwrap(), keep(&folder, 2026, b"2").unwrap());
+        let folder = TempDir::new("year");
+        let (first, second) = (keep(&folder.0, 2026, b"1").unwrap(), keep(&folder.0, 2026, b"2").unwrap());
         assert_eq!((fs::read(&first).unwrap(), fs::read(&second).unwrap()), (b"1".to_vec(), b"2".to_vec()));
         assert!(second.ends_with("onlauncher 2026 (2).png"));
-        fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -1,9 +1,8 @@
 //! Games in the user's GOG account, from the database GOG Galaxy keeps.
 //!
 //! The database is undocumented, so anything unexpected gives nothing.
-use super::{env_dir, pc_game};
+use super::{database, env_dir};
 use crate::model::*;
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -24,7 +23,7 @@ fn database() -> Option<PathBuf> {
 }
 
 fn owned_in(database: &Path) -> rusqlite::Result<Vec<Game>> {
-    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = database::open(database)?;
     // Galaxy also lists games from other stores, under keys such as `steam_10`.
     let mut query = db.prepare(
         "SELECT gameReleaseKey, type, value FROM ProductPurchaseDates
@@ -53,13 +52,14 @@ fn game(key: &str, title: String) -> Option<Game> {
     let id: u64 = key.strip_prefix("gog_")?.parse().ok()?;
     // Galaxy has no address that installs, but its page of the game has the button.
     let page = LaunchTarget::Uri(format!("goggalaxy://openGameView/{id}"));
-    Some(pc_game(format!("gog:{id}"), title, Source::Gog, page))
+    Some(Game::new(format!("gog:{id}"), title, Source::Gog, page))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::TempDir;
     use super::*;
+    use crate::testing::TempDir;
+    use rusqlite::Connection;
 
     #[test]
     fn reads_owned_games() {

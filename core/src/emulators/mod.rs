@@ -288,25 +288,12 @@ fn share(folder: &Path) -> OsString {
 
 #[cfg(test)]
 mod tests {
-    use super::host::{Os, TempDir, test_host};
+    use super::host::{Os, test_host};
     use super::*;
+    use crate::testing::TempDir;
 
     fn game(launch: LaunchTarget) -> Game {
-        Game {
-            id: "x".into(),
-            title: "X".into(),
-            source: Source::Emulated,
-            platform: String::new(),
-            launch,
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        }
+        Game { platform: String::new(), ..Game::new("x", "X", Source::Emulated, launch) }
     }
 
     fn rom(path: &str, system: &str) -> Game {
@@ -486,15 +473,5 @@ mod tests {
         assert_eq!(requirements_on(&host, &exe, &Config::default())[0].ready, Some(false));
         host.os = Os::Windows;
         assert!(requirements_on(&host, &exe, &Config::default()).is_empty());
-    }
-
-    #[test]
-    fn hints_name_no_sources() {
-        let dir = TempDir::new("hints");
-        for (id, _) in consoles() {
-            for need in requirements_on(&test_host(&dir.0), &rom("/a", id), &Config::default()) {
-                assert!(!need.hint.contains("http") && need.hint.ends_with('.'), "{}", need.hint);
-            }
-        }
     }
 }

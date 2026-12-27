@@ -1,5 +1,6 @@
 //! Games installed by the Epic Games Launcher.
-use super::{encode, env_dir, home, json_text, pc_game, read_json};
+use super::{env_dir, home, json_text, read_json};
+use crate::meta::encode;
 use crate::model::*;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -38,7 +39,7 @@ fn game(item: &Value) -> Option<Game> {
         (Some(namespace), Some(item)) => encode(&format!("{namespace}:{item}:{app}")),
         _ => encode(app),
     };
-    let mut game = pc_game(
+    let mut game = Game::new(
         format!("epic:{app}"),
         json_text(item, "DisplayName")?.to_owned(),
         Source::Epic,

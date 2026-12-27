@@ -224,7 +224,7 @@ fn mistakes(wanted: &[char], word: &[char], most: usize) -> Option<usize> {
 mod tests {
     use super::super::facts::{AllFacts, Facts};
     use super::*;
-    use crate::history::tests::game;
+    use crate::testing::game;
 
     const TITLES: [&str; 12] = [
         "Hollow Knight",

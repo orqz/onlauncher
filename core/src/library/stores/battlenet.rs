@@ -1,5 +1,4 @@
 //! Games installed by Battle.net on Windows, from the list of installed programs.
-use super::pc_game;
 use super::registry::{self, Hive};
 use crate::model::*;
 use std::path::{Path, PathBuf};
@@ -58,7 +57,7 @@ fn game(client: &Path, value: impl Fn(&str) -> Option<String>) -> Option<Game> {
     let (_, code) = CODES.iter().find(|(name, _)| is_product(&installed, name))?;
     let title = value("DisplayName").filter(|title| !title.ends_with("Test") && !title.ends_with("Beta"))?;
     let launch = LaunchTarget::Exe { path: client.to_owned(), args: vec![format!("--exec=launch {code}")] };
-    let mut game = pc_game(format!("battlenet:{code}"), title, Source::BattleNet, launch);
+    let mut game = Game::new(format!("battlenet:{code}"), title, Source::BattleNet, launch);
     game.install_dir = value("InstallLocation").map(PathBuf::from);
     Some(game)
 }

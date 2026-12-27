@@ -99,8 +99,7 @@ pub fn open(path: &std::path::Path) -> io::Result<Pipe> {
 
 /// Where Discord may be listening. Nowhere in tests and screenshots, so that these never end up on a profile.
 pub fn places() -> Vec<PathBuf> {
-    let made_up = ["ONLAUNCHER_SHOTS", "ONLAUNCHER_GAMES"].iter().any(|name| std::env::var_os(name).is_some());
-    if cfg!(any(test, feature = "throwaway-home")) || made_up {
+    if crate::desk::only_pretends() || std::env::var_os("ONLAUNCHER_GAMES").is_some() {
         return Vec::new();
     }
     #[cfg(windows)]

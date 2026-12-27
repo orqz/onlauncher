@@ -1,5 +1,6 @@
 //! Choosing from the deals: filters, orders, and rows of things worth a look.
 use super::*;
+use crate::files::hash;
 
 const DAY: u64 = 24 * 60 * 60;
 /// A row with fewer games is left out.
@@ -111,7 +112,7 @@ impl Filter {
     }
 
     pub fn fits(&self, deal: &Deal, mine: &Mine) -> bool {
-        let fact = |wanted: bool, is: fn(&Facts) -> bool| !wanted || deal.facts.as_ref().is_some_and(is);
+        let fact = |wanted: bool, is: fn(&StoreFacts) -> bool| !wanted || deal.facts.as_ref().is_some_and(is);
         // A foreign price counts for about what it is worth here.
         let price = || if deal.us_only { Some(deal.about.as_ref()?.cents) } else { Some(deal.now().cents) };
         (self.stores.is_empty() || self.stores.contains(&deal.store))
@@ -127,7 +128,7 @@ impl Filter {
     }
 }
 
-fn runs_on_linux(facts: &Facts) -> bool {
+fn runs_on_linux(facts: &StoreFacts) -> bool {
     facts.linux || matches!(facts.deck, Deck::Playable | Deck::Verified)
 }
 
@@ -170,7 +171,7 @@ pub fn taste(games: &[Game], country: &str) -> Taste {
 }
 
 impl Taste {
-    fn of<'a>(played: impl Iterator<Item = (&'a Facts, u32)>) -> Self {
+    fn of<'a>(played: impl Iterator<Item = (&'a StoreFacts, u32)>) -> Self {
         let mut weights: HashMap<u32, f32> = HashMap::new();
         for (facts, minutes) in played {
             // A thousand hours in one game should not drown out all the others.
@@ -185,7 +186,7 @@ impl Taste {
     }
 
     /// From 0 to 1.
-    fn fit(&self, facts: &Facts) -> f32 {
+    fn fit(&self, facts: &StoreFacts) -> f32 {
         let fits = facts.tags.iter().filter_map(|tag| self.0.get(tag)).sum::<f32>();
         fits / facts.tags.len().max(4) as f32
     }
@@ -341,7 +342,7 @@ mod tests {
             savings_percent: saving,
             steam_positive: Some(rating),
             steam_appid: Some(id),
-            facts: Some(Facts { reviews: 1000, ..Facts::default() }),
+            facts: Some(StoreFacts { reviews: 1000, ..StoreFacts::default() }),
             ..Deal::default()
         }
     }
@@ -351,7 +352,8 @@ mod tests {
         let mut abroad = deal(3, 100, 90, 99);
         (abroad.us_only, abroad.currency, abroad.facts, abroad.store) = (true, "USD".into(), None, "GOG".into());
         let mut verified = deal(2, 900, 40, 70);
-        verified.facts = Some(Facts { deck: Deck::Verified, controller: true, tags: vec![19], ..Facts::default() });
+        verified.facts =
+            Some(StoreFacts { deck: Deck::Verified, controller: true, tags: vec![19], ..StoreFacts::default() });
         let mut deals = vec![deal(1, 400, 80, 95), verified, abroad];
         let mine = Mine::of([("GAME 1", None)]);
         let of = |deals: &[Deal], filter: Filter| arrange(deals, &filter, &mine);
@@ -379,8 +381,8 @@ mod tests {
         assert_eq!(titles(&found), ["For you", "Under €10", "Friends play these"]);
         assert_eq!(found[0].deals, [4, 3, 2, 1, 0]);
 
-        deals[1].facts = Some(Facts { tags: vec![122], ..Facts::default() });
-        with.taste = Taste::of([(&Facts { tags: vec![122], ..Facts::default() }, 600)].into_iter());
+        deals[1].facts = Some(StoreFacts { tags: vec![122], ..StoreFacts::default() });
+        with.taste = Taste::of([(&StoreFacts { tags: vec![122], ..StoreFacts::default() }, 600)].into_iter());
         assert_eq!(rows(&deals, &with)[0].deals[0], 1);
         assert!(rows(&[], &Context::default()).is_empty());
     }

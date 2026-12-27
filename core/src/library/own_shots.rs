@@ -85,7 +85,7 @@ fn day(moment: u64) -> Option<Date> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
+    use crate::testing::TempDir;
 
     #[test]
     fn finds_pictures_of_this_game_only() {

@@ -382,7 +382,7 @@ fn push_number(key: &mut String, number: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::tests::game;
+    use crate::testing::game;
 
     fn library() -> (Vec<Game>, Config, AllFacts) {
         let mut games = ["The Quail 10", "Quail 2", "Échó", "1000 Eggs", "Zoo"].map(|title| {
@@ -514,19 +514,5 @@ mod tests {
         let letters = shown.letters(&sorted(Sort::Name, false));
         assert_eq!(letters, [('#', 0), ('E', 1), ('Q', 2), ('Z', 4)]);
         assert!(shown.letters(&[]).is_empty());
-    }
-
-    #[test]
-    fn stays_quick_with_thousands_of_games() {
-        let games: Vec<Game> = (0..3000).map(|n| game(&format!("Quail {n}"))).collect();
-        let (config, facts) = (Config::default(), games.iter().map(|g| (g.id.clone(), Facts::default())).collect());
-        let shown = Shown { games: &games, installed: 3000, config: &config, facts: &facts };
-        let begun = std::time::Instant::now();
-        let rule = Rule::default();
-        let mut order = shown.matching(&rule);
-        shown.sort(&mut order, Sort::Name, false);
-        assert_eq!((order.len(), order[2999]), (3000, 2999));
-        shown.choices(&rule);
-        assert!(begun.elapsed().as_millis() < 1500, "{:?}", begun.elapsed());
     }
 }

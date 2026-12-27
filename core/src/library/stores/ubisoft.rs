@@ -1,5 +1,4 @@
 //! Games installed by Ubisoft Connect on Windows.
-use super::pc_game;
 use super::registry::{self, Hive};
 use crate::model::*;
 use std::path::PathBuf;
@@ -23,7 +22,7 @@ fn game(id: &str, dir: PathBuf, name: Option<String>) -> Option<Game> {
     let id: u32 = id.parse().ok()?;
     let title = name.or_else(|| Some(dir.file_name()?.to_string_lossy().into_owned()))?;
     let launch = LaunchTarget::Uri(format!("uplay://launch/{id}/0"));
-    let mut game = pc_game(format!("ubisoft:{id}"), title, Source::Ubisoft, launch);
+    let mut game = Game::new(format!("ubisoft:{id}"), title, Source::Ubisoft, launch);
     game.install_dir = Some(dir);
     Some(game)
 }

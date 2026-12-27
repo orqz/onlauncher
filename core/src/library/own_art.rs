@@ -1,8 +1,9 @@
 //! Pictures the user picked for a game. They are copied, so the original can be moved or deleted.
-use crate::meta::{hash, image_extension, write_atomic};
+use crate::files::{self, hash, write_atomic};
+use crate::meta::image_extension;
 use crate::model::*;
 use std::fs;
-use std::io::Read;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const LARGEST: u64 = 30 << 20;
@@ -44,7 +45,7 @@ fn dir() -> PathBuf {
 pub fn set(game: &str, slot: Slot, picture: Option<&Path>, config: &mut Config) -> Result<(), String> {
     set_in(&dir(), game, slot, picture, config)?;
     // Without knowing what they name, everything stays.
-    if let Some(texts) = super::keep::all_texts(&data_dir()) {
+    if let Some(texts) = super::backup::all_texts(&data_dir()) {
         tidy(&dir(), config, &texts);
     }
     Ok(())
@@ -89,16 +90,11 @@ fn is_copy(name: &str) -> bool {
 }
 
 fn copy(dir: &Path, picture: &Path) -> Result<PathBuf, String> {
-    let unreadable = |_| "That picture could not be opened.".to_owned();
-    // Anything but a plain file could go on forever.
-    if !picture.is_file() {
-        return Err("That is not a picture.".into());
-    }
-    let mut bytes = vec![];
-    fs::File::open(picture).and_then(|file| file.take(LARGEST + 1).read_to_end(&mut bytes)).map_err(unreadable)?;
-    if bytes.len() as u64 > LARGEST {
-        return Err("That picture is larger than 30 MB.".into());
-    }
+    let bytes = files::read(picture, LARGEST).map_err(|error| match error.kind() {
+        ErrorKind::InvalidInput => "That is not a picture.",
+        ErrorKind::FileTooLarge => "That picture is larger than 30 MB.",
+        _ => "That picture could not be opened.",
+    })?;
     let ending = image_extension(&bytes).ok_or("Only JPEG, PNG and WebP pictures can be used.")?;
     // Named by what is in it, so a new picture never shows up as an old one that is still in memory.
     let path = dir.join(format!("{:016x}-{}.{ending}", hash(&bytes), bytes.len()));
@@ -134,8 +130,7 @@ pub fn nearby(game: &Game) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
-    use crate::history::tests::game;
+    use crate::testing::{TempDir, game};
 
     #[test]
     fn copies_pictures_and_cleans_up() {
@@ -174,7 +169,7 @@ mod tests {
         let mut config = Config::default();
         set("a", Slot::Cover, Some(&png), &mut config).unwrap();
         let first = config.library.art["a"].cover.clone().unwrap();
-        let backup = super::super::keep::back_up(&config, None).unwrap();
+        let backup = super::super::backup::back_up(&config, None).unwrap();
         set("a", Slot::Cover, Some(&jpg), &mut config).unwrap();
         assert!(first.is_file(), "the backup still names it");
         fs::remove_file(&backup).unwrap();
@@ -193,9 +188,9 @@ mod tests {
     #[test]
     fn finds_pictures_in_the_folder() {
         let dir = TempDir::new("near-art");
-        dir.file("poster.JPG", &[0; 30 << 10]);
-        dir.file("icon.png", &[0; 10]);
-        dir.file("data.bin", &[0; 30 << 10]);
+        dir.file("poster.JPG", [0; 30 << 10]);
+        dir.file("icon.png", [0; 10]);
+        dir.file("data.bin", [0; 30 << 10]);
         let game = Game { source: Source::Epic, install_dir: Some(dir.0.clone()), ..game("a") };
         assert_eq!(nearby(&game), [dir.0.join("poster.JPG")]);
     }

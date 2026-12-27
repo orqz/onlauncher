@@ -92,20 +92,6 @@ pub struct Total {
     pub seconds: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Streak {
-    /// Days in a row until today, or until yesterday as long as nothing was played today.
-    pub current: usize,
-    pub longest: usize,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Finished {
-    pub years: BTreeMap<i32, usize>,
-    /// Finished before onlauncher kept the date.
-    pub undated: usize,
-}
-
 /// Everything played through onlauncher. Holds nothing about time spent in games started elsewhere.
 #[derive(Clone, Debug, Default)]
 pub struct History {
@@ -121,7 +107,7 @@ impl History {
         Self::load_from(&data_dir())
     }
 
-    fn load_from(dir: &Path) -> Self {
+    pub(crate) fn load_from(dir: &Path) -> Self {
         // In this order, a session that moves from one file to the other meanwhile is not missed.
         let playing = read_playing(dir);
         let done = fs::read(dir.join(HISTORY)).unwrap_or_default();
@@ -190,11 +176,6 @@ impl History {
     }
 
     /// Unix seconds.
-    pub fn first_played(&self, id: &str) -> Option<u64> {
-        self.sessions.iter().find(|session| session.id == id).map(PlaySession::start)
-    }
-
-    /// Unix seconds.
     pub fn last_played(&self, id: &str) -> Option<u64> {
         self.sessions(id).iter().map(|session| session.end()).max()
     }
@@ -258,49 +239,11 @@ impl History {
         self.sessions.iter().max_by_key(|session| session.seconds())
     }
 
-    /// Days in a row on which anything was played.
-    pub fn streak(&self, today: Date) -> Streak {
-        let today = today.number();
-        let (mut streak, mut run, mut before) = (Streak::default(), 0, None);
-        for &(day, ..) in self.days.iter().filter(|(day, ..)| *day <= today) {
-            if before == Some(day) {
-                continue;
-            }
-            run = if before == Some(day - 1) { run + 1 } else { 1 };
-            streak.longest = streak.longest.max(run);
-            before = Some(day);
-        }
-        if before.is_some_and(|last| last >= today - 1) {
-            streak.current = run;
-        }
-        streak
-    }
-
     fn between(&self, from: Date, to: Date) -> &[(i64, usize, u64)] {
         let start = self.days.partition_point(|(day, ..)| *day < from.number());
         let end = self.days.partition_point(|(day, ..)| *day <= to.number());
         self.days.get(start..end).unwrap_or_default()
     }
-}
-
-/// Most played of all time, longest first, by what the library shows. Unlike [`History`], this also
-/// knows what Steam counted before onlauncher was there.
-pub fn most_played_ever(games: &[Game]) -> Vec<&Game> {
-    let mut played: Vec<_> = games.iter().filter(|game| game.playtime.is_some_and(|minutes| minutes > 0)).collect();
-    played.sort_by_key(|game| Reverse(game.playtime));
-    played
-}
-
-/// Also counts finished games that have left the library since.
-pub fn finished_per_year(config: &Config) -> Finished {
-    let mut finished = Finished::default();
-    for (id, _) in config.shelves.iter().filter(|(_, shelf)| **shelf == Shelf::Finished) {
-        match config.finished.get(id) {
-            Some(&time) => *finished.years.entry(Date::of(time).year).or_default() += 1,
-            None => finished.undated += 1,
-        }
-    }
-    finished
 }
 
 /// How many of these games are on each shelf.
@@ -344,32 +287,13 @@ fn append(path: &Path, sessions: &[PlaySession]) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
-    use crate::model::LaunchTarget;
+    use crate::testing::{TempDir, game};
 
     const DAY: u64 = 86_400;
     /// A Wednesday, 6 January 2027.
     const TODAY: Date = Date { year: 2027, month: 1, day: 6 };
-
-    pub fn game(id: &str) -> Game {
-        Game {
-            id: id.into(),
-            title: id.to_uppercase(),
-            source: Source::Emulated,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        }
-    }
 
     /// Starts so many days before today, at this hour.
     fn session(id: &str, ago: u64, hour: u64, minutes: u64) -> PlaySession {
@@ -404,9 +328,8 @@ pub(crate) mod tests {
         let starts: Vec<_> = history.sessions("a").iter().map(|session| session.seconds() / 60).collect();
         assert_eq!(starts, [60, 45], "newest first, and the one cut short is the same one");
         assert_eq!(history.seconds("a"), 105 * 60);
-        assert_eq!(history.first_played("a"), Some(session("a", 2, 20, 45).start()));
         assert_eq!(history.last_played("a"), Some(session("a", 1, 10, 60).end()));
-        assert_eq!((history.seconds("c"), history.first_played("c")), (0, None));
+        assert_eq!(history.seconds("c"), 0);
         assert_eq!(history.longest().map(|session| session.seconds()), Some(3600));
     }
 
@@ -445,22 +368,7 @@ pub(crate) mod tests {
         assert_eq!(ids(6), [("B".into(), 20), ("A".into(), 10)]);
         assert_eq!(ids(60), [("A".into(), 510), ("B".into(), 20)]);
         assert!(history.most_played(TODAY, TODAY.plus(-9)).is_empty());
-        let mut games = [game("a"), game("b"), game("c")];
-        (games[0].playtime, games[1].playtime) = (Some(5), Some(9));
-        assert_eq!(most_played_ever(&games).iter().map(|game| game.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
-    }
-
-    #[test]
-    fn counts_days_in_a_row() {
-        let days = |ago: &[u64]| history(&ago.iter().map(|&ago| session("a", ago, 9, 30)).collect::<Vec<_>>());
-        let streak = |current, longest| Streak { current, longest };
-        assert_eq!(days(&[]).streak(TODAY), streak(0, 0));
-        assert_eq!((days(&[]).first_day(), days(&[1, 4]).first_day()), (None, Some(TODAY.plus(-4))));
-        assert_eq!(days(&[0, 1, 2, 5, 6, 7, 8]).streak(TODAY), streak(3, 4));
-        assert_eq!(days(&[1, 2]).streak(TODAY), streak(2, 2), "today is not over yet");
-        assert_eq!(days(&[2, 3]).streak(TODAY), streak(0, 2));
-        // Over midnight, so on both days.
-        assert_eq!(history(&[session("a", 1, 23, 120)]).streak(TODAY), streak(2, 2));
+        assert_eq!((history.first_day(), History::default().first_day()), (Some(TODAY.plus(-40)), None));
     }
 
     #[test]
@@ -485,15 +393,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn counts_shelves_and_finished_games() {
+    fn counts_shelves() {
         let mut config = Config::default();
-        let time = |year| Date { year, month: 6, day: 15 }.number() as u64 * DAY;
-        config.put_on("a", Shelf::Finished, time(2025));
-        config.put_on("b", Shelf::Finished, time(2026));
-        config.put_on("gone", Shelf::Finished, time(2026));
-        config.put_on("c", Shelf::Backlog, time(2026));
-        config.shelves.insert("old".into(), Shelf::Finished);
-        assert_eq!(finished_per_year(&config), Finished { years: [(2025, 1), (2026, 2)].into(), undated: 1 });
+        for (id, shelf) in
+            [("a", Shelf::Finished), ("b", Shelf::Finished), ("gone", Shelf::Finished), ("c", Shelf::Backlog)]
+        {
+            config.put_on(id, shelf, 1);
+        }
         let counts = shelf_counts(&["a", "b", "c", "d"].map(game), &config);
         assert_eq!(counts.map(|(_, count)| count), [1, 1, 0, 2]);
     }

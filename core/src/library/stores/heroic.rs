@@ -1,5 +1,7 @@
 //! Epic, GOG, Amazon and hand-added games installed through the Heroic Games Launcher.
-use super::{encode, env_dir, home, json_text, pc_game, read_json};
+use super::{env_dir, home, json_text, read_json};
+use crate::history::Date;
+use crate::meta::encode;
 use crate::model::*;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -158,7 +160,7 @@ fn game(app: &str, title: String, source: Source, dir: Option<&str>) -> (String,
         _ => ("heroic", "sideload"),
     };
     let launch = LaunchTarget::Uri(format!("heroic://launch/{runner}/{}", encode(app)));
-    let mut game = pc_game(format!("{prefix}:{app}"), title, source, launch);
+    let mut game = Game::new(format!("{prefix}:{app}"), title, source, launch);
     game.install_dir = dir.map(PathBuf::from);
     (app.to_owned(), game)
 }
@@ -172,11 +174,8 @@ pub(super) fn unix_time(text: &str) -> Option<u64> {
     if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    // Count years from March, so that a leap day is the last day of its year.
-    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
-    let days = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 1;
-    const DAYS_TO_1970: u64 = 719_468;
-    let there = (days - DAYS_TO_1970) * 86_400 + hour * 3_600 + minute * 60 + second;
+    let days = Date { year: year as i32, month: month as u8, day: day as u8 }.number() as u64;
+    let there = days * 86_400 + hour * 3_600 + minute * 60 + second;
     there.checked_add_signed(-ahead(zone).unwrap_or(0))
 }
 
@@ -194,17 +193,15 @@ fn numbers(text: &str, separator: char) -> Option<[u64; 3]> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::TempDir;
     use super::*;
+    use crate::testing::TempDir;
 
     #[test]
     fn reads_amazon_games() {
         let config = TempDir::new("heroic-amazon");
-        config.write(
-            "nile_config/nile/installed.json",
-            r#"[{"id":"a.1","path":"/games/quail","size":5}, {"id":"x"}, 3]"#,
-        );
-        config.write(
+        config
+            .file("nile_config/nile/installed.json", r#"[{"id":"a.1","path":"/games/quail","size":5}, {"id":"x"}, 3]"#);
+        config.file(
             "nile_config/nile/library.json",
             r#"[{"product":{"id":"a.1","title":"Quail Quest"}}, {"product":{"id":"a.2","title":"Zebra"}}, {"id":"b"}]"#,
         );
@@ -218,24 +215,24 @@ mod tests {
     #[test]
     fn reads_every_kind_of_game() {
         let config = TempDir::new("heroic");
-        config.write(
+        config.file(
             "legendaryConfig/legendary/installed.json",
             r#"{ "Quail": { "title": "Quail Quest", "install_path": "/games/Quail", "is_dlc": false },
                  "Hat": { "title": "Quail Hat", "install_path": "/games/Quail", "is_dlc": true } }"#,
         );
-        config.write(
+        config.file(
             "gog_store/installed.json",
             r#"{ "installed": [ { "appName": "77", "install_path": "/games/old" },
                                 { "appName": "gog-redist", "install_path": "/games/redist" },
                                 { "appName": "78", "install_path": "/games/Untitled One" } ] }"#,
         );
-        config.write("store_cache/gog_library.json", r#"{ "games": [ { "app_name": "77", "title": "Old Quest" } ] }"#);
-        config.write(
+        config.file("store_cache/gog_library.json", r#"{ "games": [ { "app_name": "77", "title": "Old Quest" } ] }"#);
+        config.file(
             "sideload_apps/library.json",
             r#"{ "games": [ { "app_name": "x y", "title": "Mine", "is_installed": true },
                             { "app_name": "z", "title": "Gone", "is_installed": false } ] }"#,
         );
-        config.write(
+        config.file(
             "store/timestamp.json",
             r#"{ "77": { "lastPlayed": "2024-02-29T12:00:01.500Z", "totalPlayed": 90 } }"#,
         );
@@ -259,7 +256,7 @@ mod tests {
     #[test]
     fn reads_what_the_user_owns() {
         let config = TempDir::new("heroic-owned");
-        config.write(
+        config.file(
             "store_cache/legendary_library.json",
             r#"{ "library": [
                 { "app_name": "Quail", "title": "Quail Quest", "is_installed": false, "install": { "is_dlc": false } },
@@ -268,7 +265,7 @@ mod tests {
                 { "title": "Nameless" } ],
                 "__timestamp.library": "yesterday" }"#,
         );
-        config.write(
+        config.file(
             "store_cache/gog_library.json",
             r#"{ "games": [ { "app_name": "77", "title": "Old Quest" }, { "app_name": "gog-redist", "title": "Helpers" } ] }"#,
         );
@@ -281,13 +278,13 @@ mod tests {
     #[test]
     fn missing_or_broken_files_give_nothing() {
         let config = TempDir::new("heroic-broken");
-        config.write("store_cache/legendary_library.json", r#"{ "library": 5 }"#);
-        config.write("store_cache/gog_library.json", "[");
+        config.file("store_cache/legendary_library.json", r#"{ "library": 5 }"#);
+        config.file("store_cache/gog_library.json", "[");
         assert!(owned_in(&config.0).is_empty());
         assert!(scan_config(&config.0).is_empty());
-        config.write("legendaryConfig/legendary/installed.json", "[1, 2]");
-        config.write("gog_store/installed.json", r#"{ "installed": {} }"#);
-        config.write("sideload_apps/library.json", "{");
+        config.file("legendaryConfig/legendary/installed.json", "[1, 2]");
+        config.file("gog_store/installed.json", r#"{ "installed": {} }"#);
+        config.file("sideload_apps/library.json", "{");
         assert!(scan_config(&config.0).is_empty());
     }
 

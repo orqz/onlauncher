@@ -1,20 +1,17 @@
 //! Steam achievements of one game, through the official Web API with the user's own key.
 //!
 //! <https://partner.steamgames.com/doc/webapi/ISteamUserStats>
-//! The key goes to this one address only, in a header, so it is never part of a URL.
-use crate::friends::{Profile, parse_profile};
+use crate::files::write_atomic;
 use crate::history::now;
-use crate::meta::{agent, cache_dir, download_to, list, prune, write_atomic};
+use crate::meta::{cache_dir, download_to, list, prune};
 use crate::model::{Config, Game, Secret, Source};
+use crate::steam_web::{self, BAD_KEY, UNREADABLE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const API: &str = "https://api.steampowered.com";
-/// A few games have thousands of achievements.
-const ANSWER_LIMIT: u64 = 16 << 20;
 const DISK_LIMIT: u64 = 32 << 20;
 
 const MINUTE: u64 = 60;
@@ -26,10 +23,6 @@ const OWN_AGE: u64 = 10 * MINUTE;
 const SHORTEST_AGE: u64 = MINUTE;
 /// How long Steam is left alone after it had trouble.
 const REST: u64 = 5 * MINUTE;
-
-const BAD_KEY: &str = "Steam did not accept the Web API key. Check it in the settings.";
-const NO_PROFILE: &str = "Steam does not know this profile. Check it in the settings.";
-const UNREADABLE: &str = "Steam's answer could not be read.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Achievements {
@@ -110,6 +103,15 @@ enum Trouble {
     Private,
     /// Worth another try later.
     Passing(String),
+}
+
+impl From<steam_web::Trouble> for Trouble {
+    fn from(trouble: steam_web::Trouble) -> Self {
+        match trouble {
+            steam_web::Trouble::Passing(problem) => Trouble::Passing(problem),
+            steam_web::Trouble::Lasting(problem) => Trouble::Refused(problem),
+        }
+    }
 }
 
 /// An answer, and when it came in Unix seconds.
@@ -261,7 +263,7 @@ fn ask(question: Question, appid: u32, key: &Secret, profile: &str) -> Result<Va
             get(question, &format!("ISteamUserStats/GetSchemaForGame/v2/?appid={appid}&l=english"), Some(key))
         }
         Question::Own => {
-            let id = account(key, profile)?;
+            let id = steam_web::account(key, profile)?;
             let path = format!("ISteamUserStats/GetPlayerAchievements/v1/?steamid={id}&appid={appid}");
             get(question, &path, Some(key))
         }
@@ -272,48 +274,20 @@ fn ask(question: Question, appid: u32, key: &Secret, profile: &str) -> Result<Va
     }
 }
 
-/// The number of an account, which is looked up once for a custom name.
-fn account(key: &Secret, profile: &str) -> Result<u64, Trouble> {
-    static KNOWN: Mutex<Option<(String, u64)>> = Mutex::new(None);
-    let unknown = || Trouble::Refused(NO_PROFILE.into());
-    let name = match parse_profile(profile).ok_or_else(unknown)? {
-        Profile::Id(id) => return Ok(id),
-        Profile::Name(name) => name,
-    };
-    let mut known = KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
-    if let Some((_, id)) = known.as_ref().filter(|(known, _)| *known == name) {
-        return Ok(*id);
-    }
-    let answer = get(Question::List, &format!("ISteamUser/ResolveVanityURL/v1/?vanityurl={name}"), Some(key))?;
-    let id = answer["response"]["steamid"].as_str().and_then(|id| id.parse().ok()).ok_or_else(unknown)?;
-    *known = Some((name, id));
-    Ok(id)
-}
-
-/// The error itself is left out, as it could repeat what was sent.
 fn get(question: Question, path: &str, key: Option<&Secret>) -> Result<Value, Trouble> {
-    // The text of a refusal tells a private profile from a wrong key.
-    let mut request = agent().get(format!("{API}/{path}")).config().http_status_as_error(false).build();
-    if let Some(key) = key {
-        request = request.header("x-webapi-key", key.reveal().trim());
-    }
-    let offline = |_| Trouble::Passing("Could not reach Steam. Check your internet connection.".into());
-    let mut answer = request.call().map_err(offline)?;
-    let status = answer.status().as_u16();
-    let body = answer.body_mut().with_config().limit(ANSWER_LIMIT).read_to_vec().map_err(offline)?;
-    judge(question, status, serde_json::from_slice(&body).ok())
+    let (status, body) = steam_web::get(path, key)?;
+    judge(question, status, body)
 }
 
+/// The text of a refusal tells a private profile from a wrong key.
 fn judge(question: Question, status: u16, body: Option<Value>) -> Result<Value, Trouble> {
-    let passing = |problem: &str| Err(Trouble::Passing(problem.into()));
     match (status, question) {
-        (200, _) => body.ok_or_else(|| Trouble::Passing(UNREADABLE.into())),
         // Steam has no numbers for this game.
         (403, Question::Shares) => Ok(Value::Null),
-        (403, Question::Own) if body.is_some_and(|body| body["playerstats"].is_object()) => Err(Trouble::Private),
-        (401 | 403, Question::List | Question::Own) => Err(Trouble::Refused(BAD_KEY.into())),
-        (429, _) => passing("Steam is getting too many requests."),
-        _ => passing("Steam's service has trouble right now."),
+        (403, Question::Own) if body.as_ref().is_some_and(|body| body["playerstats"].is_object()) => {
+            Err(Trouble::Private)
+        }
+        _ => Ok(steam_web::judge(status, body, BAD_KEY)?),
     }
 }
 
@@ -365,8 +339,7 @@ fn parse_shares(answer: &Value) -> BTreeMap<String, f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
-    use crate::history::tests::game;
+    use crate::testing::{TempDir, game};
     use serde_json::json;
 
     const NOW: u64 = 1_800_000_000;

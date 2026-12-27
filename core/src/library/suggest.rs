@@ -2,10 +2,8 @@
 use super::arrange::{Shown, never_played};
 use crate::history::History;
 use crate::model::*;
-use std::cmp::Reverse;
 
 const DAY: u64 = 24 * 60 * 60;
-const RECENT: u64 = 30 * DAY;
 /// Days after which a game counts as one from earlier.
 const LONG_AGO: u64 = 180;
 
@@ -23,8 +21,6 @@ pub enum Reason {
     Short(f32),
     /// Minutes it is usually played for.
     Usual(u64),
-    /// Bytes.
-    Size(u64),
 }
 
 fn ago(days: u64) -> String {
@@ -51,7 +47,6 @@ impl Reason {
             Reason::Short(hours) if *hours < 1.0 => format!("Done in {:.0} min", hours * 60.0),
             Reason::Short(hours) => format!("Done in {hours:.0} h"),
             Reason::Usual(minutes) => format!("You usually play {minutes} min"),
-            Reason::Size(bytes) => size(*bytes),
         }
     }
 
@@ -81,9 +76,6 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// Places in `Shown::games`, best first.
-pub type Picks = Vec<(usize, Reason)>;
-
 impl Shown<'_> {
     /// Installed and not hidden.
     fn ready(&self) -> impl Iterator<Item = (usize, &Game)> {
@@ -97,54 +89,6 @@ impl Shown<'_> {
 
     fn hours(&self, game: &Game) -> Option<f32> {
         self.facts.get(&game.id)?.hours.filter(|hours| *hours > 0.0)
-    }
-
-    pub fn recently_added(&self, now: u64) -> Picks {
-        let added = |game: &Game| self.config.library.added.get(&game.id).copied();
-        let since = |game| Some(now.saturating_sub(added(game)?)).filter(|since| *since < RECENT);
-        let mut found: Vec<_> = self.ready().filter_map(|(at, game)| Some((at, since(game)?))).collect();
-        found.sort_by_key(|(_, since)| *since);
-        found.into_iter().map(|(at, since)| (at, Reason::New(since / DAY))).collect()
-    }
-
-    /// Those that wait on the backlog first, then the ones that have been there for longest.
-    pub fn never_played(&self) -> Picks {
-        let mut found: Vec<_> = self.ready().filter(|(_, game)| never_played(game)).collect();
-        found.sort_by_key(|(_, game)| {
-            (self.shelf(game) != Shelf::Backlog, self.config.library.added.get(&game.id).copied().unwrap_or(0))
-        });
-        found.into_iter().map(|(at, _)| (at, Reason::NeverStarted)).collect()
-    }
-
-    /// Never played, and in the way on the drive.
-    pub fn biggest_unplayed(&self) -> Picks {
-        let size = |game: &Game| self.facts.get(&game.id)?.size;
-        let unplayed = self.ready().filter(|(_, game)| never_played(game));
-        let mut found: Vec<_> = unplayed.filter_map(|(at, game)| Some((at, size(game)?))).collect();
-        found.sort_by_key(|(_, size)| Reverse(*size));
-        found.into_iter().map(|(at, size)| (at, Reason::Size(size))).collect()
-    }
-
-    /// The closest to the end first.
-    pub fn almost_finished(&self) -> Picks {
-        let mut found: Vec<_> = self.ready().filter_map(|(at, game)| Some((at, self.left(game)?))).collect();
-        found.sort_by(|(_, a), (_, b)| a.total_cmp(b));
-        found.into_iter().map(|(at, left)| (at, Reason::Left(left))).collect()
-    }
-
-    /// Played a good deal, then left alone for a while. Most played first.
-    pub fn jump_back_in(&self, now: u64) -> Picks {
-        const ENOUGH: u32 = 60;
-        let since = |game: &Game| Some(now.saturating_sub(game.last_played?) / DAY);
-        let begun = |game: &Game| game.playtime.unwrap_or(0) >= ENOUGH && self.shelf(game) != Shelf::Finished;
-        let mut found: Vec<_> = self
-            .ready()
-            .filter(|(_, game)| begun(game))
-            .filter_map(|(at, game)| Some((at, since(game)?, game.playtime)))
-            .filter(|(_, since, _)| (14..=540).contains(since))
-            .collect();
-        found.sort_by_key(|(.., played)| Reverse(*played));
-        found.into_iter().map(|(at, since, _)| (at, Reason::Paused(since))).collect()
     }
 
     // ---- What should I play? ----
@@ -280,7 +224,8 @@ pub fn wheel(chances: &[(usize, u32)], winner: usize, stops: usize, seed: u64) -
 mod tests {
     use super::super::facts::{AllFacts, Facts};
     use super::*;
-    use crate::history::{Part, PlaySession, tests::game};
+    use crate::history::{Part, PlaySession};
+    use crate::testing::game;
 
     const NOW: u64 = 1_800_000_000;
 
@@ -306,26 +251,13 @@ mod tests {
         (games.into(), config, facts.into())
     }
 
-    fn names(games: &[Game], picks: &Picks) -> Vec<String> {
-        picks.iter().map(|(at, _)| games[*at].id.clone()).collect()
-    }
-
     #[test]
-    fn makes_short_lists() {
-        let (games, mut config, facts) = library();
-        config.shelves.insert("tiny".into(), Shelf::Backlog);
+    fn says_why() {
+        assert_eq!(Reason::New(3).text(), "Added 3 days ago");
+        assert_eq!(Reason::Left(2.0).text(), "About 2 h left");
+        let (games, config, facts) = library();
         let shown = Shown { games: &games, installed: 5, config: &config, facts: &facts };
-        let recent = shown.recently_added(NOW);
-        assert_eq!((names(&games, &recent), recent[0].1.text()), (vec!["new".into()], "Added 3 days ago".into()));
-        assert_eq!(names(&games, &shown.never_played()), ["tiny", "new"]);
-        assert_eq!(names(&games, &shown.biggest_unplayed()), ["tiny", "new"]);
-        let nearly = shown.almost_finished();
-        assert_eq!((names(&games, &nearly), nearly[0].1.text()), (vec!["nearly".into()], "About 2 h left".into()));
         assert_eq!(shown.matching(&Rule { almost_finished: true, ..Rule::default() }), [1]);
-        assert_eq!(names(&games, &shown.jump_back_in(NOW)), ["beyond", "paused"]);
-        config.library.hide(["beyond"], true);
-        let shown = Shown { games: &games, installed: 5, config: &config, facts: &facts };
-        assert_eq!(names(&games, &shown.jump_back_in(NOW)), ["paused"]);
     }
 
     fn sessions() -> History {

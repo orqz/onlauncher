@@ -41,21 +41,7 @@ mod tests {
 
     #[test]
     fn titles_never_change_the_address() {
-        let mut game = Game {
-            id: "x".into(),
-            title: "Cake & Tea?".into(),
-            source: Source::Local,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        };
+        let mut game = Game::new("x", "Cake & Tea?", Source::Local, LaunchTarget::Uri(String::new()));
         assert_eq!(links(&game)[0].url, "https://www.pcgamingwiki.com/w/index.php?search=Cake%20%26%20Tea%3F");
         game.steam_appid = Some(10);
         assert!(links(&game).iter().all(|link| link.url.starts_with("https://") && link.url.contains("10")));

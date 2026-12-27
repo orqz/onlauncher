@@ -119,7 +119,7 @@ pub(super) fn search(folder: &Path, limit: usize) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
+    use crate::testing::TempDir;
 
     #[test]
     fn finds_traces_deep_in_the_game() {
@@ -146,19 +146,8 @@ mod tests {
             { "name": "Brawl Hall", "anticheats": ["Easy Anti-Cheat"], "storeIds": { "steam": "10" } }
         ]);
         let game = |title: &str, steam_appid| Game {
-            id: String::new(),
-            title: title.into(),
-            source: Source::Local,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
             steam_appid,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
+            ..Game::new(String::new(), title, Source::Local, LaunchTarget::Uri(String::new()))
         };
         let found = Verdict::Protected("Easy Anti-Cheat".into());
         assert_eq!(look_up(&game("Renamed", Some(10)), &list), found);

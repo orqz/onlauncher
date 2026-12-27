@@ -1,6 +1,6 @@
 //! The wishlist inside onlauncher, with a price to wait for per game.
 use super::*;
-use crate::friends::{Profile, parse_profile};
+use crate::steam_web::{self, NO_PROFILE, Profile, Trouble, parse_profile};
 
 const API: &str = "https://api.steampowered.com";
 /// Nobody looks through more than this.
@@ -238,7 +238,16 @@ impl Wishes {
 pub fn from_steam(profile: &str, config: &Config) -> Result<Vec<Wish>, String> {
     let id = match parse_profile(profile).ok_or("This is not a Steam profile.")? {
         Profile::Id(id) => id,
-        Profile::Name(name) => resolve(&name, config)?,
+        Profile::Name(_) => {
+            let key = config.steam_api_key.as_ref().filter(|key| !key.reveal().trim().is_empty());
+            let key =
+                key.ok_or("Steam only finds custom names with a key. Use the address with the long number instead.")?;
+            steam_web::account(key, profile).map_err(|trouble| match trouble {
+                // It was typed just now, and is not in the settings.
+                Trouble::Lasting(problem) if problem == NO_PROFILE => "Steam does not know this profile.".into(),
+                Trouble::Lasting(problem) | Trouble::Passing(problem) => problem,
+            })?
+        }
     };
     let bytes = polite::fetch(&format!("{API}/IWishlistService/GetWishlist/v1/?steamid={id}"), JSON_LIMIT)?;
     let raw = serde_json::from_slice(&bytes).unwrap_or_default();
@@ -261,17 +270,6 @@ pub fn from_steam(profile: &str, config: &Config) -> Result<Vec<Wish>, String> {
         Some(problem) if wishes.is_empty() => Err(problem),
         _ => Ok(wishes),
     }
-}
-
-fn resolve(name: &str, config: &Config) -> Result<u64, String> {
-    let key = config.steam_api_key.as_ref().map(|key| key.reveal().trim()).filter(|key| !key.is_empty());
-    let key = key.ok_or("Steam only finds custom names with a key. Use the address with the long number instead.")?;
-    let url = format!("{API}/ISteamUser/ResolveVanityURL/v1/?vanityurl={}", encode(name));
-    let answer = agent().get(url).header("x-webapi-key", key).call();
-    let bytes = receive(answer, JSON_LIMIT)?;
-    let raw: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    let id = raw["response"]["steamid"].as_str().and_then(|id| id.parse().ok());
-    id.ok_or_else(|| "Steam does not know this profile.".into())
 }
 
 /// In the user's own order.

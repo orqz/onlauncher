@@ -623,7 +623,7 @@ impl Settings {
                     (format!("{}, from this computer", countries::name(&code).unwrap_or(&code)), false)
                 }
             },
-            Item::KeySites => fine("Resellers, always apart from official stores"),
+            Item::KeySites => fine("Prices from resellers, found by AllKeyShop"),
             Item::Swap => fine("The two buttons change places on every controller"),
             Item::Rumble => fine("A short tap when a game starts or something is wrong"),
             Item::Upkeep => fine("Covers, backups and lists"),

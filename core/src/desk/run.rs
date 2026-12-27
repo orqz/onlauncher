@@ -39,3 +39,14 @@ pub fn run(program: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
     let answer = reader.join().unwrap_or_default();
     if done { Ok(answer) } else { Err(format!("{program} did not do it")) }
 }
+
+/// Keeps Windows from opening a black window for the program.
+pub fn without_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}

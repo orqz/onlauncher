@@ -2,6 +2,7 @@
 mod amazon;
 mod appinfo;
 mod battlenet;
+mod database;
 #[cfg(target_os = "linux")]
 mod desktop;
 mod epic;
@@ -96,24 +97,6 @@ fn folder_key(dir: &Path) -> String {
     dir.trim_end_matches('/').to_owned()
 }
 
-fn pc_game(id: String, title: String, source: Source, launch: LaunchTarget) -> Game {
-    Game {
-        id,
-        title,
-        source,
-        platform: "PC".into(),
-        launch,
-        install_dir: None,
-        steam_appid: None,
-        cover: None,
-        hero: None,
-        logo: None,
-        playtime: None,
-        last_played: None,
-        original: None,
-    }
-}
-
 fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
@@ -132,47 +115,12 @@ fn json_text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     value.get(key)?.as_str().filter(|text| !text.is_empty())
 }
 
-/// Percent-encodes one part of a launch address.
-fn encode(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A folder that is removed again when the test ends.
-    pub struct TempDir(pub PathBuf);
-
-    impl TempDir {
-        pub fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("onlauncher-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        pub fn write(&self, path: &str, content: impl AsRef<[u8]>) -> PathBuf {
-            let path = self.0.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, content).unwrap();
-            path
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn installed(source: Source, dir: &str) -> Game {
-        let mut game = pc_game(format!("{source:?}:{dir}"), "Game".into(), source, LaunchTarget::Uri(String::new()));
+        let mut game = Game::new(format!("{source:?}:{dir}"), "Game", source, LaunchTarget::Uri(String::new()));
         game.install_dir = Some(dir.into());
         game
     }
@@ -205,11 +153,5 @@ mod tests {
         assert!(same(r"\\?\D:\Steam\steamapps\common\Siege", "d:/steam/steamapps/common/Siege/"));
         assert!(same(r"\\?\UNC\nas\games\Siege", r"\\nas\games\Siege"));
         assert!(!same(r"\\?\D:\Siege", r"\\?\E:\Siege"));
-    }
-
-    #[test]
-    fn encodes_address_parts() {
-        assert_eq!(encode("Quail-1.0"), "Quail-1.0");
-        assert_eq!(encode("a:b/c d&é"), "a%3Ab%2Fc%20d%26%C3%A9");
     }
 }

@@ -13,16 +13,28 @@ use onlauncher_core::{
     history::Date,
     meta::{
         self,
-        deals::{self, KEY_SITES_NOTE, Mine, Money, Notice, Prices, Set, Wish, Wishes},
+        deals::{
+            self, KEY_SITES_NOTE, Mine, Money, Notice, Prices, Set, Shops, Wish, Wishes,
+            shops::{self, By, Works, same_shop},
+        },
         trailer::ffmpeg,
     },
 };
-use std::{collections::VecDeque, path::PathBuf};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 pub enum News {
     Wishes(Wishes),
     /// The number of the page that asked comes with every answer.
     Prices(u64, Result<Box<Prices>, String>),
+    /// What shops ask for a key. None if the source does not have the game.
+    Shops(u64, Result<Option<Box<Shops>>, String>),
     Details(u64, Result<Box<Details>, String>),
     /// The bundles of Steam it is in, weighed against buying apart.
     Sets(u64, Vec<Set>),
@@ -39,6 +51,8 @@ pub struct Shop {
     pub made_up: bool,
     /// Counts the pages, so that late answers can be told apart.
     opened: u64,
+    /// The page that is open now, for those who are about to ask something for it.
+    open: Arc<AtomicU64>,
     notices: VecDeque<String>,
     /// The offer that was opened last, which may have been bought.
     visited: Option<Deal>,
@@ -81,6 +95,10 @@ pub enum Entry {
 pub struct Offer {
     pub name: String,
     pub note: String,
+    /// What people give the shop, such as "4.4" out of 5.
+    pub score: Option<String>,
+    /// A second line below the note.
+    pub hint: String,
     /// "about" or "from" goes in front of it.
     pub before: &'static str,
     /// None where nobody gives the price, so there is only a page to open.
@@ -100,6 +118,12 @@ pub struct Sheet {
     pub logo: Option<PathBuf>,
     /// None until they are there.
     pub prices: Option<Result<Box<Prices>, String>>,
+    /// Prices of keys. None until they are there.
+    pub shops: Option<Result<Option<Box<Shops>>, String>>,
+    /// Somebody was asked for them.
+    asks_shops: bool,
+    /// The cheapest key, when it costs less than every official offer, and the code for it.
+    pub key: Option<(Deal, Option<String>)>,
     pub details: Option<Box<Details>>,
     pub sets: Vec<Set>,
     pub list: Vec<Entry>,
@@ -130,8 +154,13 @@ impl Sheet {
         self.prices.as_ref()?.as_ref().ok().map(|prices| &**prices)
     }
 
-    /// The best official offer: one that can be paid here, else the best from the United States.
+    /// The best offer of all.
     pub fn best(&self) -> Option<&Deal> {
+        self.key.as_ref().map(|(deal, _)| deal).or(self.official())
+    }
+
+    /// The best official offer: one that can be paid here, else the best from the United States.
+    pub fn official(&self) -> Option<&Deal> {
         let known = self.known().and_then(|prices| prices.best().or(prices.offers.first()));
         let first = Some(&self.deal).filter(|deal| !deal.url.is_empty() && !deal.currency.is_empty());
         if self.known().is_some() { known } else { first }
@@ -139,6 +168,36 @@ impl Sheet {
 
     pub fn offers(&self) -> impl Iterator<Item = &Offer> {
         self.list.iter().filter_map(|entry| if let Entry::Shop(offer) = entry { Some(offer) } else { None })
+    }
+
+    /// The keys that were found, if any.
+    pub fn found(&self) -> Option<&Shops> {
+        self.shops.as_ref()?.as_ref().ok()?.as_deref()
+    }
+
+    /// Finds out whether a key is the cheapest way to have the game. Prices in another currency never are.
+    fn weigh(&mut self) {
+        let official = self.official().filter(|deal| !deal.us_only).cloned();
+        let first = self.found().and_then(|shops| shops.keys.iter().find(|key| key.about.is_none())).cloned();
+        self.key = first
+            .filter(|_| self.prices.is_some())
+            .filter(|key| official.as_ref().is_none_or(|deal| key.price < deal.now()))
+            .map(|key| {
+                let price = key.price.units();
+                let normal = official.map_or(price, |deal| deal.normal_price.max(deal.price));
+                let deal = Deal {
+                    title: self.title.clone(),
+                    steam_appid: self.appid,
+                    store: key.shop,
+                    price,
+                    normal_price: normal,
+                    savings_percent: saving(price, normal),
+                    currency: key.price.currency,
+                    url: key.url,
+                    ..Deal::default()
+                };
+                (deal, key.code)
+            });
     }
 
     pub fn has_chart(&self) -> bool {
@@ -154,7 +213,7 @@ impl Sheet {
     /// Prices are only watched on Steam, in the currency that is paid there.
     fn local(&self) -> Option<Money> {
         self.appid?;
-        let best = self.best().filter(|deal| !deal.us_only && deal.price > 0.0)?;
+        let best = self.official().filter(|deal| !deal.us_only && deal.price > 0.0)?;
         Some(best.now())
     }
 
@@ -186,32 +245,150 @@ impl Sheet {
     }
 }
 
-/// Everything there is to open, best first, and what has to be said about it.
-fn entries(prices: &Prices, title: &str, appid: Option<u32>, sets: &[Set], mine: &Mine) -> Vec<Entry> {
-    let shop = |name: &str, note: String, before, price: Option<String>, url: &str| {
-        Entry::Shop(Offer { name: name.into(), note, before, price, saving: 0, url: url.into() })
+fn saving(price: f32, normal: f32) -> u32 {
+    if normal > price { ((1.0 - price / normal) * 100.0).floor() as u32 } else { 0 }
+}
+
+/// A key or a gift. `normal` is the full price in the same currency.
+fn key_offer(offer: &shops::Offer, gift: bool, normal: f32) -> Offer {
+    let platform = crate::words::name(&offer.platform);
+    let note = match (&offer.works, gift) {
+        (Works::Everywhere, false) => format!("{platform} key, worldwide"),
+        (Works::Europe, false) => format!("{platform} key for Europe"),
+        (Works::In(place), false) => format!("{platform} key: {place}"),
+        (Works::Everywhere, true) => "Gift, worldwide".into(),
+        (Works::Europe, true) => "Gift for Europe".into(),
+        (Works::In(place), true) => format!("Gift: {place}"),
     };
-    let mut list: Vec<Entry> = prices
-        .offers
-        .iter()
-        .map(|deal| {
-            let until = deal.ends.map(|ends| format!("until {}", deals::day(ends)));
-            let (note, before, price) = match &deal.about {
-                Some(about) if deal.us_only => (format!("{} in the US", deal.now()), "about", about.to_string()),
-                _ if deal.us_only => ("US price".into(), "", deal.now().to_string()),
-                _ => (until.unwrap_or_default(), "", deal.now().to_string()),
-            };
-            let offer = Offer {
-                name: deal.store.clone(),
-                note,
-                before,
-                price: Some(price),
-                saving: deal.savings_percent,
-                url: deal.url.clone(),
-            };
-            Entry::Shop(offer)
+    let code = offer.code.as_ref().map(|code| crate::words::name(code));
+    let hint = match (code, offer.by) {
+        (Some(code), None) => format!("Code {code}"),
+        (Some(code), Some(By::Card)) => format!("Code {code}, by card"),
+        (Some(code), Some(By::PayPal)) => format!("Code {code}, with PayPal"),
+        (None, _) if offer.official => "Official shop".into(),
+        (None, Some(By::Card)) => "Pay by card".into(),
+        (None, Some(By::PayPal)) => "Pay with PayPal".into(),
+        (None, None) => String::new(),
+    };
+    let price = offer.about.as_ref().unwrap_or(&offer.price);
+    Offer {
+        name: offer.shop.clone(),
+        // The real price goes first where the big one is only about right.
+        note: if offer.about.is_some() { format!("{} there", offer.price) } else { note },
+        score: offer.score.map(|score| format!("{score:.1}")),
+        hint,
+        before: if offer.about.is_some() { "about" } else { "" },
+        price: Some(price.to_string()),
+        saving: if offer.about.is_some() { 0 } else { saving(offer.price.units(), normal) },
+        url: offer.url.clone(),
+    }
+}
+
+/// Official offers and keys in one list, cheapest first. What is only about right comes last.
+fn priced(prices: &Prices, shops: Option<&Shops>) -> Vec<Entry> {
+    let keys = || shops.into_iter().flat_map(|shops| &shops.keys);
+    let normal = prices.best().map_or(0.0, |deal| deal.normal_price);
+    let (mut real, mut rough) = (vec![], vec![]);
+    for deal in &prices.offers {
+        let until = deal.ends.map(|ends| format!("until {}", deals::day(ends)));
+        let (note, before, price) = match &deal.about {
+            Some(about) if deal.us_only => (format!("{} in the US", deal.now()), "about", about.to_string()),
+            _ if deal.us_only => ("US price".into(), "", deal.now().to_string()),
+            _ => (until.unwrap_or_default(), "", deal.now().to_string()),
+        };
+        let offer = Offer {
+            name: deal.store.clone(),
+            note,
+            score: None,
+            hint: String::new(),
+            before,
+            price: Some(price),
+            saving: deal.savings_percent,
+            url: deal.url.clone(),
+        };
+        // What a shop asks here is better than what it asks in the United States.
+        let better = keys().any(|key| key.about.is_none() && same_shop(&key.shop, &deal.store));
+        match deal.us_only {
+            true if !better => rough.push((deal.about.as_ref().map_or(u64::MAX, |about| about.cents), offer)),
+            true => {}
+            false => real.push((deal.now().cents, offer)),
+        }
+    }
+    for key in keys() {
+        if prices.offers.iter().any(|deal| !deal.us_only && same_shop(&key.shop, &deal.store)) {
+            continue;
+        }
+        let list = if key.about.is_some() { &mut rough } else { &mut real };
+        list.push((key.about.as_ref().unwrap_or(&key.price).cents, key_offer(key, false, normal)));
+    }
+    real.sort_by_key(|(cents, _)| *cents);
+    rough.sort_by_key(|(cents, _)| *cents);
+    real.into_iter().chain(rough).map(|(_, offer)| Entry::Shop(offer)).collect()
+}
+
+/// Gifts and larger editions, each in a group of their own.
+fn more_keys(shops: &Shops, normal: f32) -> Vec<Entry> {
+    /// More than these are never the better choice.
+    const MOST: usize = 4;
+    let mut list = vec![];
+    if !shops.gifts.is_empty() {
+        list.push(Entry::Head("Gifts", "Not a key: a seller adds you on Steam and sends you the game there."));
+        list.extend(shops.gifts.iter().take(MOST).map(|gift| Entry::Shop(key_offer(gift, true, normal))));
+    }
+    if !shops.editions.is_empty() {
+        list.push(Entry::Head("Keys for other editions", "The cheapest shop for each."));
+        list.extend(shops.editions.iter().take(MOST).map(|key| {
+            let offer = key_offer(key, false, 0.0);
+            let name = key.edition.clone().unwrap_or_default();
+            Entry::Shop(Offer {
+                name,
+                note: format!("{} key from {}", crate::words::name(&key.platform), crate::words::name(&key.shop)),
+                ..offer
+            })
+        }));
+    }
+    list
+}
+
+/// What to say about the prices of keys.
+fn about_keys(shops: &Result<Option<Box<Shops>>, String>) -> String {
+    match shops {
+        Err(problem) => problem.clone(),
+        Ok(None) => "No key prices found for this game on AllKeyShop.".into(),
+        Ok(Some(shops)) if shops.keys.is_empty() => "No shop on AllKeyShop has a key that works here right now.".into(),
+        Ok(Some(shops)) => {
+            let from =
+                format!("Prices of keys come from AllKeyShop, {}, with all fees.", deals::age(shops.seen, now()));
+            format!("{from} They change often. Most key shops are resellers and decide about refunds themselves.")
+        }
+    }
+}
+
+/// Everything there is to open, best first, and what has to be said about it.
+fn entries(prices: &Prices, sheet: &Sheet, mine: &Mine) -> Vec<Entry> {
+    let (title, appid) = (sheet.title.as_str(), sheet.appid);
+    let shop = |name: &str, note: String, before, price: Option<String>, url: &str| {
+        Entry::Shop(Offer {
+            name: name.into(),
+            note,
+            score: None,
+            hint: String::new(),
+            before,
+            price,
+            saving: 0,
+            url: url.into(),
         })
-        .collect();
+    };
+    let found = sheet.found();
+    let mut list = priced(prices, found);
+    match &sheet.shops {
+        Some(shops) => list.push(Entry::Note(about_keys(shops))),
+        None if sheet.asks_shops => list.push(Entry::Note("Asking key shops…".into())),
+        None => {}
+    }
+    list.extend(
+        found.into_iter().flat_map(|shops| more_keys(shops, prices.best().map_or(0.0, |deal| deal.normal_price))),
+    );
     for bundle in &prices.bundles {
         let price = bundle.tiers.first().map(|tier| tier.price.to_string());
         let until = bundle.ends.map(|ends| format!(", until {}", deals::day(ends))).unwrap_or_default();
@@ -221,27 +398,28 @@ fn entries(prices: &Prices, title: &str, appid: Option<u32>, sets: &[Set], mine:
         };
         list.push(shop(&bundle.shop, format!("In a bundle{new}{until}"), "from", price, &bundle.url));
     }
-    list.extend(
-        prices.links.iter().map(|link| shop(link.name, "Look for the price there".into(), "", None, &link.url)),
-    );
+    let links = prices
+        .links
+        .iter()
+        .filter(|link| !found.is_some_and(|shops| shops.keys.iter().any(|key| same_shop(&key.shop, link.name))));
+    list.extend(links.map(|link| shop(link.name, "Look for the price there".into(), "", None, &link.url)));
     for page in deals::bundle_pages() {
         list.push(shop(page.name, "Bundles of today".into(), "", None, &page.url));
     }
-    list.extend(choices(prices, title, appid, sets));
+    list.extend(choices(prices, title, appid, &sheet.sets));
     if let Some(sites) = &prices.key_sites {
-        list.push(Entry::Head("Key sites", KEY_SITES_NOTE));
-        let best = sites.best.as_ref().zip(sites.page.as_ref());
-        if let Some((price, page)) = best {
+        if let Some((price, page)) = sites.best.as_ref().zip(sites.page.as_ref()) {
+            list.push(Entry::Head("Key sites", KEY_SITES_NOTE));
             list.push(shop("GG.deals", "Lowest on key sites".into(), "from", Some(price.to_string()), page));
         }
-        let links = sites.links.iter().filter(|link| best.is_none() || link.name != "GG.deals");
-        list.extend(links.map(|link| shop(link.name, "Key site".into(), "", None, &link.url)));
         list.extend(sites.problem.clone().map(Entry::Note));
     }
-    let seen = prices.offers.iter().filter_map(|deal| deal.seen).min().map(|seen| {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        format!("Prices are from {}.", deals::age(seen, now))
-    });
+    let seen = prices
+        .offers
+        .iter()
+        .filter_map(|deal| deal.seen)
+        .min()
+        .map(|seen| format!("Prices are from {}.", deals::age(seen, now())));
     let abroad = prices.offers.iter().any(|deal| deal.us_only).then(|| "US prices come from CheapShark.".to_owned());
     // The advice may have said it already.
     let sale = deals::running(Date::today()).or_else(|| deals::next_sale(Date::today())).filter(|_| appid.is_some());
@@ -275,7 +453,16 @@ fn choices(prices: &Prices, title: &str, appid: Option<u32>, sets: &[Set]) -> Ve
                 None => "On Steam".into(),
             };
             let (price, saving) = (Some(choice.price.now.to_string()), choice.price.percent);
-            Entry::Shop(Offer { name: choice.title.clone(), note, before: "", price, saving, url })
+            Entry::Shop(Offer {
+                name: choice.title.clone(),
+                note,
+                score: None,
+                hint: String::new(),
+                before: "",
+                price,
+                saving,
+                url,
+            })
         })
         .collect();
     if !offers.is_empty() {
@@ -314,6 +501,9 @@ impl App {
             game: None,
             logo: None,
             prices: None,
+            shops: None,
+            asks_shops: false,
+            key: None,
             details: None,
             sets: vec![],
             list: vec![],
@@ -338,6 +528,8 @@ impl App {
         }
         let config = self.config.clone();
         let name = title.clone();
+        self.shop.open.store(number, Ordering::Relaxed);
+        self.ask_shops(number, title.clone(), appid, worker);
         if !self.shop.made_up {
             worker.run(move || Msg::Shop(News::Prices(number, deals::prices_of(&name, appid, &config).map(Box::new))));
         }
@@ -353,6 +545,19 @@ impl App {
                 });
             }
         }
+    }
+
+    /// Asks what a key costs, for the page that is open and for no other game.
+    fn ask_shops(&mut self, number: u64, title: String, appid: Option<u32>, worker: &Worker) {
+        let Some(sheet) = self.shop.sheet.as_mut().filter(|_| !self.config.hide_key_sites && !self.shop.made_up) else {
+            return;
+        };
+        sheet.asks_shops = true;
+        let (config, open) = (self.config.clone(), self.shop.open.clone());
+        worker.run(move || {
+            let shops = deals::shops_of(&title, appid, &config, || open.load(Ordering::Relaxed) == number);
+            Msg::Shop(News::Shops(number, shops.map(|shops| shops.map(Box::new))))
+        });
     }
 
     /// The prices of the selected game.
@@ -374,6 +579,7 @@ impl App {
 
     pub fn close_prices(&mut self) {
         if self.shop.sheet.take().is_some() {
+            self.shop.open.store(0, Ordering::Relaxed);
             self.trailer = None;
             self.touch();
         }
@@ -392,8 +598,18 @@ impl App {
                 // Without prices there are still places to look.
                 sheet.point = prices.as_ref().map_or(0, |prices| prices.history.points.len().saturating_sub(1));
                 sheet.prices = Some(prices);
+                sheet.weigh();
                 focus.into_iter().for_each(|button| sheet.focus(button));
                 self.list_shops();
+            }
+            News::Shops(number, shops) => {
+                let Some(sheet) = shop.sheet.as_mut().filter(|sheet| sheet.number == number) else { return };
+                let focus = sheet.focused();
+                sheet.shops = Some(shops);
+                sheet.weigh();
+                focus.into_iter().for_each(|button| sheet.focus(button));
+                self.list_shops();
+                self.tell_wished_key();
             }
             News::Sets(number, sets) => {
                 let Some(sheet) = shop.sheet.as_mut().filter(|sheet| sheet.number == number) else { return };
@@ -436,10 +652,26 @@ impl App {
         let Some(sheet) = &mut self.shop.sheet else { return };
         let list = match &sheet.prices {
             None => return,
-            Some(Ok(prices)) => entries(prices, &sheet.title, sheet.appid, &sheet.sets, &mine),
-            Some(Err(_)) => entries(&deals::places(&sheet.title, &self.config), &sheet.title, None, &[], &mine),
+            Some(Ok(prices)) => entries(prices, sheet, &mine),
+            Some(Err(_)) => entries(&deals::places(&sheet.title), sheet, &mine),
         };
+        // Whoever looks at a shop still does when others come in above it.
+        let url = sheet.offers().nth(sheet.row).filter(|_| sheet.part == Part::Shops).map(|offer| offer.url.clone());
         sheet.list = list;
+        sheet.row = url.and_then(|url| sheet.offers().position(|offer| offer.url == url)).unwrap_or(sheet.row);
+    }
+
+    /// The look in the background asks Steam alone, so this is said when the page is opened.
+    fn tell_wished_key(&mut self) {
+        let Some(sheet) = &self.shop.sheet else { return };
+        let target = self.wish(&sheet.title, sheet.appid).and_then(|wish| wish.target.as_ref());
+        let key = sheet.key.as_ref().map(|(deal, _)| (deal.now(), crate::words::name(&deal.store)));
+        if let (Some(target), Some((price, store))) = (target, key)
+            && price <= *target
+        {
+            let words = format!("{store} has it for {price}. You wished for {target}");
+            self.say(words);
+        }
     }
 
     /// Whoever looks at a game knows its price.
@@ -569,7 +801,8 @@ impl App {
         let url = self.shop.sheet.as_ref().and_then(|sheet| Some(sheet.offers().nth(sheet.row)?.url.clone()));
         let Some(url) = url else { return };
         let offers = self.shop.sheet.as_ref().and_then(Sheet::known).map(|prices| &prices.offers);
-        let deal = offers.into_iter().flatten().find(|deal| deal.url == url).cloned();
+        let key = self.shop.sheet.as_ref().and_then(|sheet| sheet.key.as_ref()).map(|(deal, _)| deal);
+        let deal = offers.into_iter().flatten().chain(key).find(|deal| deal.url == url).cloned();
         self.visit_store(deal);
         self.open_url(&url);
     }
@@ -807,7 +1040,7 @@ fn scripted() -> bool {
 mod tests {
     use super::*;
     use crate::state::Tab;
-    use deals::{Advice, KeySites, Link, Verdict};
+    use deals::{Advice, KeySites, Verdict};
 
     pub fn deal(store: &str, price: f32, us_only: bool) -> Deal {
         Deal {
@@ -838,13 +1071,11 @@ mod tests {
     }
 
     fn some() -> Prices {
-        let link = |name| Link { name, url: "https://key".into() };
         Prices {
             offers: vec![deal("Steam", 10.0, false), deal("GOG", 6.0, true)],
             key_sites: Some(KeySites {
                 best: Some(Money::new(410, "EUR")),
                 page: Some("https://gg".into()),
-                links: vec![link("GG.deals"), link("Kinguin")],
                 ..KeySites::default()
             }),
             advice: Some(Advice { verdict: Verdict::Buy, reason: "It was never cheaper.".into() }),
@@ -868,18 +1099,87 @@ mod tests {
     }
 
     #[test]
-    fn key_sites_stand_apart_and_never_win() {
+    fn a_price_without_a_shop_stands_apart_and_never_wins() {
         let app = open(some());
         let sheet = app.shop.sheet.as_ref().unwrap();
         // Not the American price either, although its number is smaller.
         assert_eq!(sheet.best().unwrap().store, "Steam");
         let head = sheet.list.iter().position(|entry| matches!(entry, Entry::Head(..))).unwrap();
         let at = |name: &str| sheet.list.iter().position(|e| matches!(e, Entry::Shop(o) if o.name == name)).unwrap();
-        assert!(at("Steam") < head && at("GOG") < head && at("GG.deals") > head && at("Kinguin") > head);
-        // The price takes the place of the search on the same site.
-        assert_eq!(sheet.offers().filter(|offer| offer.name == "GG.deals").count(), 1);
-        assert!(sheet.offers().find(|offer| offer.name == "Kinguin").unwrap().price.is_none());
+        assert!(at("Steam") < head && at("GOG") < head && at("GG.deals") > head);
         assert!(sheet.offers().find(|offer| offer.name == "GOG").unwrap().note.contains("US"));
+    }
+
+    fn key(shop: &str, cents: u64) -> shops::Offer {
+        shops::Offer {
+            shop: shop.into(),
+            price: Money::new(cents, "EUR"),
+            platform: "Steam".into(),
+            url: format!("https://{shop}"),
+            ..Default::default()
+        }
+    }
+
+    fn names(app: &App) -> Vec<&str> {
+        app.shop.sheet.as_ref().unwrap().offers().map(|offer| offer.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_cheaper_key_is_the_best_price() {
+        let mut app = open(Prices { offers: vec![deal("Steam", 10.0, false), deal("Fanatical", 6.0, true)], ..some() });
+        app.shop.wishes.as_mut().unwrap().wait_for("Cake", Some(7), Some(Money::new(500, "EUR")));
+        act(&mut app, &[Action::Right, Action::Right, Action::Right]);
+        let keys = vec![
+            shops::Offer { code: Some("CAKE".into()), ..key("K4G", 450) },
+            key("Fanatical", 900),
+            key("Gog", 1200),
+        ];
+        let gifts = vec![key("G2A", 100)];
+        app.hear_shop(News::Shops(1, Ok(Some(Box::new(Shops { keys, gifts, ..Shops::default() })))));
+        // The price that is paid here takes the place of the one from the United States, and a gift is no key.
+        assert_eq!(names(&app)[..5], ["K4G", "Fanatical", "Steam", "Gog", "G2A"]);
+        let sheet = app.shop.sheet.as_ref().unwrap();
+        assert_eq!((sheet.best().unwrap().store.as_str(), sheet.best().unwrap().savings_percent), ("K4G", 77));
+        // The shop that was in focus still is.
+        assert_eq!((sheet.part, sheet.row), (Part::Shops, 2));
+        assert!(app.toast.as_ref().is_some_and(|toast| format!("{toast:?}").contains("€4.50")));
+        // The wished price is still about Steam.
+        assert_eq!(sheet.local(), Some(Money::new(1000, "EUR")));
+    }
+
+    #[test]
+    fn keys_never_win_unfairly() {
+        let of = |keys| {
+            let mut app = open(some());
+            app.hear_shop(News::Shops(1, Ok(Some(Box::new(Shops { keys, ..Shops::default() })))));
+            app.shop.sheet.unwrap().best().unwrap().store.clone()
+        };
+        assert_eq!(of(vec![key("K4G", 1000)]), "Steam");
+        assert_eq!(of(vec![shops::Offer { about: Some(Money::new(900, "SEK")), ..key("K4G", 90) }]), "Steam");
+        assert_eq!(of(vec![]), "Steam");
+        for answer in [Ok(None), Err("AllKeyShop does not answer right now.".to_owned())] {
+            let mut app = open(some());
+            let before = names(&app).len();
+            app.hear_shop(News::Shops(1, answer));
+            assert_eq!(names(&app).len(), before);
+            let notes = app
+                .shop
+                .sheet
+                .as_ref()
+                .unwrap()
+                .list
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Note(note) if note.contains("AllKeyShop")));
+            assert_eq!(notes.count(), 1);
+        }
+    }
+
+    #[test]
+    fn hidden_key_shops_are_not_asked() {
+        let mut app = open(some());
+        app.config.hide_key_sites = true;
+        app.ask_shops(1, "Cake".into(), Some(7), &Worker::default());
+        assert!(!app.shop.sheet.as_ref().unwrap().asks_shops);
     }
 
     #[test]
@@ -1003,7 +1303,7 @@ mod tests {
         app.hear_shop(News::Prices(1, Err("No internet".into())));
         let sheet = app.shop.sheet.as_ref().unwrap();
         // What was known when it opened is still there.
-        assert_eq!((sheet.best().unwrap().store.as_str(), sheet.offers().count()), ("Steam", 8));
+        assert_eq!((sheet.best().unwrap().store.as_str(), sheet.offers().count()), ("Steam", 3));
         act(
             &mut app,
             &[Action::Right, Action::Right, Action::Right, Action::Down, Action::PageStep(1), Action::Pick(3)],

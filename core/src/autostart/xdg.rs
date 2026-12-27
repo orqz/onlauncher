@@ -3,6 +3,7 @@
 //! Desktops start these files themselves. Bare compositors such as Hyprland, Sway or i3 do not, unless a session
 //! manager such as uwsm starts systemd's `xdg-desktop-autostart.target` for them.
 use super::{FLAG, unsupported};
+use crate::files::write_atomic;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -76,7 +77,7 @@ pub fn read_from(entry: &str) -> io::Result<Option<String>> {
 }
 
 pub fn write(program: &str) -> io::Result<()> {
-    super::write_file(&file(FILE)?, &entry(program, WHAT, FLAG))
+    write_atomic(&file(FILE)?, entry(program, WHAT, FLAG).as_bytes())
 }
 
 pub fn remove() -> io::Result<()> {
@@ -102,14 +103,7 @@ fn starts_entries(desktops: &str) -> bool {
 }
 
 fn target_is_active() -> bool {
-    use std::process::{Command, Stdio};
-    Command::new("systemctl")
-        .args(["--user", "--quiet", "is-active", "xdg-desktop-autostart.target"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    crate::desk::run("systemctl", &["--user", "--quiet", "is-active", "xdg-desktop-autostart.target"]).is_ok()
 }
 
 pub fn shell_command(program: &str) -> String {
@@ -151,7 +145,7 @@ pub fn quote(argument: &str) -> String {
 }
 
 /// The program an entry starts, or `None` when the entry is switched off.
-fn parse(content: &str) -> Option<String> {
+pub(super) fn parse(content: &str) -> Option<String> {
     let lines = content.lines().map(str::trim).skip_while(|line| *line != "[Desktop Entry]").skip(1);
     let mut exec = None;
     for (key, value) in lines.take_while(|line| !line.starts_with('[')).filter_map(|line| line.split_once('=')) {
@@ -202,8 +196,8 @@ fn first_argument(command: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::TempDir;
     use super::*;
+    use crate::testing::TempDir;
 
     const ODD: &str = r#"/my games/100% "fun" $HOME `x` \n back\slash 'ö'/onlauncher"#;
 

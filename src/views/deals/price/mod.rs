@@ -149,7 +149,7 @@ mod tests {
     };
     use onlauncher_core::{
         Deal,
-        meta::deals::{KeySites, Link, Prices, Wishes},
+        meta::deals::{Money, Prices, Shops, Wishes, shops::Offer},
     };
 
     #[test]
@@ -175,17 +175,22 @@ mod tests {
         let mut entity = app.world_mut().query_filtered::<Entity, With<Screen>>().single(app.world()).unwrap();
         app.world_mut().entity_mut(entity).insert(Slide::default());
         let worker = crate::worker::Worker::default();
-        let link = |name| Link { name, url: "https://b".into() };
-        let prices = Prices {
-            offers: vec![deal.clone(); 6],
-            key_sites: Some(KeySites { links: vec![link("Kinguin"), link("G2A")], ..default() }),
+        let prices = Prices { offers: vec![deal.clone(); 6], ..default() };
+        let key = |shop: &str| Offer {
+            shop: shop.into(),
+            price: Money::new(700, "EUR"),
+            score: Some(4.0),
+            code: Some("CAKE".into()),
+            url: "https://b".into(),
             ..default()
         };
+        let shops = Shops { keys: vec![key("K4G"), key("G2A")], ..default() };
         {
             let mut state = app.world_mut().resource_mut::<App>();
             state.shop.wishes = Some(Wishes::default());
             state.open_prices(deal, &worker);
             state.hear_shop(News::Prices(1, Ok(Box::new(prices))));
+            state.hear_shop(News::Shops(1, Ok(Some(Box::new(shops)))));
         }
         run(&mut app, 1.0);
         let count = |app: &mut bevy::app::App| {

@@ -1,22 +1,13 @@
 use super::known::{Place, When};
 use super::*;
-use crate::emulators::host::{TempDir, test_host};
+use crate::emulators::host::test_host;
+use crate::testing::TempDir;
 
 fn game(dir: &TempDir) -> Game {
     Game {
-        id: "steam:10".into(),
-        title: "Cake".into(),
-        source: Source::Steam,
-        platform: "PC".into(),
-        launch: LaunchTarget::Uri("steam://rungameid/10".into()),
         install_dir: Some(dir.0.join("lib/steamapps/common/Cake")),
         steam_appid: Some(10),
-        cover: None,
-        hero: None,
-        logo: None,
-        playtime: None,
-        last_played: None,
-        original: None,
+        ..Game::new("steam:10", "Cake", Source::Steam, LaunchTarget::Uri("steam://rungameid/10".into()))
     }
 }
 

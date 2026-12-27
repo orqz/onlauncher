@@ -28,10 +28,12 @@ pub struct Speakers {
 impl Speakers {
     /// One step louder or softer, on whole steps. It never goes over 100, and doesn't pull down what is over already.
     pub fn step(&self, louder: bool) -> u32 {
-        match louder {
-            true if self.percent >= 100 => self.percent,
-            true => ((self.percent / STEP + 1) * STEP).min(100),
-            false => (self.percent.saturating_sub(1) / STEP) * STEP,
+        if !louder {
+            (self.percent.saturating_sub(1) / STEP) * STEP
+        } else if self.percent >= 100 {
+            self.percent
+        } else {
+            ((self.percent / STEP + 1) * STEP).min(100)
         }
     }
 

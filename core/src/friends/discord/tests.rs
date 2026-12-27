@@ -38,8 +38,8 @@ fn old_settings_keep_loading() {
 #[cfg(unix)]
 mod pretend {
     use super::*;
-    use crate::emulators::host::TempDir;
     use crate::model::Private;
+    use crate::testing::TempDir;
     use serde_json::{Value, json};
     use std::os::unix::net::{UnixListener, UnixStream};
 

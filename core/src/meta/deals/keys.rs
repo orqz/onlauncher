@@ -1,22 +1,11 @@
-//! Key sites: resellers and marketplaces. They stand apart from the official offers, and nothing
-//! from here ever counts as the best price, the lowest ever or a reason to buy.
-//!
-//! None of them gives its prices to everyone, so the one price there is comes from GG.deals
-//! (<https://gg.deals/api/prices/>) with the user's own free key. Without it there are only links
-//! to a search for the game, without a price.
+//! The best price on key sites from GG.deals (<https://gg.deals/api/prices/>), with the user's own
+//! free key. It does not say which shop has it, so it never counts as the best price.
 use super::*;
 
 const API: &str = "https://api.gg.deals/v1/prices/by-steam-app-id/";
 
 pub const KEY_SITES_NOTE: &str = "Keys here come from resellers. A key may only work in some regions, fees may come \
                                   on top, and the shop decides about refunds.";
-
-/// A page to open in the browser.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Link {
-    pub name: &'static str,
-    pub url: String,
-}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeySites {
@@ -25,8 +14,6 @@ pub struct KeySites {
     /// The page of the game on GG.deals, which says where that price is.
     pub page: Option<String>,
     pub seen: Option<u64>,
-    /// Searches for the game, without a price.
-    pub links: Vec<Link>,
     /// One sentence when there is a key for GG.deals and still no answer.
     pub problem: Option<String>,
 }
@@ -94,24 +81,21 @@ fn judge(answer: Result<Option<(Value, Vec<u8>)>, String>) -> Result<Vec<u8>, Tr
     }
 }
 
-/// None when the user hides key sites. Blocking.
-pub(super) fn key_sites(title: &str, appid: Option<u32>, country: &str, config: &Config) -> Option<KeySites> {
+/// None when the user hides key sites or has no key for GG.deals. Blocking.
+pub(super) fn key_sites(appid: Option<u32>, country: &str, config: &Config) -> Option<KeySites> {
     if config.hide_key_sites {
         return None;
     }
-    let mut found = KeySites { links: searches(title), ..KeySites::default() };
-    if let (Some(id), Some(key), Some(region)) = (appid, key(config), region(country)) {
-        let name = format!("gg-{id}-{region}.json");
-        let load = || ask_for(id, key, region).map_err(Trouble::words);
-        match cached(&name, HOUR, load, |v| v["success"] == true) {
-            Ok(raw) => {
-                (found.best, found.page) = parse(&raw["data"][id.to_string()]);
-                found.seen = saved_at(&name);
-            }
-            Err(problem) => found.problem = Some(problem),
+    let (id, key, region) = (appid?, key(config)?, region(country)?);
+    let name = format!("gg-{id}-{region}.json");
+    let load = || ask_for(id, key, region).map_err(Trouble::words);
+    Some(match cached(&name, HOUR, load, |v| v["success"] == true) {
+        Ok(raw) => {
+            let (best, page) = parse(&raw["data"][id.to_string()]);
+            KeySites { best, page, seen: saved_at(&name), problem: None }
         }
-    }
-    Some(found)
+        Err(problem) => KeySites { problem: Some(problem), ..KeySites::default() },
+    })
 }
 
 fn parse(game: &Value) -> (Option<Money>, Option<String>) {
@@ -135,17 +119,6 @@ fn region(country: &str) -> Option<&'static str> {
     own.or_else(|| EURO.contains(&country).then_some("eu"))
 }
 
-pub(super) fn searches(title: &str) -> Vec<Link> {
-    const SITES: &[(&str, &str)] = &[
-        ("GG.deals", "https://gg.deals/search/?title="),
-        ("Kinguin", "https://www.kinguin.net/listing?phrase="),
-        ("G2A", "https://www.g2a.com/search?query="),
-        ("Eneba", "https://www.eneba.com/store/all?text="),
-        ("Loaded (CDKeys)", "https://www.loaded.com/catalogsearch/result/?q="),
-    ];
-    SITES.iter().map(|&(name, url)| Link { name, url: url.to_owned() + &encode(title) }).collect()
-}
-
 /// Official key sellers whose prices no open source has, to search for a game.
 pub(super) fn official_searches(title: &str) -> Vec<Link> {
     vec![Link { name: "Humble Store", url: format!("https://www.humblebundle.com/store?search={}", encode(title)) }]
@@ -167,13 +140,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn key_sites_can_be_hidden_and_need_a_key_for_prices() {
+    fn key_sites_can_be_hidden_and_need_a_key() {
         let mut config = Config::default();
-        let found = key_sites("Cake & Tea", Some(7), "PT", &config).unwrap();
-        assert!(found.best.is_none() && found.words().is_none());
-        assert!(found.links.iter().any(|link| link.name == "Kinguin" && link.url.ends_with("phrase=Cake%20%26%20Tea")));
+        assert_eq!(key_sites(Some(7), "PT", &config), None);
+        config.gg_deals_key = Some(Secret::new("abc"));
         config.hide_key_sites = true;
-        assert_eq!(key_sites("Cake", Some(7), "PT", &config), None);
+        assert_eq!(key_sites(Some(7), "PT", &config), None);
         for (text, good) in [("abc_1-2", true), ("", false), ("a&region=us", false)] {
             config.gg_deals_key = Some(Secret::new(text));
             assert_eq!(ready(&config), good);

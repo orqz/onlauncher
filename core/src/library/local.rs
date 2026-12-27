@@ -21,21 +21,7 @@ pub(super) fn game(path: &Path, host: &Host) -> Option<Game> {
     } else {
         return None;
     };
-    Some(Game {
-        id: format!("local:{}", path.to_string_lossy()),
-        title,
-        source: Source::Local,
-        platform: "PC".into(),
-        launch,
-        install_dir,
-        steam_appid: None,
-        cover: None,
-        hero: None,
-        logo: None,
-        playtime: None,
-        last_played: None,
-        original: None,
-    })
+    Some(Game { install_dir, ..Game::new(format!("local:{}", path.to_string_lossy()), title, Source::Local, launch) })
 }
 
 /// Adds whatever the user picked: a folder of ROMs, a ROM, an emulator or a shortcut. Programs
@@ -295,7 +281,8 @@ fn split_exec(line: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::{TempDir, test_host};
+    use crate::emulators::host::test_host;
+    use crate::testing::TempDir;
 
     #[test]
     fn makes_readable_titles() {

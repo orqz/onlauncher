@@ -3,7 +3,7 @@
 //! Beside `config.json` lie `config.json.sum`, which tells damage from a change by hand, and the version before the last
 //! change with a sum of its own, `config.json.bak`.
 use super::write_private;
-use crate::meta::hash;
+use crate::files::hash;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -354,8 +354,8 @@ fn valid_part(value: Value, fits: &dyn Fn(&Value) -> bool) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
     use crate::model::{Config, Secret, Shelf};
+    use crate::testing::TempDir;
 
     fn load(path: &Path) -> Config {
         super::load(path, None)

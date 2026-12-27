@@ -21,7 +21,10 @@ use bevy::{
     prelude::*,
     text::{LineHeight, Strikethrough},
 };
-use onlauncher_core::meta::{deals::Mark, money};
+use onlauncher_core::meta::{
+    deals::{self, Mark, Money},
+    money,
+};
 
 const LOGO: Vec2 = Vec2::new(300.0, 76.0);
 const BIG: f32 = 150.0;
@@ -145,6 +148,14 @@ pub fn update(
     price(memory, sheet, *still, dt, root, place(PRICE, 180.0), &mut flows, &mut texts, &mut commands);
 
     // The verdict and its reason. Nothing when too little is known.
+    let key = sheet.key.as_ref().map(|(deal, code)| {
+        let less = sheet.official().filter(|official| official.currency == deal.currency).map(|official| {
+            let less = Money::new(official.now().cents.saturating_sub(deal.now().cents), &deal.currency);
+            format!("{less} less than on {}.", crate::words::name(&official.store))
+        });
+        let code = code.as_ref().map(|code| format!("With the code {}.", crate::words::name(code)));
+        (less.unwrap_or_default(), code.unwrap_or_default())
+    });
     let advice = known
         .and_then(|prices| prices.advice.as_ref())
         .map(|advice| (advice.verdict.words().to_owned(), advice.reason.clone()));
@@ -158,7 +169,7 @@ pub fn update(
     let wait = waiting.then(|| (String::new(), "Asking the stores…".to_owned()));
     let verdict = match &sheet.wished {
         Some(_) => Some(("Wished price.".into(), "Left and right change it, up and down faster.".into())),
-        None => advice.or(failed).or(sale).or(wait),
+        None => key.filter(|(less, code)| !less.is_empty() || !code.is_empty()).or(advice).or(failed).or(sale).or(wait),
     };
     if memory.verdict.turn(format!("{verdict:?}"), &mut flows)
         && let Some((bold, light)) = verdict
@@ -209,10 +220,16 @@ pub fn update(
         }
     }
 
-    let lowest = known.and_then(|prices| prices.lowest.first()).map(|lowest| lowest.words()).unwrap_or_default();
-    if memory.lowest.turn(lowest.clone(), &mut flows) {
+    let keys = sheet.found().filter(|_| sheet.key.is_some()).and_then(|shops| shops.lowest_words());
+    let lowest = keys.or_else(|| Some(known?.lowest.first()?.words())).unwrap_or_default();
+    // Whose prices of keys these are, and how old. Not in the key, or the line would come in again every minute.
+    let seen = sheet.found().filter(|shops| !shops.keys.is_empty()).map(|shops| shops.seen);
+    if memory.lowest.turn(format!("{lowest}{seen:?}"), &mut flows) {
+        let source = seen.map(|seen| format!("Key prices from AllKeyShop, {}", deals::age(seen, crate::stock::now())));
+        let line = source.into_iter().chain((!lowest.is_empty()).then_some(lowest)).collect::<Vec<_>>().join("  ·  ");
+        let (line, size) = fit(&line, room, &[(23.0, 1), (19.0, 1)]);
         let part = (place(LOWEST, 30.0), Flow::arrive(6, RISE), Pickable::IGNORE, ChildOf(root));
-        memory.lowest.node = Some(commands.spawn(part).with_child(label(lowest, 23.0, 600, theme::SOFT)).id());
+        memory.lowest.node = Some(commands.spawn(part).with_child(label(line, size, 600, theme::SOFT)).id());
     }
 
     // What the game is about, unless its prices are shown there.
@@ -253,6 +270,9 @@ pub fn update(
 }
 
 fn reason(sheet: &Sheet) -> Option<String> {
+    if let Some((deal, _)) = &sheet.key {
+        return Some(format!("Best price, a key from {}", crate::words::name(&deal.store)));
+    }
     let best = sheet.best()?;
     let mark =
         sheet.known().and_then(|prices| prices.mark.zip(prices.lowest.first())).filter(|_| best.savings_percent > 0);

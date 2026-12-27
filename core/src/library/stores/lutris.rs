@@ -1,7 +1,9 @@
 //! Games installed through Lutris, from its SQLite database.
-use super::{SteamApp, encode, env_dir, home, pc_game};
+use super::database::{self, column};
+use super::{SteamApp, env_dir, home};
+use crate::meta::encode;
 use crate::model::*;
-use rusqlite::{Connection, OpenFlags, Row, types::FromSql};
+use rusqlite::{Connection, Row};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -32,7 +34,7 @@ pub fn owned() -> (Vec<SteamApp>, Vec<Game>) {
 }
 
 fn owned_in(data: &Path) -> rusqlite::Result<(Vec<SteamApp>, Vec<Game>)> {
-    let db = Connection::open_with_flags(data.join("pga.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = database::open(&data.join("pga.db"))?;
     let mut query = db.prepare(
         "SELECT service, appid, name FROM service_games WHERE NOT EXISTS (
              SELECT 1 FROM games WHERE installed = 1 AND games.service = service_games.service
@@ -68,11 +70,11 @@ fn owned_game(service: &str, appid: &str, title: String) -> Option<Game> {
         _ => return None,
     };
     let install = LaunchTarget::Uri(format!("lutris:install/{service}:{}", encode(appid)));
-    Some(pc_game(id, title, source, install))
+    Some(Game::new(id, title, source, install))
 }
 
 fn scan_install(data: &Path, cache: &Path) -> rusqlite::Result<Vec<Game>> {
-    let db = Connection::open_with_flags(data.join("pga.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = database::open(&data.join("pga.db"))?;
     let hidden = hidden_games(&db).unwrap_or_default();
     // Older versions lack some columns, so take all and look each one up by name.
     let mut query = db.prepare("SELECT * FROM games WHERE installed = 1")?;
@@ -101,7 +103,7 @@ fn game(row: &Row, hidden: &HashSet<i64>, art_dirs: &[&Path]) -> Option<Game> {
     }
     let title = column::<String>(row, "name").filter(|name| !name.is_empty())?;
     let launch = LaunchTarget::Uri(format!("lutris:rungameid/{id}"));
-    let mut game = pc_game(format!("lutris:{id}"), title, Source::Lutris, launch);
+    let mut game = Game::new(format!("lutris:{id}"), title, Source::Lutris, launch);
     game.install_dir = column::<String>(row, "directory").filter(|dir| !dir.is_empty()).map(PathBuf::from);
     game.cover = column::<String>(row, "slug").and_then(|slug| {
         art_dirs.iter().map(|dir| dir.join(format!("coverart/{slug}.jpg"))).find(|path| path.is_file())
@@ -111,14 +113,10 @@ fn game(row: &Row, hidden: &HashSet<i64>, art_dirs: &[&Path]) -> Option<Game> {
     Some(game)
 }
 
-fn column<T: FromSql>(row: &Row, name: &str) -> Option<T> {
-    row.get::<_, Option<T>>(name).ok().flatten()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::tests::TempDir;
     use super::*;
+    use crate::testing::TempDir;
 
     #[test]
     fn reads_the_database() {
@@ -139,7 +137,7 @@ mod tests {
              INSERT INTO games_categories VALUES (4, 9);",
         )
         .unwrap();
-        let cover = lutris.write("coverart/quail-quest.jpg", "");
+        let cover = lutris.file("coverart/quail-quest.jpg", "");
 
         let games = scan_install(&lutris.0, Path::new("/nowhere")).unwrap();
         assert_eq!(games.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["lutris:1", "lutris:5"]);
@@ -189,7 +187,7 @@ mod tests {
         let lutris = TempDir::new("lutris-broken");
         assert!(scan_install(&lutris.0, &lutris.0).is_err());
         assert!(owned_in(&lutris.0).is_err());
-        lutris.write("pga.db", "this is not a database");
+        lutris.file("pga.db", "this is not a database");
         assert!(scan_install(&lutris.0, &lutris.0).is_err());
     }
 }

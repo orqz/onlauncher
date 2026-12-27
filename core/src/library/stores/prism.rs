@@ -2,7 +2,7 @@
 //!
 //! Only the settings of the launcher and of each instance are read, never its list of accounts.
 //! <https://github.com/PrismLauncher/PrismLauncher/blob/develop/launcher/BaseInstance.cpp>
-use super::{env_dir, home, pc_game};
+use super::{env_dir, home};
 use crate::emulators::host::{Host, Os};
 use crate::model::*;
 use std::fs;
@@ -69,7 +69,7 @@ fn instance(dir: &Path, program: &Path, args: &[String]) -> Option<Game> {
     let number = |key: &str| general(&settings, key)?.parse::<u64>().ok().filter(|number| *number > 0);
     let args = args.iter().cloned().chain(["--launch".into(), id.to_owned()]).collect();
     let launch = LaunchTarget::Exe { path: program.to_owned(), args };
-    let mut game = pc_game(format!("prism:{id}"), title(name), Source::Minecraft, launch);
+    let mut game = Game::new(format!("prism:{id}"), title(name), Source::Minecraft, launch);
     game.install_dir = Some(dir.to_owned());
     game.playtime = number("totalTimePlayed").and_then(|seconds| u32::try_from(seconds / 60).ok());
     game.last_played = number("lastLaunchTime").map(|milliseconds| milliseconds / 1000);
@@ -129,22 +129,22 @@ fn unescape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::TempDir;
     use super::*;
+    use crate::testing::TempDir;
 
     #[test]
     fn reads_instances() {
         let prism = TempDir::new("prism");
-        prism.write("prismlauncher.cfg", "[General]\nInstanceDir=mine\nLanguage=en\n[UI]\nInstanceDir=no\n");
-        prism.write(
+        prism.file("prismlauncher.cfg", "[General]\nInstanceDir=mine\nLanguage=en\n[UI]\nInstanceDir=no\n");
+        prism.file(
             "mine/Quail Pack/instance.cfg",
             "[General]\nConfigVersion=1.3\nlastLaunchTime=1700000000123\nname=\"Quail, \\\"Pack\\\" \\xe9\"\ntotalTimePlayed=3700\n\n[UI]\nname=no\n",
         );
-        prism.write("mine/Quail Pack/minecraft/screenshots/2026-01-01.png", "");
-        let newest = prism.write("mine/Quail Pack/minecraft/screenshots/2026-02-01.png", "");
-        prism.write("mine/plain/instance.cfg", "name=1.21.4\n");
-        prism.write("mine/.LAUNCHER_TEMP/instance.cfg", "name=no\n");
-        prism.write("mine/empty/notes.txt", "");
+        prism.file("mine/Quail Pack/minecraft/screenshots/2026-01-01.png", "");
+        let newest = prism.file("mine/Quail Pack/minecraft/screenshots/2026-02-01.png", "");
+        prism.file("mine/plain/instance.cfg", "name=1.21.4\n");
+        prism.file("mine/.LAUNCHER_TEMP/instance.cfg", "name=no\n");
+        prism.file("mine/empty/notes.txt", "");
         let games = instances(&prism.0, Path::new("flatpak"), &["run".into()]);
         assert_eq!(games.len(), 2);
         assert_eq!((games[0].id.as_str(), games[0].title.as_str()), ("prism:Quail Pack", "Quail, \"Pack\" é"));

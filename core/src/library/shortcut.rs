@@ -2,7 +2,7 @@
 //! counted and set up like any other start.
 use crate::autostart::{desktop_quote, program};
 use crate::emulators::host::Host;
-use crate::meta::write_atomic;
+use crate::files::write_atomic;
 use crate::model::Game;
 use crate::saves::folder_name;
 use std::io::ErrorKind;
@@ -64,21 +64,12 @@ mod tests {
 
     #[test]
     fn nothing_in_a_name_becomes_a_command() {
-        let mut game = Game {
-            id: "local:/games/a \"b\" $HOME %f".into(),
-            title: "Cake\nExec=rm".into(),
-            source: Source::Local,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        };
+        let mut game = Game::new(
+            "local:/games/a \"b\" $HOME %f",
+            "Cake\nExec=rm",
+            Source::Local,
+            LaunchTarget::Uri(String::new()),
+        );
         let text = entry(&game, "/opt/on launcher").unwrap();
         assert_eq!(text.lines().filter(|line| line.starts_with("Exec=")).count(), 1);
         assert!(text.contains("\nName=Cake Exec=rm\n"), "{text}");

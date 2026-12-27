@@ -1,5 +1,5 @@
 //! The PC itself. What a system has no way for here is reported as missing, and the interface leaves it out.
-use super::{run::run, *};
+use super::*;
 
 pub struct Real;
 

@@ -51,10 +51,6 @@ pub fn trailer(address: &str, height: u32) -> Result<Stream, String> {
 }
 
 impl Stream {
-    pub fn has_sound(&self) -> bool {
-        self.audio.is_some()
-    }
-
     /// Writes the picture to its output at an even rate, as four bytes per pixel.
     pub fn frames(&self, ffmpeg: &Path) -> Command {
         // Large pictures are BT.709, also when they don't say so.
@@ -90,12 +86,7 @@ fn reader(ffmpeg: &Path, address: &str, codec: &str) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    crate::desk::without_window(&mut command);
     command
 }
 
@@ -297,6 +288,6 @@ hls_264_2_video.m3u8
     fn finds_a_real_trailer() {
         let app = super::super::steam_app(1_245_620).unwrap();
         let stream = trailer(&address(&app).unwrap(), 1392).unwrap();
-        assert!(stream.height == 1080 && stream.has_sound() && stream.seconds > 10.0, "{stream:?}");
+        assert!(stream.height == 1080 && stream.audio.is_some() && stream.seconds > 10.0, "{stream:?}");
     }
 }

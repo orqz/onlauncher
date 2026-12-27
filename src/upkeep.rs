@@ -11,11 +11,11 @@ use crate::{
 use onlauncher_core::{
     history::Date,
     library::{
+        backup::{self, Backup},
         care::Broken,
         forget,
-        keep::{self, Backup},
         own_art::{self, Slot},
-        places,
+        places, table,
     },
 };
 use std::{
@@ -123,7 +123,7 @@ impl App {
     }
 
     pub fn back_up(&mut self) {
-        match keep::back_up(&self.config, None) {
+        match backup::back_up(&self.config, None) {
             Ok(_) => {
                 self.cue = Some(Cue::Shelf);
                 self.say("Your library is backed up");
@@ -139,7 +139,7 @@ impl App {
             let Date { year, month, day } = Date::of(time);
             Some(format!("{year}-{month:02}-{day:02}, {}", clock::at(clock, time)))
         };
-        let entries: Vec<Entry> = keep::backups()
+        let entries: Vec<Entry> = backup::backups()
             .into_iter()
             .map(|path| entry(when(&path).unwrap_or_else(|| name(&path)), Icon::Again, Job::Restore(path, false)))
             .collect();
@@ -163,7 +163,7 @@ impl App {
             return self.open_choices("What you have now is backed up first".into(), entries, vec![]);
         }
         // What is there now is kept first, so that even this can be taken back.
-        match keep::back_up(&self.config, Some(&path)) {
+        match backup::back_up(&self.config, Some(&path)) {
             Ok(_) => {
                 backup.restore(&mut self.config);
                 self.save();
@@ -175,7 +175,7 @@ impl App {
     }
 
     pub fn write_list(&mut self) {
-        match keep::export(&places::documents(), &self.games, &self.config) {
+        match table::export(&places::documents(), &self.games, &self.config) {
             Ok(path) => {
                 self.cue = Some(Cue::Shelf);
                 let file = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -198,7 +198,7 @@ impl App {
 
     /// Ratings of the user's own are only replaced if they say so.
     pub fn take_ratings(&mut self, path: PathBuf, replace: Option<bool>) {
-        let ratings = match keep::read_ratings(&path, &self.games, &self.config) {
+        let ratings = match table::read_ratings(&path, &self.games, &self.config) {
             Ok(ratings) => ratings,
             Err(error) => return self.fail(error),
         };
@@ -259,33 +259,33 @@ mod tests {
         let mut app = app();
         let id = app.games[0].id.clone();
         app.config.put_on(&id, Shelf::Playing, 5);
-        let path = keep::back_up(&app.config, None).unwrap();
+        let path = backup::back_up(&app.config, None).unwrap();
         app.config.put_on(&id, Shelf::Finished, 9);
         app.restore(path, false);
         press(&mut app, 1);
         assert_eq!(app.config.shelves.get(&id), Some(&Shelf::Finished));
-        let path = keep::backups().pop().unwrap();
-        let before = keep::backups().len();
+        let path = backup::backups().pop().unwrap();
+        let before = backup::backups().len();
         app.restore(path, false);
         press(&mut app, 0);
         assert_eq!(app.config.shelves.get(&id), Some(&Shelf::Playing));
-        assert_eq!(keep::backups().len(), before + 1);
+        assert_eq!(backup::backups().len(), before + 1);
         // The newest one is what there was a moment ago.
-        let undo = keep::backups().remove(0);
+        let undo = backup::backups().remove(0);
         app.restore(undo.clone(), true);
         assert_eq!(app.config.shelves.get(&id), Some(&Shelf::Finished));
 
         // A damaged one changes nothing, not even the list of backups.
         let text = std::fs::read_to_string(&undo).unwrap().replacen("Finished", "Playing", 1);
         std::fs::write(&undo, text).unwrap();
-        let (backups, library) = (keep::backups(), app.config.library.clone());
+        let (backups, library) = (backup::backups(), app.config.library.clone());
         for sure in [false, true] {
             app.choices = None;
             app.restore(undo.clone(), sure);
             assert!(app.choices.is_none() && app.cue == Some(Cue::Error));
         }
         assert_eq!((app.config.shelves.get(&id), &app.config.library), (Some(&Shelf::Finished), &library));
-        assert_eq!(keep::backups(), backups);
+        assert_eq!(backup::backups(), backups);
     }
 
     #[test]

@@ -1,6 +1,5 @@
 //! What a buyer or player of a game wants to know next to its scores: whether it runs here, who plays it, its
 //! languages, its add-ons, and what else in the library is like it. All of it from Steam's public store.
-use super::sharp::BROWSE;
 use super::*;
 use crate::Deck;
 use std::collections::HashSet;
@@ -8,7 +7,6 @@ use std::collections::HashSet;
 const PLAYERS_AGE: Duration = Duration::from_secs(5 * 60);
 const PRICES_AGE: Duration = Duration::from_secs(6 * 60 * 60);
 /// The store answers for this many games at once.
-const BATCH: usize = 50;
 const MOST_EXTRAS: usize = 40;
 const EXTRA_PICTURES: usize = 12;
 const SIMILAR: usize = 8;
@@ -101,7 +99,7 @@ pub fn extras(game: &Game, about: &About, config: &Config) -> Result<Vec<Extra>,
     let (Some(first), appid) = (about.extras.first(), sure_appid(game)?) else { return Ok(Vec::new()) };
     let ids = &about.extras[..about.extras.len().min(MOST_EXTRAS)];
     let country = price_country(config);
-    let url = items_url(ids, &country, serde_json::json!({ "include_assets": true }));
+    let url = browse::address(browse::games(ids), &country, serde_json::json!({ "include_assets": true }));
     let name = format!("extras-{appid}-{first}-{country}.json");
     let answer = cached_json(&name, PRICES_AGE, &url, |answer| answer["response"]["store_items"].is_array())?;
     let mut extras =
@@ -132,50 +130,12 @@ pub fn similar(game: &Game, library: &[Game]) -> Vec<Similar> {
 
 /// What the store knows about each game, without words and pictures.
 fn facts(ids: &[u32]) -> HashMap<u32, Value> {
-    let path = |id: u32| cache_dir().join(format!("facts-{id}.json"));
-    let read = |id: u32| serde_json::from_slice::<Value>(&fs::read(path(id)).ok()?).ok();
-    let mut found = HashMap::new();
-    let mut old = Vec::new();
-    for &id in ids {
-        match read(id).filter(|_| is_fresh(&path(id), WEEK)) {
-            Some(facts) => drop(found.insert(id, facts)),
-            None => old.push(id),
-        }
-    }
-    for batch in old.chunks(BATCH) {
-        let wanted =
-            serde_json::json!({ "include_platforms": true, "include_basic_info": true, "include_tag_count": 20 });
-        let answer = fetch(&items_url(batch, "US", wanted), JSON_LIMIT)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        let Some(answer) = answer else { break };
-        for item in list(&answer["response"]["store_items"]) {
-            let Some(id) = number(&item["id"]).map(|id| id as u32).filter(|id| batch.contains(id)) else { continue };
-            let facts = serde_json::json!({
-                "platforms": item["platforms"], "tags": item["tags"], "franchises": item["basic_info"]["franchises"],
-            });
-            let _ = write_atomic(&path(id), facts.to_string().as_bytes());
-            found.insert(id, facts);
-        }
-    }
-    for id in old {
-        if !found.contains_key(&id)
-            && let Some(facts) = read(id)
-        {
-            found.insert(id, facts);
-        }
-    }
-    found
-}
-
-fn items_url(ids: &[u32], country: &str, wanted: Value) -> String {
-    let ids: Vec<_> = ids.iter().map(|id| serde_json::json!({ "appid": id })).collect();
-    let input = serde_json::json!({
-        "ids": ids,
-        "context": { "language": "english", "country_code": country },
-        "data_request": wanted,
-    });
-    format!("{BROWSE}?input_json={}", encode(&input.to_string()))
+    let wanted = serde_json::json!({ "include_platforms": true, "include_basic_info": true, "include_tag_count": 20 });
+    browse::look_up(ids, "facts", &wanted, |item| {
+        serde_json::json!({
+            "platforms": item["platforms"], "tags": item["tags"], "franchises": item["basic_info"]["franchises"],
+        })
+    })
 }
 
 fn compare(appid: u32, others: &[(&str, u32)], facts: &HashMap<u32, Value>) -> Vec<Similar> {
@@ -298,11 +258,13 @@ fn age(app: &Value, country: &str) -> Option<String> {
 }
 
 fn needs(app: &Value, memory: Option<u64>) -> Vec<Need> {
-    let system = match () {
-        _ if cfg!(target_os = "macos") => "mac_requirements",
-        // Windows games run here too, and for those the store lists nothing under Linux.
-        _ if cfg!(target_os = "linux") && app["platforms"]["linux"] == true => "linux_requirements",
-        _ => "pc_requirements",
+    let system = if cfg!(target_os = "macos") {
+        "mac_requirements"
+    } else if cfg!(target_os = "linux") && app["platforms"]["linux"] == true {
+        "linux_requirements"
+    } else {
+        // Also on Linux: Windows games run here too, and for those the store lists nothing under Linux.
+        "pc_requirements"
     };
     let html = app[system]["minimum"].as_str().unwrap_or_default();
     html.split("<li>")
@@ -338,11 +300,7 @@ fn bytes(text: &str) -> Option<f64> {
 /// Memory of this computer in bytes.
 fn memory() -> Option<u64> {
     #[cfg(target_os = "linux")]
-    {
-        let text = fs::read_to_string("/proc/meminfo").ok()?;
-        let line = text.lines().find_map(|line| line.strip_prefix("MemTotal:"))?;
-        Some(line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
-    }
+    return crate::play::system_memory("MemTotal:");
     #[cfg(not(target_os = "linux"))]
     {
         let mut system = sysinfo::System::new();
@@ -530,39 +488,5 @@ mod tests {
         let similar = |id: &str, series: Option<&str>| Similar { id: id.into(), series: series.map(Into::into) };
         assert_eq!(found, [similar("b", Some("Cake")), similar("c", None)]);
         assert!(compare(8, &[("b", 2)], &facts).is_empty());
-    }
-
-    /// Asks the real store: `cargo test about -- --ignored`.
-    #[test]
-    #[ignore]
-    fn live() {
-        let game = Game {
-            id: "steam:1313140".into(),
-            title: "Cult of the Lamb".into(),
-            source: Source::Steam,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: Some(1_313_140),
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        };
-        let config = Config { country: Some("PT".into()), ..Config::default() };
-        let about = about(&game, &config).unwrap();
-        println!("{about:#?}\nPlaying: {:?}", players_online(&game));
-        let extras = extras(&game, &about, &config).unwrap();
-        println!("{extras:#?}");
-        assert!(about.linux.is_some() && !extras.is_empty() && extras[0].image.is_some());
-        let mut other = game.clone();
-        (other.id, other.steam_appid) = ("steam:413150".into(), Some(413_150));
-        println!("{:?}", similar(&game, &[other]));
-        let news = crate::meta::news(&game).unwrap();
-        println!("{:#?}", news.iter().take(3).collect::<Vec<_>>());
-        assert!(!news.is_empty() && !news[0].lines.is_empty());
-        assert!(crate::meta::news_pictures(&news[..3]).iter().any(Option::is_some));
     }
 }

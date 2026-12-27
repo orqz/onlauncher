@@ -1,10 +1,11 @@
 //! Games installed by the itch app, from the database of its helper "butler".
 //!
 //! <https://github.com/itchio/butler/tree/master/database/models>
+use super::database::{self, column};
 use super::heroic::unix_time;
-use super::{env_dir, home, pc_game};
+use super::{env_dir, home};
 use crate::model::*;
-use rusqlite::{Connection, OpenFlags, Row, types::FromSql};
+use rusqlite::Row;
 use std::path::{Path, PathBuf};
 
 pub fn scan() -> Vec<Game> {
@@ -26,7 +27,7 @@ fn databases() -> Vec<PathBuf> {
 }
 
 fn installed(database: &Path) -> rusqlite::Result<Vec<Game>> {
-    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = database::open(database)?;
     let mut query = db.prepare(
         "SELECT games.id AS game, games.title, games.classification, caves.*, install_locations.path AS location
          FROM caves JOIN games ON games.id = caves.game_id
@@ -51,7 +52,7 @@ fn game(row: &Row) -> Option<Game> {
     let title: String = column(row, "title").filter(|title: &String| !title.is_empty())?;
     // Starts what is installed, after a question in the app.
     let launch = LaunchTarget::Uri(format!("itch://install?game_id={id}&launch"));
-    let mut game = pc_game(format!("itch:{id}"), title, Source::Itch, launch);
+    let mut game = Game::new(format!("itch:{id}"), title, Source::Itch, launch);
     let folder = |name: &str| column::<String>(row, name).filter(|text| !text.is_empty()).map(PathBuf::from);
     game.install_dir =
         folder("custom_install_folder").or_else(|| Some(folder("location")?.join(folder("install_folder_name")?)));
@@ -60,14 +61,11 @@ fn game(row: &Row) -> Option<Game> {
     Some(game)
 }
 
-fn column<T: FromSql>(row: &Row, name: &str) -> Option<T> {
-    row.get::<_, Option<T>>(name).ok().flatten()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::tests::TempDir;
     use super::*;
+    use crate::testing::TempDir;
+    use rusqlite::Connection;
 
     #[test]
     fn reads_the_database() {
@@ -93,6 +91,6 @@ mod tests {
         assert_eq!((games[0].playtime, games[0].last_played), (Some(10), Some(1_769_884_200)));
         assert_eq!(games[0].launch, LaunchTarget::Uri("itch://install?game_id=7&launch".into()));
         assert_eq!((games[1].install_dir.clone(), games[1].last_played), (Some("/games/zebra".into()), None));
-        assert!(installed(&dir.write("empty.db", "")).is_err());
+        assert!(installed(&dir.file("empty.db", "")).is_err());
     }
 }

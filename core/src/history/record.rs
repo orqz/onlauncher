@@ -206,9 +206,9 @@ impl Journal {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{HISTORY, History, PLAYING, tests::game};
+    use super::super::{HISTORY, History, PLAYING};
     use super::*;
-    use crate::emulators::host::TempDir;
+    use crate::testing::{TempDir, game};
 
     const NOON: u64 = 1_800_000_000;
 

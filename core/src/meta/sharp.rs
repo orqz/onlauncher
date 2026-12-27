@@ -5,7 +5,6 @@ use super::*;
 use std::sync::{Arc, Condvar, MutexGuard, mpsc};
 use std::time::Instant;
 
-pub(super) const BROWSE: &str = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/";
 const ASSETS: &str = "https://shared.steamstatic.com/store_item_assets";
 
 /// Only this many games around the selection are ever fetched.
@@ -261,50 +260,10 @@ pub(super) struct Addresses {
 /// Newer art sits in folders with unguessable names, which the store's own
 /// lookup knows. Games it can't tell about get the classic addresses.
 pub(super) fn addresses(ids: &[u32]) -> HashMap<u32, Addresses> {
-    let path = |id: u32| cache_dir().join(format!("art-{id}.json"));
-    let read = |id: u32| serde_json::from_slice::<Value>(&fs::read(path(id)).ok()?).ok();
-    let (fresh, old): (Vec<u32>, Vec<u32>) = ids.iter().partition(|&&id| is_fresh(&path(id), WEEK));
-    let mut assets: HashMap<u32, Value> = HashMap::new();
-    if !old.is_empty()
-        && let Ok(bytes) = fetch(&browse_url(&old), JSON_LIMIT)
-        && let Ok(answer) = serde_json::from_slice::<Value>(&bytes)
-    {
-        for (id, found) in parse_items(&answer) {
-            let _ = write_atomic(&path(id), found.to_string().as_bytes());
-            assets.insert(id, found);
-        }
-    }
-    for id in fresh.into_iter().chain(old) {
-        if !assets.contains_key(&id)
-            && let Some(saved) = read(id)
-        {
-            assets.insert(id, saved);
-        }
-    }
+    let wanted = serde_json::json!({ "include_assets": true });
+    let assets = browse::look_up(ids, "art", &wanted, |item| item["assets"].clone());
     let of = |&id: &u32| (id, parse_addresses(id, assets.get(&id).unwrap_or(&Value::Null)));
     ids.iter().map(of).collect()
-}
-
-fn browse_url(ids: &[u32]) -> String {
-    let ids: Vec<Value> = ids.iter().map(|id| serde_json::json!({ "appid": id })).collect();
-    let input = serde_json::json!({
-        "ids": ids,
-        "context": { "language": "english", "country_code": "US" },
-        "data_request": { "include_assets": true },
-    });
-    format!("{BROWSE}?input_json={}", encode(&input.to_string()))
-}
-
-/// The `assets` of every game the store answered for, null if it lists none.
-fn parse_items(answer: &Value) -> Vec<(u32, Value)> {
-    let items = list(&answer["response"]["store_items"]).iter();
-    items
-        .filter_map(|item| {
-            // "appid" is left out for games the store does not show.
-            let id = number(&item["id"])? as u32;
-            Some((id, item["assets"].clone()))
-        })
-        .collect()
 }
 
 fn parse_addresses(id: u32, assets: &Value) -> Addresses {
@@ -358,8 +317,8 @@ fn logo_urls(id: u32, local: Option<&Path>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::game;
     use super::*;
+    use crate::testing::titled;
     use serde_json::json;
 
     const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -398,23 +357,8 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_store_answer() {
-        let answer = json!({"response": {"store_items": [
-            {"id": 7, "appid": 7, "success": 1, "assets": {"library_hero": "a.jpg"}},
-            {"id": 8, "success": 15},
-            {"success": 1},
-        ]}});
-        let items = parse_items(&answer);
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0], (7, json!({"library_hero": "a.jpg"})));
-        assert_eq!(items[1], (8, Value::Null));
-        assert!(parse_items(&json!([])).is_empty());
-        assert!(browse_url(&[7]).contains("%22appid%22%3A7"));
-    }
-
-    #[test]
     fn only_fetches_what_is_better() {
-        let mut local = game("Seven", Source::Steam, "PC", Some(7));
+        let mut local = titled("Seven", Source::Steam, "PC", Some(7));
         local.cover = Some("/steam/userdata/1/config/grid/7p.png".into());
         local.hero = Some("/steam/appcache/librarycache/7/library_hero.jpg".into());
         local.logo = Some(format!("/steam/appcache/librarycache/7/{HASH}/logo.png").into());
@@ -424,16 +368,16 @@ mod tests {
         assert_eq!(urls[1], [format!("{STEAM_ART}/7/library_hero_2x.jpg")]);
         assert_eq!(urls[2], [format!("{STEAM_ART}/7/{HASH}/logo_2x.png")]);
 
-        let bare = Wanted::new(&game("Seven", Source::Steam, "PC", Some(7))).unwrap();
+        let bare = Wanted::new(&titled("Seven", Source::Steam, "PC", Some(7))).unwrap();
         assert_eq!(bare.urls(&known).map(|urls| urls.len()), [2, 2, 2]);
-        assert!(Wanted::new(&game("Seven", Source::Local, "PC", None)).is_none());
+        assert!(Wanted::new(&titled("Seven", Source::Local, "PC", None)).is_none());
     }
 
     #[test]
     fn a_new_selection_replaces_the_old_one() {
         // Built without its thread, so nothing is fetched.
         let sharpener = Sharpener { queue: Arc::default(), done: Mutex::new(mpsc::channel().1) };
-        let games: Vec<Game> = (1..20).map(|id| game("Game", Source::Steam, "PC", Some(id))).collect();
+        let games: Vec<Game> = (1..20).map(|id| titled("Game", Source::Steam, "PC", Some(id))).collect();
         let games: Vec<&Game> = games.iter().collect();
         sharpener.near(&games);
         let (turn, wanted) = sharpener.queue.next(0).unwrap();
@@ -451,19 +395,5 @@ mod tests {
         let queue = sharpener.queue.clone();
         drop(sharpener);
         assert!(queue.next(turn).is_none());
-    }
-
-    #[test]
-    #[ignore = "uses the network and the real cache"]
-    fn live() {
-        let games = [5_099_290, 774_801, 620].map(|id| game(&id.to_string(), Source::Steam, "PC", Some(id)));
-        let sharpener = Sharpener::new();
-        sharpener.near(&games.each_ref());
-        for _ in 0..30 {
-            thread::sleep(Duration::from_secs(1));
-            for found in sharpener.take() {
-                println!("{found:#?}");
-            }
-        }
     }
 }

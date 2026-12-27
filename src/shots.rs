@@ -56,7 +56,7 @@ use onlauncher_core::{
     library::{
         OwnShot, Update,
         facts::{Controller, Facts},
-        owned::{Owned, OwnedGame},
+        owned::Owned,
     },
     meta::BeatTimes,
 };
@@ -238,7 +238,8 @@ fn step(
             script.wait = 0.0;
             return app.receive(Msg::Deals(deals.ok_or("Could not connect. Check your internet connection.".into())));
         }
-        // The page of made-up prices: `prices:buy`, `wait`, `keys`, `abroad`, `none` or `offline`. `prices:real` asks the stores.
+        // The page of made-up prices: `prices:buy`, `wait`, `shops`, `noshops`, `keys`, `abroad`, `none` or `offline`.
+        // `prices:real` asks the stores, and `prices:real:1145360:Hades` about that game.
         "prices" => {
             script.wait = 0.0;
             return priced(&mut app, value, &worker);
@@ -627,9 +628,16 @@ fn priced(app: &mut App, value: &str, worker: &Worker) {
     use onlauncher_core::{Deal, meta::deals::*};
     const DAY: u64 = 86_400;
     let Some(deal) = app.sale().get(app.deal).cloned() else { return error!("There is no deal to open") };
-    app.shop.made_up = value != "real";
+    // `real:1145360:Hades` asks for that game instead of the selected one.
+    let asked = value.strip_prefix("real:").and_then(|game| game.split_once(':'));
+    let deal = match asked {
+        Some((id, title)) => Deal { title: title.into(), steam_appid: id.parse().ok(), ..Deal::default() },
+        None => deal,
+    };
+    let real = value == "real" || asked.is_some();
+    app.shop.made_up = !real;
     app.open_prices(deal.clone(), worker);
-    let Some(sheet) = app.shop.sheet.as_ref().filter(|_| value != "real") else { return };
+    let Some(sheet) = app.shop.sheet.as_ref().filter(|_| !real) else { return };
     let number = sheet.number;
     let offer = |store: &str, cents: u64, saving: u32, us_only: bool| Deal {
         store: store.into(),
@@ -665,10 +673,6 @@ fn priced(app: &mut App, value: &str, worker: &Worker) {
         us_only,
     };
     let link = |name| Link { name, url: "https://example.com".into() };
-    let sites = KeySites {
-        links: ["GG.deals", "Kinguin", "G2A", "Eneba", "Loaded (CDKeys)"].map(link).to_vec(),
-        ..KeySites::default()
-    };
     let advice = |verdict, reason: &str| Some(Advice { verdict, reason: reason.into() });
     let usual = Prices {
         offers: vec![
@@ -679,7 +683,6 @@ fn priced(app: &mut App, value: &str, worker: &Worker) {
             offer("Green Man Gaming", 1049, 30, true),
         ],
         links: vec![link("Humble Store")],
-        key_sites: Some(sites.clone()),
         lowest: vec![ever(749, "EUR", false)],
         mark: Some(Mark::BestEver),
         advice: advice(Verdict::Buy, "It was never cheaper."),
@@ -708,13 +711,37 @@ fn priced(app: &mut App, value: &str, worker: &Worker) {
             key_sites: Some(KeySites {
                 best: Some(Money::new(410, "EUR")),
                 page: Some("https://example.com".into()),
-                ..sites
+                ..KeySites::default()
             }),
             ..usual
         }),
         _ => Ok(Prices { history, ..usual }),
     };
     app.hear_shop(News::Prices(number, prices.map(Box::new)));
+    let key = |shop: &str, cents: u64, score: f32| shops::Offer {
+        shop: shop.into(),
+        score: Some(score),
+        price: Money::new(cents, "EUR"),
+        platform: "Steam".into(),
+        url: format!("https://example.com/{shop}"),
+        ..Default::default()
+    };
+    let shops = match value {
+        "shops" => Ok(Some(Box::new(Shops {
+            keys: vec![
+                shops::Offer { code: Some("CAKE14".into()), by: Some(shops::By::Card), ..key("Key Corner", 602, 4.4) },
+                shops::Offer { works: shops::Works::Europe, ..key("Cheap Keys and More", 713, 3.9) },
+                shops::Offer { official: true, ..key("Fanatical", 899, 4.6) },
+            ],
+            gifts: vec![shops::Offer { by: Some(shops::By::PayPal), ..key("Gift House", 367, 4.1) }],
+            editions: vec![shops::Offer { edition: Some("Deluxe".into()), ..key("Key Corner", 1420, 4.4) }],
+            seen: now() - 130,
+            lowest: Some((Money::new(588, "EUR"), now() - 9 * DAY)),
+        }))),
+        "noshops" => Ok(None),
+        _ => return,
+    };
+    app.hear_shop(News::Shops(number, shops));
 }
 
 /// Made-up games that are not installed, with the pictures of those that are. Every fifth has none.
@@ -728,10 +755,10 @@ fn own(app: &mut App, count: usize) {
         if index % 5 == 4 {
             (game.cover, game.hero, game.logo) = (None, None, None);
         }
-        OwnedGame { game }
+        game
     });
     let mut owned = Owned { games: games.collect(), problem: None };
-    owned.games.sort_by_key(|owned| owned.game.title.to_lowercase());
+    owned.games.sort_by_key(|game| game.title.to_lowercase());
     let number = app.stores.asked;
     app.receive(Msg::Owned(owned, number));
 }

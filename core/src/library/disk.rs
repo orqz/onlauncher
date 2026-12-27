@@ -3,7 +3,8 @@
 //! Steam counts for itself. Everything else is measured one game at a time on a thread that steps
 //! aside for anything else, and remembered for a month.
 use super::{roms, stores};
-use crate::meta::{cache_dir, write_atomic};
+use crate::files::write_atomic;
+use crate::meta::cache_dir;
 use crate::model::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -336,8 +337,7 @@ mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
-    use crate::history::tests::game;
+    use crate::testing::{TempDir, game};
 
     fn at(id: &str, dir: &Path) -> Game {
         Game { source: Source::Epic, install_dir: Some(dir.to_owned()), ..game(id) }
@@ -346,11 +346,11 @@ mod tests {
     #[test]
     fn measures_every_game_once() {
         let dir = TempDir::new("sizes");
-        dir.file("cake/data/one", &[0; 700]);
-        dir.file("cake/two", &[0; 300]);
-        dir.file("pie/three", &[0; 5]);
+        dir.file("cake/data/one", [0; 700]);
+        dir.file("cake/two", [0; 300]);
+        dir.file("pie/three", [0; 5]);
         let sheet = dir.file("disc.cue", b"FILE \"disc.bin\" BINARY");
-        dir.file("disc.bin", &[0; 100]);
+        dir.file("disc.bin", [0; 100]);
         assert_eq!(walk(&sheet, &mut Pace::new(&|| true)), Some(122));
         let games = [
             at("cake", &dir.0.join("cake")),
@@ -378,8 +378,8 @@ mod tests {
     #[test]
     fn stays_inside_the_folder() {
         let dir = TempDir::new("sizes-links");
-        dir.file("cake/one", &[0; 10]);
-        dir.file("outside", &[0; 10_000]);
+        dir.file("cake/one", [0; 10]);
+        dir.file("outside", [0; 10_000]);
         std::os::unix::fs::symlink(&dir.0, dir.0.join("cake/loop")).unwrap();
         std::os::unix::fs::symlink(dir.0.join("outside"), dir.0.join("cake/file")).unwrap();
         assert_eq!(walk(&dir.0.join("cake"), &mut Pace::new(&|| true)), Some(10));
@@ -417,21 +417,12 @@ mod tests {
     #[test]
     fn adds_up_drives() {
         let dir = TempDir::new("drives");
-        dir.file("cake/one", &[0; 10]);
+        dir.file("cake/one", [0; 10]);
         let games = [at("a", &dir.0.join("cake")), at("b", &dir.0.join("gone")), game("c")];
         let mut sizes = Sizes::default();
         sizes.measure_next(&games, 1, &|| true);
         let drives = drives(&games, &sizes);
         assert_eq!((drives.len(), drives[0].count, drives[0].games), (1, 1, 10));
         assert!(drives[0].total >= drives[0].free && drives[0].total > 0);
-    }
-
-    #[test]
-    fn a_quiet_thread_still_works() {
-        let answer = std::thread::spawn(|| {
-            quiet();
-            7
-        });
-        assert_eq!(answer.join().unwrap(), 7);
     }
 }

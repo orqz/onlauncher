@@ -28,6 +28,11 @@ impl History {
         saved::load::<Seen>(&file(), None).remove(&key(appid, currency)).unwrap_or_default()
     }
 
+    /// What the cheapest key has cost in all shops.
+    pub(super) fn of_keys(appid: u32, currency: &str) -> Self {
+        saved::load::<Seen>(&file(), None).remove(&key_of_keys(appid, currency)).unwrap_or_default()
+    }
+
     /// When the first price was seen.
     pub fn since(&self) -> Option<u64> {
         self.points.first().map(|point| point.from)
@@ -43,25 +48,6 @@ impl History {
     pub fn lowest_before(&self) -> Option<Money> {
         let (_, before) = self.points.split_last()?;
         before.iter().map(|point| point.now).min().map(|cents| Money::new(cents, &self.currency))
-    }
-
-    /// What it costs in a usual sale: the middle one of the best prices of each sale seen. One sale
-    /// is not enough to call anything usual.
-    pub fn usual_sale(&self) -> Option<Money> {
-        let mut sales: Vec<u64> = Vec::new();
-        let mut last: Option<&Point> = None;
-        for point in &self.points {
-            if point.now < point.normal {
-                let goes_on = last.is_some_and(|last| last.now < last.normal && point.from - last.until <= GAP);
-                match sales.last_mut().filter(|_| goes_on) {
-                    Some(best) => *best = point.now.min(*best),
-                    None => sales.push(point.now),
-                }
-            }
-            last = Some(point);
-        }
-        sales.sort_unstable();
-        (sales.len() > 1).then(|| Money::new(sales[sales.len() / 2], &self.currency))
     }
 
     fn add(&mut self, price: &Price, time: u64) {
@@ -98,12 +84,26 @@ fn key(appid: u32, currency: &str) -> String {
     format!("steam:{appid}:{currency}")
 }
 
+fn key_of_keys(appid: u32, currency: &str) -> String {
+    format!("keys:{appid}:{currency}")
+}
+
 /// Remembers the prices of an answer that just came in.
 pub(super) fn note(items: &[Item]) {
+    change(|seen| add_all(seen, items));
+}
+
+/// Remembers the cheapest key for a game.
+pub(super) fn note_key(appid: u32, price: &Money, time: u64) {
+    change(|seen| add_key(seen, appid, price, time));
+}
+
+fn change(add: impl FnOnce(&mut Seen)) {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
     let mut seen: Seen = saved::load(&file(), None);
-    add_all(&mut seen, items);
+    add(&mut seen);
+    limit(&mut seen);
     // A full disk should not hide a good answer.
     let _ = write_own(&file(), &seen);
 }
@@ -115,6 +115,15 @@ fn add_all(seen: &mut Seen, items: &[Item]) {
         history.currency = price.now.currency.clone();
         history.add(price, item.seen);
     }
+}
+
+fn add_key(seen: &mut Seen, appid: u32, price: &Money, time: u64) {
+    let history = seen.entry(key_of_keys(appid, &price.currency)).or_default();
+    history.currency = price.currency.clone();
+    history.add(&Price { now: price.clone(), normal: price.clone(), percent: 0, ends: None }, time);
+}
+
+fn limit(seen: &mut Seen) {
     if seen.len() > GAMES {
         let last = |history: &History| history.points.last().map_or(0, |point| point.until);
         let mut times: Vec<u64> = seen.values().map(last).collect();
@@ -159,13 +168,9 @@ pub mod tests {
     }
 
     #[test]
-    fn usual_needs_more_than_one_sale() {
-        let one = [(1, 2000, 2000), (5, 1000, 2000), (6, 800, 2000)];
-        assert_eq!(history(&one).usual_sale(), None);
-        let mut three = one.to_vec();
-        three.extend([(20, 2000, 2000), (30, 1500, 2000), (40, 2000, 2000), (50, 1000, 2000)]);
-        assert_eq!(history(&three).usual_sale(), Some(Money::new(1000, "EUR")));
-        assert_eq!(history(&three).lowest_before(), Some(Money::new(800, "EUR")));
+    fn knows_the_lowest_price_before_this_one() {
+        let seen = history(&[(1, 2000, 2000), (5, 1000, 2000), (6, 800, 2000), (20, 2000, 2000), (50, 700, 2000)]);
+        assert_eq!(seen.lowest_before(), Some(Money::new(800, "EUR")));
     }
 
     #[test]
@@ -175,11 +180,15 @@ pub mod tests {
             .map(|id| Item { seen: 1000 + u64::from(id), ..item(id, "a", Some(price(1, 2))) })
             .collect();
         add_all(&mut seen, &items);
+        limit(&mut seen);
         assert_eq!(seen.len(), GAMES);
         assert!(!seen.contains_key("steam:1:EUR"));
         let many: Vec<_> = (0..POINTS as u64 + 50).map(|day| (day, 100 + day, 1000)).collect();
         assert_eq!(history(&many).points.len(), POINTS);
         add_all(&mut seen, &[item(9_999, "free", None)]);
         assert!(!seen.contains_key("steam:9999:EUR"));
+        // Keys never mix with what Steam asks.
+        add_key(&mut seen, 9_999, &Money::new(400, "EUR"), 5000);
+        assert!(!seen.contains_key("steam:9999:EUR") && seen["keys:9999:EUR"].points.len() == 1);
     }
 }

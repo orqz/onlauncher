@@ -307,10 +307,7 @@ fn hide(desktop: &Hyprland, address: &str, workspace: &str) -> bool {
 
 fn show(desktop: &Hyprland, address: &str, workspace: &str) {
     put(desktop, address, &selector(workspace));
-    desktop.dispatch(
-        &format!("hl.dsp.focus({{ window = 'address:0x{address}' }})"),
-        &format!("focuswindow address:0x{address}"),
-    );
+    desktop.focus(address);
 }
 
 /// Moves a window without following it.
@@ -347,8 +344,8 @@ mod tests {
 
     #[test]
     fn reads_only_new_and_whole_lines() {
-        let path = std::env::temp_dir().join(format!("onlauncher-popup-{}", std::process::id()));
-        std::fs::write(&path, "GameAction [AppID 620, ActionID 1] : LaunchApp failed\n").unwrap();
+        let dir = crate::testing::TempDir::new("popup");
+        let path = dir.file("log", "GameAction [AppID 620, ActionID 1] : LaunchApp failed\n");
         let mut log = Log::open(&path, 620).unwrap();
         let mut steam = File::options().append(true).open(&path).unwrap();
         assert_eq!(log.read(), []);
@@ -356,7 +353,6 @@ mod tests {
         assert_eq!(log.read(), []);
         steam.write_all(b"user response to ShowCDKey \"\"\n").unwrap();
         assert_eq!(log.read(), [Step::Asks]);
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

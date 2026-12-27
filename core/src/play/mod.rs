@@ -11,6 +11,8 @@ mod stop;
 use crate::emulators::host::name_of;
 use crate::library::stores::registry::{self, Hive};
 use crate::model::*;
+#[cfg(target_os = "linux")]
+pub(crate) use heavy::system_memory;
 pub use heavy::{Crowd, Heavy, close, crowd};
 pub use processes::Process;
 pub use remind::{Reminder, spoken};

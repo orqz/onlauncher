@@ -37,7 +37,7 @@ pub fn read(supplies: &Path) -> Option<Charge> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::TempDir;
+    use crate::testing::TempDir;
 
     fn supply(dir: &TempDir, name: &str, words: &[(&str, &str)]) {
         for (file, word) in words {

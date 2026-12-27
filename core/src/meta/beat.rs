@@ -2,6 +2,7 @@
 //!
 //! HowLongToBeat has no public API, so it is only ever linked to.
 use super::*;
+use crate::files::{hash, write_atomic};
 use std::time::Instant;
 
 const IGDB: &str = "https://api.igdb.com/v4";
@@ -89,6 +90,7 @@ fn ask_wikidata() -> Result<Vec<u8>, String> {
     if is_fresh(&failure, WIKIDATA_PAUSE) {
         return Err("Wikidata is not answering right now.".into());
     }
+    store::may_ask()?;
     let query = "SELECT DISTINCT ?steam ?page WHERE { ?game wdt:P1733 ?steam; wdt:P2816 ?page }";
     let request = agent().get(format!("{WIKIDATA}?query={}", encode(query))).header("Accept", "text/csv");
     let pages = receive(request.call(), JSON_LIMIT).and_then(|csv| {
@@ -365,8 +367,8 @@ fn quoted(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::game;
     use super::*;
+    use crate::testing::titled;
     use serde_json::json;
 
     fn entry(id: u64, name: &str, released: i64, platforms: &[&str]) -> Value {
@@ -377,7 +379,7 @@ mod tests {
 
     #[test]
     fn asks_for_keys_when_none_are_set() {
-        let portal = game("Portal 2", Source::Steam, "PC", Some(620));
+        let portal = titled("Portal 2", Source::Steam, "PC", Some(620));
         let mut config = Config::default();
         assert!(!beat_ready(&config));
         assert_eq!(beat_times(&portal, &config), Err(BEAT_SETUP.into()));
@@ -417,7 +419,7 @@ mod tests {
             entry(3, "Lamp Quest 2", 1_170_000_000, &["PlayStation 2"]),
             {"id": "bad", "platforms": 4},
         ]);
-        let pick = |title, source, platform| pick_by_title(&game(title, source, platform, None), &raw).map(|f| f.id);
+        let pick = |title, source, platform| pick_by_title(&titled(title, source, platform, None), &raw).map(|f| f.id);
         let emulated = Source::Emulated;
         assert_eq!(pick("Lamp Quest (USA)", emulated, "PlayStation 2"), Some(1));
         assert_eq!(pick("Lamp Quest", Source::Epic, "PC"), Some(2));
@@ -427,11 +429,11 @@ mod tests {
 
         // Two equally good answers are no answer.
         let twins = json!([entry(1, "Lamp", 0, &["Linux"]), entry(2, "Lamp", 0, &["Mac"])]);
-        let lamp = game("Lamp", Source::Local, "PC", None);
+        let lamp = titled("Lamp", Source::Local, "PC", None);
         assert_eq!(pick_by_title(&lamp, &twins), None);
         // Too late for the console, whatever the platform list says.
         let late = json!([entry(1, "Lamp", 1_600_000_000, &["PlayStation 2"])]);
-        let lamp = game("Lamp", emulated, "PlayStation 2", None);
+        let lamp = titled("Lamp", emulated, "PlayStation 2", None);
         assert_eq!(pick_by_title(&lamp, &late), None);
     }
 
@@ -497,22 +499,5 @@ mod tests {
         assert!(parse_token(&json!({"access_token": "a b", "expires_in": 9}), 1).is_none());
         assert!(parse_token(&json!({"message": "no"}), 1).is_none());
         assert_eq!(quoted("A \"B\"\\; C\n"), "A B; C ");
-    }
-
-    #[test]
-    #[ignore = "uses the network, the real cache and the user's own keys if set"]
-    fn live() {
-        let config = Config::load();
-        for (title, source, platform, id) in [
-            ("Hollow Knight", Source::Steam, "PC", Some(367520)),
-            ("Portal 2", Source::Steam, "PC", Some(620)),
-            ("Terraria", Source::Steam, "PC", Some(105600)),
-            ("Celeste", Source::Epic, "PC", None),
-            ("God of War (USA)", Source::Emulated, "PlayStation 2", None),
-        ] {
-            let game = game(title, source, platform, id);
-            println!("{title}: {}", beat_link(&game));
-            println!("  {:?}", beat_times(&game, &config));
-        }
     }
 }

@@ -189,19 +189,11 @@ pub mod tests {
             _ => LaunchTarget::Uri(String::new()),
         };
         Game {
-            id: "one".into(),
-            title: title.into(),
-            source,
             platform: if source == Source::Emulated { "PlayStation 2" } else { "PC" }.into(),
-            launch,
             install_dir: Some("/home/nobody/secret".into()),
             steam_appid: (source == Source::Steam).then_some(7),
             cover: Some("/home/nobody/secret/cover.png".into()),
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
+            ..Game::new("one", title, source, launch)
         }
     }
 

@@ -10,13 +10,13 @@
 //! - GamerPower (<https://www.gamerpower.com/api-read>) lists giveaways, for a visible link back.
 //! - The European Central Bank's daily rates, to give a dollar price as "about" so many euros. The
 //!   bank must be named as the source, and that the amount was worked out from its rate.
+//! - AllKeyShop (<https://www.allkeyshop.com/blog/>) compares key shops. See [`shops`] for how it may be used.
 //!
 //! With a free key of the user's own:
 //! - IsThereAnyDeal knows local prices, the lowest ever, and bundles.
 //! - GG.deals knows the best price on key sites. It must be named as the source.
 //!
-//! Only linked to: Humble Bundle, whose terms rule out reading its pages by program, and the key
-//! sites themselves, which have no open prices. GOG's catalogue is left out because its user
+//! Only linked to: Humble Bundle, whose terms rule out reading its pages by program. GOG's catalogue is left out because its user
 //! agreement is quoted as ruling out programs that use its services; its American prices come
 //! from CheapShark.
 //!
@@ -36,19 +36,24 @@ mod pick;
 mod rates;
 mod sales;
 mod seen;
+mod shark;
+pub mod shops;
 mod steam;
 mod watch;
 mod wish;
 
-pub use find::{Found, Prices, feed, pictures, places, prices_of, search};
+pub use super::Link;
+pub use find::{Found, Prices, feed, offers, pictures, places, prices_of, search};
 pub use free::{Gift, gifts, weekends};
 pub use itad::{Bundle, Tier, check as check_itad, ready as itad_ready};
-pub use judge::{Advice, Known, Lowest, Mark, Set, Verdict, hours_per_unit, mark, sets_with};
-pub use keys::{KEY_SITES_NOTE, KeySites, Link, bundle_pages, check as check_gg_deals, ready as key_sites_ready};
+pub use judge::{Advice, Known, Lowest, Mark, Set, Verdict, mark, sets_with};
+pub use keys::{KEY_SITES_NOTE, KeySites, bundle_pages, check as check_gg_deals, ready as key_sites_ready};
 pub use pick::{Context, Filter, GENRES, Mine, Order, Row, Taste, arrange, more_for, rows, surprise, taste};
 pub use rates::{Rates, rates};
 pub use sales::{Sale, next_sale, running};
 pub use seen::{History, Point, histories};
+use shark::{compared, parse_deal, parse_offers, stores};
+pub use shops::{Shops, shops_of};
 pub use steam::{Answer, Choice, Item, Price, ask};
 pub(super) use steam::{currency, parse_price};
 pub use watch::{Notice, check};
@@ -188,11 +193,12 @@ impl Seller {
             &["kinguin", "g2a", "g2acom", "eneba", "cdkeys", "cdkeyscom", "loaded", "gamivo", "k4g"];
         let key = match_key(store);
         let one_of = |names: &[&str]| names.contains(&key.as_str());
-        match () {
-            () if one_of(STORES) => Some(Seller::Store),
-            () if one_of(KEY_SELLERS) => Some(Seller::KeySeller),
-            () if one_of(KEY_SITES) => Some(Seller::KeySite),
-            () => None,
+        if one_of(STORES) {
+            Some(Seller::Store)
+        } else if one_of(KEY_SELLERS) {
+            Some(Seller::KeySeller)
+        } else {
+            one_of(KEY_SITES).then_some(Seller::KeySite)
         }
     }
 
@@ -327,7 +333,7 @@ mod tests {
 
     #[test]
     fn a_broken_file_is_kept() {
-        let dir = crate::emulators::host::TempDir::new("deals-own");
+        let dir = crate::testing::TempDir::new("deals-own");
         let path = dir.file("wishes.json", b"{ nonsense");
         assert_eq!(saved::load::<Wishes>(&path, None).list.len(), 0);
         assert_eq!(fs::read(dir.0.join("wishes.broken-1.json")).unwrap(), b"{ nonsense");
@@ -335,7 +341,7 @@ mod tests {
 
     #[test]
     fn a_broken_wishlist_goes_back_one_change() {
-        let dir = crate::emulators::host::TempDir::new("deals-back");
+        let dir = crate::testing::TempDir::new("deals-back");
         let path = dir.0.join("wishes.json");
         let mut wishes = Wishes::default();
         for title in ["Quail Quest", "Cake"] {
@@ -346,61 +352,5 @@ mod tests {
         fs::write(&path, "{ nonsense").unwrap();
         let back: Wishes = saved::load(&path, None);
         assert_eq!(back.list.iter().map(|wish| &*wish.title).collect::<Vec<_>>(), ["Quail Quest"]);
-    }
-
-    /// Prints what real answers turn into. Its cache is in the temporary folder, like in every test.
-    #[test]
-    #[ignore = "uses the network"]
-    fn live() {
-        let config = Config { country: Some("PT".into()), ..Config::default() };
-        for found in search("hades", "PT").unwrap().iter().take(6) {
-            let local = found.local.as_ref().map(Deal::share);
-            let abroad = found.abroad.first().map(|deal| (deal.share(), deal.about.as_ref().map(Money::to_string)));
-            println!("{} | {local:?} | {abroad:?} | picture {}", found.title, found.image.is_some());
-        }
-        for (title, id) in [("Hades", 1145360), ("Portal 2", 620), ("The Witcher 3: Wild Hunt", 292030)] {
-            let prices = prices_of(title, Some(id), &config).unwrap();
-            println!("== {title}: {:?} {:?}", prices.advice, prices.mark);
-            for deal in &prices.offers {
-                println!(
-                    "  {} | about {:?} | {:?}",
-                    deal.share(),
-                    deal.about.as_ref().map(Money::to_string),
-                    Seller::of(&deal.store)
-                );
-            }
-            println!("  {:?}", prices.lowest.iter().map(Lowest::words).collect::<Vec<_>>());
-            println!(
-                "  {:?} {:?} {:?}",
-                prices.problem,
-                prices.rates_note,
-                prices.choices.iter().map(|c| &c.title).collect::<Vec<_>>()
-            );
-            let item = ask(&[id], "PT", HOUR).items.remove(&id).unwrap();
-            for set in judge::sets(&item, &BTreeSet::new(), "PT").unwrap() {
-                println!("  {} {} {}", set.title, set.price, set.words());
-            }
-        }
-        let (deals, problem) = feed("PT").unwrap();
-        println!("== {} deals, {problem:?}", deals.len());
-        for row in rows(&deals, &Context { now: now(), ..Context::default() }) {
-            let titles: Vec<_> =
-                row.deals.iter().take(5).map(|&at| format!("{} {}", deals[at].title, deals[at].now())).collect();
-            println!("  {} ({}): {titles:?}", row.title, row.deals.len());
-        }
-        let (gifts, problem) = gifts("PT").unwrap();
-        println!("== {} gifts, {problem:?}", gifts.len());
-        for gift in gifts.iter().take(8) {
-            println!(
-                "  {} | {} | {:?} | {:?} | picture {} | {}",
-                gift.title,
-                gift.store,
-                gift.starts.map(day),
-                gift.until(),
-                gift.image.is_some(),
-                gift.url
-            );
-        }
-        println!("== first look: {:?}, second: {:?}", check(&config), check(&config));
     }
 }

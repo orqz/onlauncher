@@ -1,5 +1,5 @@
 //! The on-screen keyboard: which keys it has, and what each press does to the text. No drawing here.
-use std::process::Command;
+use crate::desk::run;
 
 pub const COLUMNS: usize = 11;
 pub const ROWS: usize = 5;
@@ -33,7 +33,7 @@ impl Layout {
         if cfg!(any(test, feature = "throwaway-home")) || !cfg!(target_os = "linux") {
             return Layout::default();
         }
-        let answer = Command::new("localectl").arg("status").output().map(|out| out.stdout).unwrap_or_default();
+        let answer = run("localectl", &["status"]).unwrap_or_default();
         Self::of(layouts(&String::from_utf8_lossy(&answer)))
     }
 

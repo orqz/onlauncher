@@ -6,10 +6,7 @@ use crate::{
 };
 use onlauncher_core::{
     history::History,
-    library::{
-        self,
-        owned::{self, OwnedGame},
-    },
+    library::{self, owned},
 };
 
 #[derive(Default)]
@@ -53,7 +50,7 @@ impl App {
     pub fn receive_owned(&mut self, owned: owned::Owned, number: u64) {
         if number == self.stores.asked {
             self.stores.problem = owned.problem;
-            self.fill(None, Some(owned.games.into_iter().map(|owned| owned.game).collect()));
+            self.fill(None, Some(owned.games));
         }
     }
 
@@ -69,7 +66,7 @@ impl App {
         self.cue = Some(Cue::Choose);
         self.stores.installing = true;
         self.say(format!("Opening {} to install {}", game.source.label(), crate::words::name(&game.title)));
-        worker.run(move || Msg::Installing(owned::install(&OwnedGame { game })));
+        worker.run(move || Msg::Installing(owned::install(&game)));
     }
 
     /// What there is to say about Steam below all games. It leads to the settings.

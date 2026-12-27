@@ -145,10 +145,12 @@ impl Page {
         if line.is_empty() {
             return;
         }
-        self.lines.push(match () {
-            _ if self.heading || bold && !self.item => Line::Heading(line),
-            _ if self.item => Line::Item(line),
-            _ => Line::Text(line),
+        self.lines.push(if self.heading || bold && !self.item {
+            Line::Heading(line)
+        } else if self.item {
+            Line::Item(line)
+        } else {
+            Line::Text(line)
         });
     }
 

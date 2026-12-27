@@ -76,6 +76,7 @@ fn main() {
     let config = onlauncher_core::Config::load();
     onlauncher_core::overlay::tidy();
     onlauncher_core::typing::tidy(false);
+    std::thread::spawn(onlauncher_core::autostart::repair);
     let mut app = App::new();
     let mut plugins = DefaultPlugins
         .set(WindowPlugin {

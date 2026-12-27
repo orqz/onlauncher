@@ -1,5 +1,5 @@
 //! Games that Linux knows as programs: from packages, from Flathub, and Roblox through Sober.
-use super::{env_dir, home, pc_game};
+use super::{env_dir, home};
 use crate::emulators::host::{Host, name_of};
 use crate::emulators::programs;
 use crate::library::local::{Shortcut, desktop_value};
@@ -124,7 +124,7 @@ fn game(name: &str, text: &str, host: &Host) -> Option<Game> {
     let source = if sober { Source::Roblox } else { Source::Local };
     let title = if sober { "Roblox".into() } else { shortcut.name };
     let launch = LaunchTarget::Exe { path: shortcut.program, args: without_files(shortcut.args) };
-    let mut game = pc_game(format!("app:{name}"), title, source, launch);
+    let mut game = Game::new(format!("app:{name}"), title, source, launch);
     game.install_dir = shortcut.dir;
     Some(game)
 }
@@ -163,7 +163,8 @@ fn without_files(args: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::{TempDir, test_host};
+    use crate::emulators::host::test_host;
+    use crate::testing::TempDir;
 
     #[test]
     fn finds_games_and_nothing_else() {

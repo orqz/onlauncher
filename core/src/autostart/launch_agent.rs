@@ -35,7 +35,7 @@ mod agent {
     }
 
     pub fn write(program: &str) -> io::Result<()> {
-        super::super::write_file(&file()?, &super::plist(program))
+        crate::files::write_atomic(&file()?, super::plist(program).as_bytes())
     }
 
     pub fn remove() -> io::Result<()> {

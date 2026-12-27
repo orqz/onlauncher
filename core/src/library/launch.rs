@@ -72,15 +72,13 @@ pub fn open_folder(folder: &Path) -> Result<(), String> {
         return Err(missing(&folder));
     }
     let host = Host::current();
-    let program = match host.os {
-        Os::Linux => host.which("xdg-open").ok_or("xdg-open is missing; install xdg-utils.")?,
-        Os::Mac => "/usr/bin/open".into(),
-        Os::Windows => "explorer.exe".into(),
-    };
-    // Explorer does not understand the form that resolved paths have on Windows.
     let folder = folder.to_string_lossy();
-    let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder).to_owned();
-    open(Invocation { program, args: vec![folder.into()], dir: None })
+    if host.os == Os::Windows {
+        // Explorer does not understand the form that resolved paths have on Windows.
+        let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder);
+        return open(Invocation { program: "explorer.exe".into(), args: vec![folder.into()], dir: None });
+    }
+    open(opener(&folder, &host)?)
 }
 
 /// Opens a store's page or dialog. Unlike [`launch`], this starts no game.
@@ -142,12 +140,10 @@ fn is_plain(address: &str) -> bool {
     address.chars().all(|c| c.is_ascii_graphic() && !"\"'`<>\\^{}|".contains(c))
 }
 
-/// Hands an address to the system without a shell in between.
+/// Hands an address, or a folder except on Windows, to the system without a shell in between.
 fn opener(address: &str, host: &Host) -> Result<Invocation, String> {
     let (program, first) = match host.os {
-        Os::Linux => {
-            (host.which("xdg-open").ok_or("xdg-open is missing, so links cannot be opened; install xdg-utils.")?, None)
-        }
+        Os::Linux => (host.which("xdg-open").ok_or("xdg-open is missing; install xdg-utils.")?, None),
         Os::Mac => ("/usr/bin/open".into(), None),
         Os::Windows => (PathBuf::from("rundll32.exe"), Some("url.dll,FileProtocolHandler")),
     };
@@ -236,24 +232,11 @@ fn explain(error: &std::io::Error, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulators::host::{TempDir, test_host};
+    use crate::emulators::host::test_host;
+    use crate::testing::TempDir;
 
     fn game(launch: LaunchTarget) -> Game {
-        Game {
-            id: "x".into(),
-            title: "Cake".into(),
-            source: Source::Local,
-            platform: "PC".into(),
-            launch,
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        }
+        Game::new("x", "Cake", Source::Local, launch)
     }
 
     fn command(launch: LaunchTarget, host: &Host) -> Result<Invocation, String> {

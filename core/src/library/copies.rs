@@ -272,7 +272,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::tests::game;
+    use crate::testing::game;
 
     fn copy(id: &str, title: &str, source: Source, minutes: u32) -> Game {
         Game { title: title.into(), source, playtime: Some(minutes), last_played: Some(minutes.into()), ..game(id) }
