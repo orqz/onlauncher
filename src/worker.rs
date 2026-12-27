@@ -46,6 +46,8 @@ pub enum Msg {
     Folder(PathBuf, Option<Vec<Entry>>),
     Settings(News),
     Quick(crate::quick::News),
+    /// Where the letters are on the keyboard of this PC.
+    Layout(onlauncher_core::letters::Layout),
     /// A game, and what is needed to follow it.
     Launched(Game, Result<Box<Session>, String>),
     /// The art of a Steam game that a friend plays.

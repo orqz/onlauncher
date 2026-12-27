@@ -1,5 +1,7 @@
 //! Follows a game from pressing Play until it closes.
 mod heavy;
+#[cfg(target_os = "linux")]
+mod popup;
 mod processes;
 mod remind;
 mod stop;
@@ -13,6 +15,8 @@ pub use remind::Reminder;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Child;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 pub use stop::{PATIENCE, Stopper};
 
@@ -37,6 +41,8 @@ pub enum Stage {
     Starting,
     /// The same, and it is taking long.
     Slow,
+    /// The store waits for an answer from the user.
+    Asking,
     Running,
     /// Over, after running this long.
     Ended(Duration),
@@ -309,16 +315,27 @@ pub struct Session {
     list: processes::List,
     stopper: Stopper,
     note: Option<String>,
+    asks: Arc<AtomicBool>,
 }
 
-/// What was running before the game, to tell the two apart.
-pub(crate) struct Before(processes::List, Vec<Process>);
+/// What was running before the game, to tell the two apart, and whether its store asks something.
+pub(crate) struct Before(processes::List, Vec<Process>, Arc<AtomicBool>);
 
 impl Before {
-    pub fn now() -> Self {
+    /// Call this right before starting `game`.
+    pub fn now(game: &Game) -> Self {
         let mut list = processes::List::default();
         let running = list.read();
-        Self(list, running)
+        let asks = Arc::new(AtomicBool::new(false));
+        #[cfg(target_os = "linux")]
+        if let LaunchTarget::Uri(uri) = &game.launch
+            && let Some(id) = steam_id(uri)
+        {
+            popup::keep_away(id, asks.clone());
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = game;
+        Self(list, running, asks)
     }
 }
 
@@ -334,6 +351,23 @@ impl Session {
             child: Some(child),
             begun: Instant::now(),
             list: before.0,
+            asks: before.2,
+        }
+    }
+
+    /// Nothing was started, so nothing will be seen of it or closed.
+    pub(crate) fn pretend() -> Self {
+        let signs = Signs::default();
+        let watch = Watch::new(signs.clone(), &[]);
+        Self {
+            steam: None,
+            stopper: Stopper::new(signs, watch.before.clone()),
+            note: None,
+            watch,
+            child: None,
+            begun: Instant::now(),
+            list: processes::List::default(),
+            asks: Arc::default(),
         }
     }
 
@@ -370,7 +404,10 @@ impl Session {
         let known = alive && self.watch.signs.child.is_some() || self.steam.is_some_and(steam_says_running);
         let processes = if self.watch.signs.any() { self.list.read() } else { Vec::new() };
         self.stopper.see(&processes);
-        self.watch.look(now, known, &processes)
+        match self.watch.look(now, known, &processes) {
+            Stage::Starting | Stage::Slow if self.asks.load(Ordering::Relaxed) => Stage::Asking,
+            stage => stage,
+        }
     }
 
     /// Quick while the user is waiting, also for the end of a game that seems to be gone. In

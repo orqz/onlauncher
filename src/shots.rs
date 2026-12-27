@@ -10,10 +10,11 @@
 //! `friends:none`, `friends:loading` and `friends:trouble` show the other states, `sorry:words` keeps the friends and
 //! says what is wrong, `plays:Theo:Megabonk` starts a game, `away:Theo` and `gone:Theo` change where somebody is.
 //! `hours` and `needs` make up how long the selected game takes and what is missing to play it.
+//! `write:words` opens the keyboard on screen with these words.
 //! `mouse:x:y` moves the mouse to a pixel, `press` and `release` are its left button.
 //! `trailer` plays the one of the open page, silently and never in a browser. `trailer:broken` acts as if it failed.
 //! `type:abc` also types into the open field. `pretend:works`, `refused`, `offline` or `startup` shows settings that
-//! would need a real key or change this computer.
+//! would need a real key or change this computer. `pretend:discord` and `discord-closed` show the rows about Discord.
 //! `played` makes up what was played lately, with ratings, notes and shelves, and `played:new` only one evening.
 //! `you` opens those hours, `filter:3` changes to a shelf, and `day:4` lists the games of a day.
 //! `achieved:240:/dir` makes up so many achievements with the pictures in a folder. `achieved:private`, `offline`,
@@ -26,6 +27,7 @@ use crate::{
     friends::{Friend, Friends, Playing, Status},
     state::{Action, App, Spot, Strip, Tab},
     worker::{Beat, Msg, Worker},
+    writing::Blank,
 };
 use bevy::{
     input::{
@@ -247,6 +249,11 @@ fn step(
             return app.receive(Msg::Owned(owned, number));
         }
         "type" => return app.typed(value),
+        // A made-up field, with what is in it.
+        "write" => {
+            let blank = Blank { text: value.into(), ..Blank::new("Your note") };
+            return app.write_text(blank, |app, text| app.say(text));
+        }
         "mouse" => {
             let Some(window) = window else { return };
             let (x, y) = value.split_once(':').unwrap_or((value, "0"));

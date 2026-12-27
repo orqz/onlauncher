@@ -28,7 +28,7 @@ onlauncher-core = { path = "core", features = ["throwaway-home"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_SystemInformation"] }
 
 [profile.dev]
 opt-level = 1

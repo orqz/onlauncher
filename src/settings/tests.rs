@@ -2,7 +2,8 @@
 use super::*;
 
 fn settings(section: Section) -> App {
-    let mut app = App { config: default(), tab: Tab::Settings, ..default() };
+    // With a real keyboard, which types into the fields.
+    let mut app = App { config: default(), tab: Tab::Settings, gamepad: false, ..default() };
     app.settings.section = section;
     app
 }
@@ -129,6 +130,21 @@ fn a_key_is_asked_for_one_value_at_a_time() {
 }
 
 #[test]
+fn a_controller_gets_the_keyboard_on_screen() {
+    let mut app = settings(Section::Connections);
+    app.gamepad = true;
+    go(&mut app, &[Action::Right, Action::Accept, Action::Accept]);
+    assert!(app.writing.as_ref().is_some_and(|writing| writing.keys && writing.typist.secret));
+    // Starts on the h.
+    go(&mut app, &[Action::Accept, Action::Play]);
+    let field = app.settings.field.as_ref().unwrap();
+    assert_eq!((field.text.as_str(), field.stop), ("h", Stop::Done));
+    // Leaving changes nothing.
+    go(&mut app, &[Action::Up, Action::Accept, Action::Accept, Action::Back]);
+    assert!(app.writing.is_none() && app.settings.field.as_ref().is_some_and(|field| field.text == "h"));
+}
+
+#[test]
 fn an_answer_about_an_older_key_is_ignored() {
     let mut app = settings(Section::Connections);
     app.settings.item = Some(BEAT);
@@ -191,4 +207,70 @@ fn comfort_changes_at_once() {
     go(&mut app, &[Action::Right, Action::Right]);
     assert_eq!(app.config.comfort.clock, Clock::Hours24);
     assert!(app.settings.unsaved.is_some() && app.settings.inside);
+}
+
+fn with_discord() -> App {
+    let mut app = settings(Section::Connections);
+    // Tests have no way to a real Discord.
+    app.config.discord_app_id = Some("1".into());
+    app.look_at_discord();
+    app
+}
+
+#[test]
+fn nobody_hears_of_discord_without_an_application() {
+    let mut app = settings(Section::Connections);
+    app.look_at_discord();
+    if !friends::discord_ready(&app.config) {
+        assert_eq!(app.settings.items(), [STEAM, BEAT]);
+        assert!(app.question().is_none());
+    }
+    let app = with_discord();
+    assert_eq!(app.settings.items()[..3], [STEAM, BEAT, Item::Discord]);
+    assert_eq!(app.settings.control(&app.config, Item::Discord), Control::Switch(true));
+    assert_eq!(app.settings.control(&app.config, Item::Browsing), Control::Switch(false));
+}
+
+#[test]
+fn what_friends_see_can_be_changed() {
+    let mut app = with_discord();
+    go(&mut app, &[Action::Right, Action::Down, Action::Down, Action::Down, Action::Right, Action::Accept]);
+    assert_eq!((app.settings.item(), app.config.discord.stores), (Item::Stores, Showing::Nothing));
+    go(&mut app, &[Action::Down, Action::Left, Action::Down, Action::Right, Action::Down, Action::Accept]);
+    let discord = &app.config.discord;
+    assert_eq!((discord.emulated, discord.private, discord.browsing), (Showing::Nothing, Private::Neutral, true));
+    // Without the switch the rest does not matter.
+    go(&mut app, &[Action::Set(Spot::Row(Item::Discord))]);
+    assert!(!app.config.discord.on && app.settings.items().last() == Some(&Item::Discord));
+    go(&mut app, &[Action::Accept]);
+    assert!(app.config.discord.on && app.settings.jobs == [Job::Discord] && app.settings.unsaved.is_some());
+}
+
+#[test]
+fn one_game_can_be_different() {
+    let mut app = with_discord();
+    let game = ("steam:1".to_owned(), "Crab".to_owned());
+    app.settings.sight = Some(Sight { on: true, game: Some(game) });
+    (app.settings.inside, app.settings.item) = (true, Some(Item::ThisGame));
+    go(&mut app, &[Action::Left]);
+    assert_eq!(app.config.discord.games.get("steam:1"), Some(&Showing::Nothing));
+    assert_eq!(app.settings.control(&app.config, Item::ThisGame), Control::List("Nothing".into()));
+    go(&mut app, &[Action::Right]);
+    assert!(app.config.discord.games.is_empty());
+}
+
+#[test]
+fn an_answer_about_older_settings_is_ignored() {
+    let mut app = with_discord();
+    app.settings.asking = Some(("steam:1".into(), app.config.discord.clone(), default()));
+    app.settings.questions = 2;
+    app.hear(News::Seen(1, Some(friends::Shown::browsing())));
+    assert_eq!(app.settings.seen("steam:1"), None);
+    app.hear(News::Seen(2, None));
+    assert_eq!((app.settings.seen("steam:1"), app.settings.seen("steam:2")), (Some(&None), None));
+}
+
+#[test]
+fn long_titles_get_short() {
+    assert_eq!((short("Crab", 4).as_str(), short("Crab Cakes", 6).as_str()), ("Crab", "Crab…"));
 }

@@ -354,9 +354,11 @@ fn saved(window: &Window, cursor: &CursorOptions, monitor: Option<&OnMonitor>) -
 fn tell(game: &Game, app: &mut App) {
     let title = &game.title;
     match game.stage {
-        Stage::Starting => {}
+        // Also after a question was answered.
+        Stage::Starting => app.quiet(),
         Stage::Running => app.quiet(),
         Stage::Slow => app.hold(format!("Still waiting for {title}. Its store may be updating it or asking something")),
+        Stage::Asking => app.hold(format!("Steam wants to know something before {title} can start")),
         Stage::Ended(ran) if ran < TOO_SHORT => app.fail(format!("{title} closed right after it started")),
         Stage::Ended(_) => app.quiet(),
         Stage::Missing => app.fail(format!("{title} did not start")),

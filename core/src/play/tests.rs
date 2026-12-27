@@ -255,9 +255,9 @@ fn follows_a_real_program_to_its_heir() {
     let mut command = Command::new("sh");
     command.args(["-c", "sleep 0.7 & exit 0"]);
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let before = Before::now();
-    let launch = LaunchTarget::Exe { path: "sh".into(), args: vec![] };
-    let mut session = Session::new(&game(Source::Local, launch, None), command.spawn().unwrap(), before, None);
+    let game = game(Source::Local, LaunchTarget::Exe { path: "sh".into(), args: vec![] }, None);
+    let before = Before::now(&game);
+    let mut session = Session::new(&game, command.spawn().unwrap(), before, None);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(session.look(), Stage::Running);
     let seen = session.watch.seen.unwrap().1;

@@ -8,8 +8,6 @@ mod icons;
 mod paint;
 mod picture;
 mod plate;
-// The first screens to use it are on their way.
-#[allow(dead_code)]
 pub mod prompt;
 mod stars;
 

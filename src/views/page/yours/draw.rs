@@ -272,12 +272,7 @@ fn build(
     let new: Vec<_> = missing.by_ref().take(AT_ONCE).collect();
     let done = missing.next().is_none();
     for wanted in new {
-        let own =
-            matches!(wanted.item, Item::Stars(_) | Item::Score | Item::Note { .. } | Item::Heading("Your rating", _))
-                || wanted.item == Item::Remark("Not rated yet".into())
-                || matches!(wanted.item, Item::Button(..)) && wanted.spot == Some(Spot::Rating);
-        let set = if own { nodes.yours.own } else { nodes.yours.rest };
-        let (copies, inner) = spawn(&mut parts.commands, set, &wanted, app, pixels);
+        let (copies, inner) = spawn(&mut parts.commands, nodes.yours.part, &wanted, app, pixels);
         pieces.push(Piece { wanted, copies, inner, light: HALF });
     }
     done
@@ -306,7 +301,7 @@ fn fill(piece: &Piece, app: &App, parts: &mut Parts, paints: &mut Query<&mut Pai
         Item::Score => parts.write(piece.inner[0], &(f32::from(app.halves()) / 2.0).to_string()),
         Item::Note { size } => {
             let words = items::note(app, piece.wanted.place.width(), *size);
-            let empty = app.note().is_empty() && !app.noting();
+            let empty = app.note().is_empty();
             for (inner, color) in piece.inner.iter().zip([theme::WHITE, theme::DARK]) {
                 parts.write(*inner, &words);
                 if let Ok(mut paint) = paints.get_mut(*inner) {

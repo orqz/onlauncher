@@ -109,7 +109,7 @@ fn rect(left: f32, top: f32, width: f32, height: f32) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{CHIPS, Field, Service};
+    use crate::settings::{CHIPS, Field, Service, Sight};
 
     #[test]
     fn everything_fits_on_every_screen() {
@@ -119,7 +119,9 @@ mod tests {
                 let right = layout.preview.map_or(layout.panel.x + layout.panel.y, |(left, width)| left + width);
                 assert!(right <= screen.0 - INSET - 46.0, "{layout:?}");
                 for section in Section::ALL {
+                    let game = Some(("one".to_owned(), "Crab".to_owned()));
                     let mut settings = Settings::default();
+                    settings.sight = Some(Sight { on: true, game });
                     settings.section = section;
                     let panel = layout.panel(&settings);
                     assert!(panel.min.y >= 100.0 && panel.max.y <= screen.1 - INSET, "{panel:?}");

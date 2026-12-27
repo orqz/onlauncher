@@ -42,7 +42,7 @@ impl Comfort {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Clock {
-    /// As people in this country write it.
+    /// As the system writes it.
     #[default]
     Automatic,
     Hours24,
@@ -50,10 +50,10 @@ pub enum Clock {
 }
 
 impl Clock {
-    /// `country` is two letters, such as "PT". The language says little: many use English far from America.
-    pub fn text(self, hour: u32, minute: u32, country: &str) -> String {
+    /// `system` is whether the system counts to twelve and says AM or PM.
+    pub fn text(self, hour: u32, minute: u32, system: bool) -> String {
         let twelve = match self {
-            Clock::Automatic => matches!(country, "US" | "CA" | "AU" | "NZ" | "PH" | "IN"),
+            Clock::Automatic => system,
             Clock::Hours24 => false,
             Clock::Hours12 => true,
         };
@@ -87,12 +87,11 @@ mod tests {
 
     #[test]
     fn both_clocks() {
-        let at = |clock: Clock, hour, country| clock.text(hour, 5, country);
-        assert_eq!(at(Clock::Automatic, 18, "PT"), "18:05");
-        assert_eq!(at(Clock::Automatic, 18, "US"), "6:05 PM");
-        assert_eq!(at(Clock::Automatic, 18, ""), "18:05");
-        assert_eq!([0, 12].map(|hour| at(Clock::Hours12, hour, "")), ["12:05 AM", "12:05 PM"]);
-        assert_eq!(at(Clock::Hours24, 0, "US"), "00:05");
+        let at = |clock: Clock, hour, system| clock.text(hour, 5, system);
+        assert_eq!(at(Clock::Automatic, 18, false), "18:05");
+        assert_eq!(at(Clock::Automatic, 18, true), "6:05 PM");
+        assert_eq!([0, 12].map(|hour| at(Clock::Hours12, hour, false)), ["12:05 AM", "12:05 PM"]);
+        assert_eq!(at(Clock::Hours24, 0, true), "00:05");
     }
 
     #[test]

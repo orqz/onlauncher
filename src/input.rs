@@ -422,7 +422,11 @@ pub fn read(
     }
 
     // Screens with free scrolling read `Scroll` themselves. On the others the wheel goes from item to item.
+    if app.covered() {
+        scroll.delta = Vec2::ZERO;
+    }
     let wheel = match Screen::of(&app) {
+        _ if app.covered() => None,
         Screen::Library | Screen::Front | Screen::Settings | Screen::Add => Some((Action::Up, Action::Down)),
         Screen::Page if app.trailer.is_some() || app.listing() => None,
         Screen::Page if app.viewing => Some((Action::Left, Action::Right)),
@@ -441,7 +445,7 @@ pub fn read(
     }
     app.lean = match held.direction {
         // In the menu a direction changes screens, one press at a time.
-        _ if app.menu || app.launching => Vec2::ZERO,
+        _ if app.menu || app.launching || app.covered() => Vec2::ZERO,
         Some(Action::Left) => Vec2::new(-held.part, 0.0),
         Some(Action::Right) => Vec2::new(held.part, 0.0),
         Some(Action::Up) => Vec2::new(0.0, -held.part),

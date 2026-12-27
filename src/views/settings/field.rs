@@ -29,7 +29,6 @@ pub struct Problem;
 fn name(service: Service) -> &'static str {
     match service {
         Service::Steam => "Steam friends",
-        Service::Discord => "Discord",
         Service::Beat => "How long to beat",
     }
 }

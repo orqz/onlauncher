@@ -20,10 +20,18 @@ fn off_without_an_application_or_the_switch() {
 }
 
 #[test]
+fn games_hidden_in_the_library_are_hidden_here() {
+    let mut config = Config::default();
+    config.discord.games.insert("one".into(), Showing::Everything);
+    config.library.hidden.insert("one".into());
+    assert_eq!(discord_preview(&config, &game(Source::Steam, "Crab")), None);
+}
+
+#[test]
 fn old_settings_keep_loading() {
     let config: Config =
         serde_json::from_str(r#"{ "discord_app_id": "1", "discord": { "stores": "Title" } }"#).unwrap();
-    assert!(!config.discord.on && config.discord.stores == crate::model::Showing::Title);
+    assert!(config.discord.on && config.discord.stores == crate::model::Showing::Title);
     assert_eq!(serde_json::from_str::<Config>("{}").unwrap().discord, Discord::default());
 }
 
@@ -127,6 +135,7 @@ mod pretend {
         assert!(second["assets"].is_object());
         refuse(&mut client);
         let third = hear(&mut client);
+        assert!(third["status_display_type"].is_number());
         assert!(third["assets"].is_null() && third["buttons"].is_null());
         answer(&mut client, &third);
         // What did not work is not tried again.

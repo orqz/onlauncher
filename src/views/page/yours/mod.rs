@@ -1,13 +1,12 @@
 //! The third part of the page: achievements, the user's rating and note, and when the game was played.
 //!
-//! `items.rs` says what belongs on it at the moment, `draw.rs` keeps the screen like that, `list.rs` has all
-//! achievements and `letters.rs` the keys to write a note with.
+//! `items.rs` says what belongs on it at the moment, `draw.rs` keeps the screen like that, and `list.rs`
+//! has all achievements.
 //!
 //! Everything is on one of three heights: glass and light words below the white plate, pictures above it, and dark
 //! copies of the words that show only where the plate is.
 mod draw;
 mod items;
-mod letters;
 mod list;
 mod place;
 mod words;
@@ -38,7 +37,7 @@ const PAGE: f32 = 820.0;
 const RISE: f32 = 70.0;
 
 pub fn systems() -> ScheduleConfigs<ScheduleSystem> {
-    (travel, draw::update, list::update, list::filters, letters::update).chain()
+    (travel, draw::update, list::update, list::filters).chain()
 }
 
 /// Three layers that move as one.
@@ -57,10 +56,8 @@ impl Set {
 
 #[derive(Clone, Copy)]
 pub struct Layers {
-    /// Achievements and sessions.
-    rest: Set,
-    /// Rating and note, which stay bright while the note is written.
-    own: Set,
+    part: Set,
+    /// All achievements.
     list: Set,
 }
 
@@ -70,18 +67,18 @@ pub fn layers<T>(
     layer: impl Fn(&mut Commands) -> Entity,
     between: impl FnOnce(&mut Commands) -> T,
 ) -> (Layers, T) {
-    let light = [layer(commands), layer(commands), layer(commands)];
+    let light = [layer(commands), layer(commands)];
     let made = between(commands);
-    let above = [layer(commands), layer(commands), layer(commands)];
-    let dark = [layer(commands), layer(commands), layer(commands)];
+    let above = [layer(commands), layer(commands)];
+    let dark = [layer(commands), layer(commands)];
     let set = |at: usize| Set { light: light[at], above: above[at], dark: dark[at] };
-    (Layers { rest: set(0), own: set(1), list: set(2) }, made)
+    (Layers { part: set(0), list: set(1) }, made)
 }
 
 impl Layers {
     /// Shows the dark copies only where the plate is.
     pub fn cover(&self, commands: &mut Commands, plate: Entity) {
-        for set in [self.rest, self.own, self.list] {
+        for set in [self.part, self.list] {
             commands.entity(set.dark).insert(Covered(plate));
         }
     }
@@ -185,7 +182,6 @@ fn travel(
     }
     let listing = motion.open && app.listing();
     motion.list.follow(listing as u8 as f32, Feel::NORMAL, dt);
-    motion.quiet.follow(app.noting() as u8 as f32, Feel::NORMAL, dt);
 
     let deep = motion.deep();
     let list = motion.list.at.clamp(0.0, 1.0);
@@ -194,10 +190,7 @@ fn travel(
     parts.show(nodes.shots, Vec2::new(0.0, motion.lift()), motion.second());
     let at = Vec2::new(0.0, motion.rest());
     let seen = (deep * 1.7 - 0.7).max(0.0) * (1.0 - list * 2.2).max(0.0);
-    for layer in nodes.yours.rest.all() {
-        parts.show(layer, at, seen * (1.0 - 0.75 * motion.quiet.at.clamp(0.0, 1.0)));
-    }
-    for layer in nodes.yours.own.all() {
+    for layer in nodes.yours.part.all() {
         parts.show(layer, at, seen);
     }
     // `list.rs` scrolls these, and shows them.

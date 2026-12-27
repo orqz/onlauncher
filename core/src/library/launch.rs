@@ -19,13 +19,16 @@ const SCHEMES: &[&str] =
 pub fn launch(game: &Game, config: &Config) -> Result<Session, String> {
     let host = Host::current();
     let plan = options::plan(game, config, &host, anticheat::check)?;
+    if crate::desk::is_scripted() && !is_stand_in(&plan.game.program, std::env::current_exe().ok()) {
+        return Ok(Session::pretend());
+    }
     let mut note = plan.note;
     if config.starts.get(&game.id).is_some_and(|options| options.backup)
         && let Err(reason) = saves::back_up(game, config, Reason::Start)
     {
         note = Some(format!("The saves were not backed up. {reason}"));
     }
-    let before = Before::now();
+    let before = Before::now(game);
     let child = start(plan.game, &plan.env)?;
     if let Some(program) = plan.beside {
         match start(program, &plan.env) {
@@ -38,7 +41,7 @@ pub fn launch(game: &Game, config: &Config) -> Result<Session, String> {
 
 /// Opens an https address in the default browser.
 pub fn open_url(url: &str) -> Result<(), String> {
-    start(web_command(url, &Host::current())?, &[]).map(collect)
+    open(web_command(url, &Host::current())?)
 }
 
 /// Opens Steam's own window with the options of a game. Nothing is changed.
@@ -62,19 +65,19 @@ pub fn open_folder(folder: &Path) -> Result<(), String> {
     // Explorer does not understand the form that resolved paths have on Windows.
     let folder = folder.to_string_lossy();
     let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder).to_owned();
-    start(Invocation { program, args: vec![folder.into()], dir: None }, &[]).map(collect)
+    open(Invocation { program, args: vec![folder.into()], dir: None })
 }
 
 /// Opens a store's page or dialog. Unlike [`launch`], this starts no game.
 pub(super) fn open_store(uri: &str, title: &str) -> Result<(), String> {
-    start(store_command(uri, title, &Host::current())?, &[]).map(collect)
+    open(store_command(uri, title, &Host::current())?)
 }
 
 /// Starts a launcher to show something, not a game.
 pub(super) fn start_program(program: &Path, args: Vec<String>) -> Result<(), String> {
     let host = Host::current();
     let made = Invocation::program(&installed(program, &host)?, args.into_iter().map(OsString::from).collect(), &host)?;
-    start(made, &[]).map(collect)
+    open(made)
 }
 
 fn store_command(uri: &str, title: &str, host: &Host) -> Result<Invocation, String> {
@@ -149,6 +152,32 @@ fn installed(path: &Path, host: &Host) -> Result<PathBuf, String> {
 
 fn missing(path: &Path) -> String {
     format!("{} is no longer there; it may have been moved or its drive is not connected.", name_of(path))
+}
+
+/// Whether a script may start this program: only those made for it, in the folder for temporary files or in the one
+/// that onlauncher was built in.
+fn is_stand_in(program: &Path, onlauncher: Option<PathBuf>) -> bool {
+    let Ok(program) = program.canonicalize() else { return false };
+    let built = onlauncher.as_deref().and_then(|path| {
+        let kind = path.parent()?.file_name()?;
+        let folder = path.ancestors().nth(3)?;
+        (["debug", "release"].iter().any(|name| kind == *name) && folder.parent().is_some()).then(|| folder.to_owned())
+    });
+    let folders = [Some(std::env::temp_dir()), built];
+    folders
+        .into_iter()
+        .flatten()
+        .filter_map(|folder| folder.canonicalize().ok())
+        .any(|folder| program.starts_with(folder))
+}
+
+/// Starts something that is no game.
+fn open(invocation: Invocation) -> Result<(), String> {
+    // A script only pretends, as a browser would use the real profile of whoever sits at this PC.
+    if crate::desk::is_scripted() {
+        return Ok(());
+    }
+    start(invocation, &[]).map(collect)
 }
 
 fn start(invocation: Invocation, env: &[(OsString, OsString)]) -> Result<Child, String> {
@@ -237,6 +266,26 @@ mod tests {
         }
         let windows = Host { os: Os::Windows, ..host };
         assert_eq!(web_command("https://example.com", &windows).unwrap().args[0], "url.dll,FileProtocolHandler");
+    }
+
+    #[test]
+    fn scripts_start_only_what_was_made_for_them() {
+        let dir = TempDir::new("stand-in");
+        let program = dir.program("tools/cake");
+        assert!(is_stand_in(&program, None));
+        assert!(!is_stand_in(&dir.0.join("tools/none"), None));
+        // Somewhere else, only what lies next to the build counts.
+        let here = std::env::current_exe().unwrap();
+        let root = here.ancestors().last().unwrap().join("debug/onlauncher");
+        let outside = here.canonicalize().unwrap();
+        if !outside.starts_with(std::env::temp_dir()) {
+            let folder = outside.parent().unwrap();
+            assert!(is_stand_in(&outside, Some(folder.join("target/debug/onlauncher"))));
+            assert!(!is_stand_in(&outside, Some(folder.join("target/other/onlauncher"))));
+            assert!(!is_stand_in(&outside, Some(folder.join("tools/target/debug/onlauncher"))));
+            assert!(!is_stand_in(&outside, Some(root)));
+            assert!(!is_stand_in(&outside, None));
+        }
     }
 
     #[test]

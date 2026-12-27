@@ -95,7 +95,7 @@ pub struct Keys {
 }
 
 /// Left end and width of a key.
-pub fn key(index: usize, room: f32) -> (f32, f32) {
+fn key(index: usize, room: f32) -> (f32, f32) {
     let letters = (grid::KEYS - 2) as f32;
     let pitch = (room - 2.0 * PADDING - SPACE - KEY) / letters;
     let size = pitch.min(KEY);
@@ -137,7 +137,7 @@ pub fn keys(
     let Some([_, plate, dark]) = memory.parts else {
         let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Search) else { return };
         memory.room = layout.room;
-        memory.parts = Some(spawn(&mut commands, screen, Vec2::new(theme::EDGE, KEYS), layout.room, ABOVE));
+        memory.parts = Some(spawn(&mut commands, screen, layout.room));
         (memory.x, memory.width) = (Spring::rest(x), Spring::rest(width));
         (memory.seen, memory.typed) = (Spring::rest(0.0), typed.len());
         return;
@@ -165,10 +165,9 @@ pub fn keys(
     }
 }
 
-/// Writing a note takes the same letters, at another `place` and from another side.
-pub fn spawn(commands: &mut Commands, screen: Entity, place: Vec2, room: f32, from: Vec2) -> [Entity; 3] {
-    let bar = Node { overflow: Overflow::clip(), ..at(place.x, place.y, room, BAR) };
-    let bar = commands.spawn((dark_pill(bar), Flow::arrive(2, from), ZIndex(1), ChildOf(screen))).id();
+fn spawn(commands: &mut Commands, screen: Entity, room: f32) -> [Entity; 3] {
+    let bar = Node { overflow: Overflow::clip(), ..at(theme::EDGE, KEYS, room, BAR) };
+    let bar = commands.spawn((dark_pill(bar), Flow::arrive(2, ABOVE), ZIndex(1), ChildOf(screen))).id();
     let inside = || at(PADDING, PADDING, room - 2.0 * PADDING, KEY);
     let layer = |commands: &mut Commands, parent: Entity, dark: bool| {
         let color = if dark { theme::DARK } else { theme::WHITE.with_alpha(0.8) };

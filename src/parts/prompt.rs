@@ -2,7 +2,7 @@
 use super::{Icon, icon, label};
 use crate::state::App;
 use bevy::prelude::*;
-use onlauncher_core::pad::{Buttons, Place, Sign, sign};
+use onlauncher_core::pad::{self, Buttons, Place, Sign};
 
 /// What to show for the button that does the job of `place`. See `CONTROLS.md`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -16,8 +16,13 @@ impl App {
         if !self.gamepad {
             return Prompt::Key(key(place));
         }
+        self.sign(place)
+    }
+
+    /// The same, also while the mouse is in use.
+    pub fn sign(&self, place: Place) -> Prompt {
         let comfort = &self.config.comfort;
-        Prompt::Sign(sign(Buttons::new(self.brand, comfort.swap, &comfort.buttons).button(place), self.brand))
+        Prompt::Sign(pad::sign(Buttons::new(self.brand, comfort.swap, &comfort.buttons).button(place), self.brand))
     }
 }
 

@@ -77,6 +77,8 @@ pub struct Stage {
     pub list: Vec2,
     /// Over how many units they do.
     pub fade: f32,
+    /// How much of everything on the window has made way for something on top of it, from 0 to 1.
+    pub covered: f32,
     /// How much of a screen with a row of cards at the bottom is here, from 0 to 1.
     pub row: f32,
     pub panes: [Pane; PANES],
@@ -125,6 +127,7 @@ impl Default for Stage {
             veil: Vec2::ZERO,
             list: Vec2::new(-1e6, 1e6),
             fade: 60.0,
+            covered: 0.0,
             row: 0.0,
             panes: default(),
             other: None,
@@ -327,7 +330,8 @@ fn paint(
     let scene = &mut material.scene;
     scene.screen = Vec4::new(screen.x, screen.y, unit, time.elapsed_secs());
     scene.moves = change.travel.extend(closer).extend(dim);
-    let cards = stage.home * (1.0 - stage.friends * 2.0).max(0.0);
+    let there = 1.0 - stage.covered;
+    let cards = stage.home * (1.0 - stage.friends * 2.0).max(0.0) * there;
     scene.shape = Vec4::new(boot.open.at, boot.white, stage.shade * (1.0 - stage.blur), cards);
     scene.row = Vec4::new(stage.row, 0.0, stage.veil.x, stage.veil.y);
     scene.list = Vec4::new(stage.list.x * unit, stage.list.y * unit, stage.fade * unit, stage.friends * stage.home);
@@ -398,7 +402,7 @@ fn paint(
         && let Some(mut material) = materials.get_mut(&glass.row)
     {
         *material = whole.clone();
-        material.scene.shape.w = stage.row;
+        material.scene.shape.w = stage.row * there;
         material.scene.row.y = 1.0;
     }
     for (pane, handle) in stage.panes.iter().zip(&glass.panes) {
@@ -409,7 +413,7 @@ fn paint(
         }
         let Some(mut material) = materials.get_mut(handle) else { continue };
         *material = whole.clone();
-        material.scene.shape.w = pane.seen;
+        material.scene.shape.w = pane.seen * there;
         material.scene.list = Vec4::new(pane.list.x * unit, pane.list.y * unit, pane.fade * unit, whole.scene.list.w);
     }
 }

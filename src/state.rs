@@ -13,6 +13,7 @@ use crate::{
     settings::{self, Settings},
     sound::Cue,
     worker::{Beat, Msg, Worker, catch},
+    writing::Writing,
     you::{self, You},
 };
 use bevy::{
@@ -22,6 +23,7 @@ use bevy::{
 pub use browse::{Browse, Choice, Known};
 use onlauncher_core::{
     history::History,
+    letters::Layout,
     meta::SharpArt,
     pad::{self, Brand},
     play::Session,
@@ -126,6 +128,8 @@ pub enum Action {
     QuickAt(quick::Spot),
     /// Shows all keys.
     Help,
+    /// A key of the keyboard on screen was clicked, by row and column.
+    Letter(usize, usize),
 }
 
 pub enum Row {
@@ -260,6 +264,10 @@ pub struct App {
     pub can_connect: bool,
     pub friends: Panel,
     pub quick: Quick,
+    /// A line of text is being written, over everything else.
+    pub writing: Option<Writing>,
+    /// The keys of the keyboard on screen.
+    pub layout: Layout,
     /// Game id to why it was picked.
     pub tags: HashMap<String, &'static str>,
     pub page_open: bool,
@@ -351,6 +359,8 @@ impl Default for App {
             can_connect: false,
             friends: default(),
             quick: default(),
+            writing: None,
+            layout: default(),
             tags: default(),
             page_open: false,
             strip: Strip::Buttons,
@@ -503,7 +513,7 @@ impl App {
     /// What holding a button does here, if anything. The names are those of an Xbox controller's places.
     pub fn held(&self, place: pad::Place) -> Option<Action> {
         match place {
-            _ if self.launching => None,
+            _ if self.launching || self.writing.is_some() => None,
             pad::Place::SmallLeft => (!self.quick.open).then_some(Action::Quick),
             _ if self.quick.open => None,
             // There it takes the rating back.
@@ -517,18 +527,28 @@ impl App {
 
     /// Going back from here would quit.
     pub fn at_root(&self) -> bool {
-        self.tab == Tab::Library && !self.page_open && !self.friends.open && !self.menu && self.zone == Zone::List
+        !self.covered()
+            && self.tab == Tab::Library
+            && !self.page_open
+            && !self.friends.open
+            && !self.menu
+            && self.zone == Zone::List
+    }
+
+    /// Something lies over the whole screen, which then has to keep still.
+    pub fn covered(&self) -> bool {
+        self.writing.is_some() || self.quick.open
     }
 
     /// Letters are typed rather than doing something.
     pub fn typing(&self) -> bool {
-        self.searching() || self.filling() || self.noting()
+        self.writing.is_some() || !self.quick.open && (self.searching() || self.filling())
     }
 
     pub fn typed(&mut self, text: &str) {
         match () {
+            _ if self.writing.is_some() => self.write_in(text),
             _ if self.filling() => self.fill_in(text),
-            _ if self.noting() => self.add_to_note(text),
             _ => self.spell(text),
         }
     }
@@ -536,8 +556,8 @@ impl App {
     /// Takes back a letter, or everything in a field.
     pub fn erase(&mut self, all: bool) {
         match () {
+            _ if self.writing.is_some() => self.rub_out(all),
             _ if self.filling() => self.wipe(all),
-            _ if self.noting() => self.unnote(all),
             _ => self.unspell(),
         }
     }
@@ -667,6 +687,7 @@ impl App {
             Msg::Folder(path, entries) => self.show_folder(path, entries),
             Msg::Settings(news) => self.hear(news),
             Msg::Quick(news) => return self.hear_quick(news),
+            Msg::Layout(layout) => self.layout = layout,
             Msg::Crashed => return self.crashed(),
             Msg::Launched(_, Err(error)) => {
                 self.playing = None;
@@ -807,6 +828,7 @@ impl App {
                 self.quit = true;
                 return;
             }
+            _ if self.writing.is_some() => return self.act_writing(action),
             _ if self.quick.open => return self.act_quick(action, worker),
             Action::Quick if quick::DRAWN => return self.toggle_quick(),
             Action::Open(tab) => return self.open_tab(tab, worker),

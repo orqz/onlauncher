@@ -67,7 +67,11 @@ pub fn shape(control: Control) -> Control {
 
 /// Words that may take several lines.
 pub fn lines(words: &str, size: f32, color: Color) -> impl Bundle {
-    (text(words, size, 500, Color::NONE), LineHeight::RelativeToFont(1.25), Paint(color))
+    lines_of(words, size, 500, color)
+}
+
+pub fn lines_of(words: &str, size: f32, weight: u16, color: Color) -> impl Bundle {
+    (text(words, size, weight, Color::NONE), LineHeight::RelativeToFont(1.25), Paint(color))
 }
 
 pub fn fill(

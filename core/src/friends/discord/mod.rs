@@ -3,7 +3,7 @@
 //! This talks to the Discord app on this PC the documented way: no sign-in, no token, and nothing about
 //! anyone is read.
 use crate::meta::{self, Listing};
-use crate::model::{Check, Config, Discord, Game};
+use crate::model::{Check, Config, Discord, Game, Showing};
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -18,7 +18,7 @@ use activity::{describe, forms, needs_listing, took_name};
 use pipe::Pipe;
 
 /// The Application ID of onlauncher itself, from <https://discord.com/developers/applications>. It is public.
-/// The application is called "onlauncher" and has the logo as an art asset with the name "logo".
+/// The application is called "onlauncher". Its logo is a matter of its own, see `LOGO` in `activity.rs`.
 /// Nothing is shown on Discord while this is empty.
 const APPLICATION_ID: &str = "";
 
@@ -61,7 +61,7 @@ impl RichPresence {
             again: LOOK_AGAIN,
             gap: UPDATE_GAP,
         };
-        Some(Self::start(id.to_owned(), config.discord.clone(), world))
+        Some(Self::start(id.to_owned(), rules(config), world))
     }
 
     fn start(id: String, settings: Discord, world: World) -> Self {
@@ -97,8 +97,16 @@ pub fn discord_ready(config: &Config) -> bool {
     application_id(config).is_some()
 }
 
+/// What the user wants to be seen. Whoever hides a game here does not want to show it there.
+fn rules(config: &Config) -> Discord {
+    let mut rules = config.discord.clone();
+    rules.games.extend(config.library.hidden.iter().map(|id| (id.clone(), Showing::Nothing)));
+    rules
+}
+
 /// What friends would see of this game, for the settings. Asks the store, so it blocks.
-pub fn discord_preview(settings: &Discord, game: &Game) -> Option<Shown> {
+pub fn discord_preview(config: &Config, game: &Game) -> Option<Shown> {
+    let settings = &rules(config);
     let listing = needs_listing(settings, game).then(|| meta::listing(game)).flatten();
     describe(settings, game, listing.as_ref())
 }

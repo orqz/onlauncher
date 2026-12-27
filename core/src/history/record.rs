@@ -56,7 +56,7 @@ impl Recorder {
 
     fn see_at(&mut self, stage: Stage, at: Duration, wall: u64) {
         match stage {
-            Stage::Starting | Stage::Slow => {}
+            Stage::Starting | Stage::Slow | Stage::Asking => {}
             Stage::Running => {
                 self.meter.tick(at, wall);
                 let due = self.saved.is_none_or(|saved| at.saturating_sub(saved) >= SAVE);

@@ -157,6 +157,11 @@ impl Typist {
         (show(&self.text[..self.cursor]), show(&self.text[self.cursor..]))
     }
 
+    /// The letter before the cursor.
+    pub fn before(&self) -> Option<char> {
+        self.text[..self.cursor].last().copied()
+    }
+
     /// The name of the page that the page key leads to.
     pub fn next_page(&self) -> &'static str {
         let pages = self.layout.pages();
@@ -239,7 +244,7 @@ impl Typist {
         false
     }
 
-    /// The key in focus is held after its letter was typed, so that letter makes room for one of its other forms.
+    /// The key in focus is held after its letter was typed. That letter becomes the first of the forms to choose from.
     pub fn hold(&mut self) -> bool {
         let Key::Letter(letter) = self.focus().key else { return false };
         let typed = self.cursor.checked_sub(1).map(|at| self.text[at]);
@@ -253,10 +258,10 @@ impl Typist {
                 _ => form,
             }
         });
-        let forms: Vec<char> = forms.collect();
-        if forms.is_empty() || !self.delete() {
-            return false;
-        }
+        let mut forms: Vec<char> = forms.collect();
+        let (false, Some(typed)) = (forms.is_empty(), typed) else { return false };
+        self.delete();
+        forms.insert(0, typed);
         self.choice = Some((forms, 0));
         true
     }
@@ -384,14 +389,14 @@ mod tests {
         typist.point(1, 2);
         typist.press();
         assert!(typist.hold());
-        assert_eq!(typist.text(), "");
+        assert_eq!((typist.text().as_str(), typist.choice.as_ref().unwrap().0[0]), ("", 'E'));
         assert!(typist.step(1, 0));
         assert!(!typist.press());
-        assert_eq!(typist.text(), "È");
+        assert_eq!(typist.text(), "É");
         typist.point(1, 0);
         typist.press();
         assert!(!typist.hold());
-        assert_eq!(typist.text(), "Èq");
+        assert_eq!(typist.text(), "Éq");
     }
 
     #[test]

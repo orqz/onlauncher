@@ -5,8 +5,9 @@ use crate::meta::Listing;
 use crate::model::{Discord, Game, LaunchTarget, Private, Showing, Source};
 use serde_json::{Value, json};
 
-/// Picture of the logo that is uploaded to onlauncher's application on Discord's developer page.
-const LOGO: &str = "logo";
+/// The name of the logo among the art assets of onlauncher's application on Discord's developer page, such as
+/// "logo". While this is None, the small picture is left out.
+const LOGO: Option<&str> = None;
 /// Discord does not take longer texts, counted the way JavaScript does.
 const LONGEST: usize = 128;
 /// Longer addresses of pictures are refused.
@@ -25,15 +26,18 @@ pub struct Shown {
     pub picture: Option<String>,
     /// Words and address of the button that others get to see.
     pub button: Option<(&'static str, String)>,
+    /// Whether it says for how long.
+    pub timed: bool,
 }
 
 impl Shown {
     fn plain(title: impl Into<String>) -> Self {
-        Self { title: title.into(), ..Self::default() }
+        Self { title: title.into(), timed: true, ..Self::default() }
     }
 
-    pub(super) fn browsing() -> Self {
-        Self { line: Some("Browsing games".into()), ..Self::plain("onlauncher") }
+    /// While no game runs, for those who want that.
+    pub fn browsing() -> Self {
+        Self { line: Some("Browsing games".into()), timed: false, ..Self::plain("onlauncher") }
     }
 }
 
@@ -97,6 +101,7 @@ pub fn describe(settings: &Discord, game: &Game, listing: Option<&Listing>) -> O
         line: Some(line.to_owned()),
         picture: listing.and_then(|listing| listing.picture.clone()),
         button: game.steam_appid.map(|id| ("View on Steam", format!("https://store.steampowered.com/app/{id}/"))),
+        timed: true,
     })
 }
 
@@ -118,13 +123,9 @@ pub fn forms(shown: &Shown, start: Option<u64>) -> Vec<Value> {
     let simple = full.clone();
 
     let picture = shown.picture.as_deref().filter(|url| url.starts_with(PICTURES) && url.len() <= LONGEST_ADDRESS);
-    full["assets"] = match picture {
-        Some(url) => json!({
-            "large_image": url, "large_text": title,
-            "small_image": LOGO, "small_text": "onlauncher",
-        }),
-        None => json!({ "large_image": LOGO, "large_text": "onlauncher" }),
-    };
+    if let Some(assets) = pictures(picture, LOGO, &title) {
+        full["assets"] = assets;
+    }
     if let Some((label, url)) = &shown.button {
         full["buttons"] = json!([{ "label": label, "url": url }]);
     }
@@ -140,6 +141,19 @@ pub fn forms(shown: &Shown, start: Option<u64>) -> Vec<Value> {
         }
     }
     vec![named, full, simple, plain]
+}
+
+/// The logo is in the corner of the game's picture, or stands alone.
+fn pictures(cover: Option<&str>, logo: Option<&str>, title: &str) -> Option<Value> {
+    Some(match (cover, logo) {
+        (Some(cover), Some(logo)) => json!({
+            "large_image": cover, "large_text": title,
+            "small_image": logo, "small_text": "onlauncher",
+        }),
+        (Some(cover), None) => json!({ "large_image": cover, "large_text": title }),
+        (None, Some(logo)) => json!({ "large_image": logo, "large_text": "onlauncher" }),
+        (None, None) => return None,
+    })
 }
 
 /// Whether Discord took over the title as the name. If not, the title would be nowhere to be seen.
@@ -203,7 +217,6 @@ pub mod tests {
         let best = &forms[0];
         assert_eq!((&best["name"], &best["details"]), (&json!("Crab Cakes"), &json!("Steam")));
         assert_eq!(best["assets"]["large_image"], json!(listing("").picture));
-        assert_eq!(best["assets"]["small_image"], "logo");
         assert_eq!(best["buttons"][0]["url"], "https://store.steampowered.com/app/7/");
         assert_eq!(best["timestamps"]["start"], 5);
         // Without a name, the title has to stand somewhere else.
@@ -291,8 +304,13 @@ pub mod tests {
             "https://example.com/x.png",
         ] {
             let shown = Shown { picture: Some(bad.into()), ..Shown::plain("Crab") };
-            assert_eq!(forms(&shown, None)[0]["assets"]["large_image"], "logo");
+            assert!(!forms(&shown, None).iter().any(|form| form.to_string().contains(bad)));
         }
+        let both = pictures(Some("cover"), Some("logo"), "Crab").unwrap();
+        assert_eq!((&both["large_image"], &both["small_image"]), (&json!("cover"), &json!("logo")));
+        assert!(pictures(Some("cover"), None, "Crab").unwrap()["small_image"].is_null());
+        assert_eq!(pictures(None, Some("logo"), "Crab").unwrap()["large_image"], "logo");
+        assert_eq!(pictures(None, None, "Crab"), None);
     }
 
     #[test]

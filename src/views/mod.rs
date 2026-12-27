@@ -8,10 +8,11 @@ mod page;
 mod parts;
 mod settings;
 mod shell;
+mod writing;
 mod you;
 
 use crate::{
-    backdrop::Boot,
+    backdrop::{Boot, Stage},
     motion::{Feel, Spring, Still},
     parts::{Fade, Pose},
     state::{App, Tab},
@@ -117,7 +118,7 @@ pub fn plugin(app: &mut bevy::app::App) {
         settings::plugin,
         parts::plugin,
     ))
-    .add_plugins((shell::plugin, launch::plugin, you::plugin))
+    .add_plugins((shell::plugin, launch::plugin, writing::plugin, you::plugin))
     .add_systems(Startup, setup)
     .add_systems(Update, (switch, power_on).in_set(Draw));
 }
@@ -155,6 +156,7 @@ fn switch(
     time: Res<Time>,
     app: Res<App>,
     still: Res<Still>,
+    stage: Res<Stage>,
     mut screens: Query<(&Screen, &mut Slide, &mut Node, &mut Pose, &mut Fade)>,
 ) {
     let dt = time.delta_secs().min(0.05);
@@ -199,7 +201,7 @@ fn switch(
         if pose.at != at {
             pose.at = at;
         }
-        fade.set_if_neq(Fade(if flying { 1.0 } else { slide.seen() }));
+        fade.set_if_neq(Fade(if flying { 1.0 } else { slide.seen() } * (1.0 - stage.covered)));
     }
 }
 

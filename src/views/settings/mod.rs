@@ -3,6 +3,7 @@
 //! From back to front: the cards and the panel with light words, the white plate, and dark copies of the words that
 //! show only on the plate. There is one plate, which goes from the cards to the rows and to the keys being typed.
 mod field;
+mod friends_see;
 mod place;
 mod preview;
 mod row;
@@ -39,7 +40,12 @@ pub fn plugin(app: &mut bevy::app::App) {
     app.add_systems(PostStartup, setup)
         .add_systems(
             Update,
-            (shade, (measure, update, turn, row::animate, field::update, preview::update).chain().run_if(ready))
+            (
+                shade,
+                (measure, update, turn, row::animate, field::update, preview::update, friends_see::update)
+                    .chain()
+                    .run_if(ready),
+            )
                 .in_set(Draw)
                 .after(super::switch),
         )

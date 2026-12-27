@@ -2,10 +2,10 @@
 //! was played. No drawing here.
 use super::{Action, App, Strip, Tab};
 use crate::{
-    grid::KEYS,
     parts::step_stars,
     sound::Cue,
     worker::{Msg, Worker},
+    writing::Blank,
 };
 use bevy::{
     platform::collections::{HashMap, HashSet},
@@ -97,10 +97,6 @@ pub struct Yours {
     pub spot: Spot,
     /// The rating while it is being changed, in half stars.
     pub held: Option<u8>,
-    /// The note while it is being written.
-    pub note: Option<String>,
-    /// The letter in focus.
-    pub key: usize,
     pub list: Option<List>,
     /// How many small pictures and how many cards of the list stand side by side. The drawing knows.
     pub icons: usize,
@@ -122,8 +118,6 @@ impl Default for Yours {
         Self {
             spot: Spot::Latest,
             held: None,
-            note: None,
-            key: 0,
             list: None,
             icons: 8,
             columns: 3,
@@ -139,17 +133,17 @@ impl Default for Yours {
 
 /// Everything an action can change here, to tell which sound it gets.
 #[derive(PartialEq)]
-pub struct Place(Spot, Option<u8>, Option<usize>, usize, Option<(Filter, usize, bool)>);
+pub struct Place(Spot, Option<u8>, Option<(Filter, usize, bool)>);
 
 impl Yours {
     pub fn place(&self) -> Place {
         let list = self.list.as_ref().map(|list| (list.filter, list.at, list.above));
-        Place(self.spot, self.held, self.note.as_ref().map(String::len), self.key, list)
+        Place(self.spot, self.held, list)
     }
 
     /// Forgets what was open, but not what Steam said. The page asks again.
     pub fn reset(&mut self) {
-        (self.spot, self.held, self.note, self.list) = (Spot::Latest, None, None, None);
+        (self.spot, self.held, self.list) = (Spot::Latest, None, None);
         self.current = None;
         // Being offline earlier should not leave them empty for good.
         self.pictures.retain(|_, picture| picture.is_some());
@@ -265,20 +259,12 @@ impl App {
     }
 
     pub fn note(&self) -> &str {
-        match &self.page.yours.note {
-            Some(note) => note,
-            None => self.game().map_or("", |game| self.config.note(&game.id)),
-        }
+        self.game().map_or("", |game| self.config.note(&game.id))
     }
 
     /// There is a line for a note. Somebody without an opinion is not asked for words.
     pub fn has_note(&self) -> bool {
-        self.halves() > 0 || self.page.yours.note.is_some() || !self.note().is_empty()
-    }
-
-    /// Letters go into the note, so they are no shortcuts.
-    pub fn noting(&self) -> bool {
-        self.in_yours() && !self.menu && self.page.yours.note.is_some()
+        self.halves() > 0 || !self.note().is_empty()
     }
 
     /// The long list is open.
@@ -286,10 +272,10 @@ impl App {
         self.in_yours() && self.page.yours.list.is_some()
     }
 
-    /// The list, the note or the stars take every button.
+    /// The list or the stars take every button.
     pub fn in_part_of_yours(&self) -> bool {
         let yours = &self.page.yours;
-        self.in_yours() && (yours.list.is_some() || yours.note.is_some() || yours.held.is_some())
+        self.in_yours() && (yours.list.is_some() || yours.held.is_some())
     }
 
     fn in_yours(&self) -> bool {
@@ -333,9 +319,6 @@ impl App {
 
     /// True when that was all there is to do. What concerns the whole page is left to it.
     pub(super) fn act_yours(&mut self, action: Action, worker: &Worker) -> bool {
-        if self.page.yours.note.is_some() {
-            return self.act_note(action);
-        }
         if self.page.yours.list.is_some() {
             return self.act_list(action);
         }
@@ -386,10 +369,7 @@ impl App {
             Spot::Icon(at) => summary.icons.get(at).copied(),
             Spot::All => None,
             Spot::Rating => return self.page.yours.held = Some(self.halves()),
-            Spot::Note => {
-                self.page.yours.note = Some(self.note().to_owned());
-                return self.page.yours.key = 0;
-            }
+            Spot::Note => return self.write_note(),
             Spot::Help => return self.help(worker),
             _ => return,
         };
@@ -429,9 +409,8 @@ impl App {
         true
     }
 
-    /// Another screen opens. What was typed is kept, and only `help` leads back.
+    /// Another screen opens. Only `help` leads back.
     pub(super) fn leave_yours(&mut self) {
-        self.keep_note();
         self.page.yours.from = None;
     }
 
@@ -512,77 +491,18 @@ impl App {
         self.touch();
     }
 
-    fn act_note(&mut self, action: Action) -> bool {
-        let yours = &mut self.page.yours;
-        match action {
-            Action::Key(key) => {
-                yours.key = key.min(KEYS - 1);
-                self.press_note_key();
+    fn write_note(&mut self) {
+        let Some(game) = self.game() else { return };
+        // It is written on one line.
+        let (id, text) = (game.id.clone(), self.note().split_whitespace().collect::<Vec<_>>().join(" "));
+        // A note from elsewhere may be longer.
+        let longest = NOTE.max(text.chars().count());
+        self.write_text(Blank { text, longest, ..Blank::new("Your note") }, move |app, text| {
+            if app.config.note(&id) != text {
+                app.config.write_note(&id, &text);
+                app.save();
             }
-            // With a controller this presses the letter in focus. Whoever types on a keyboard is done.
-            Action::Accept if self.gamepad => {
-                self.page.tap = true;
-                self.press_note_key();
-            }
-            Action::Left => yours.key = yours.key.saturating_sub(1),
-            Action::Right => yours.key = (yours.key + 1).min(KEYS - 1),
-            Action::Shelf => self.unnote(false),
-            Action::Trailer => self.add_to_note(" "),
-            Action::Back if !self.gamepad => yours.note = None,
-            Action::Accept | Action::Back | Action::Play => self.keep_note(),
-            Action::Yours(_) => {
-                self.keep_note();
-                return false;
-            }
-            _ => {}
-        }
-        true
-    }
-
-    fn press_note_key(&mut self) {
-        match self.page.yours.key {
-            key @ 0..26 => {
-                // There is no key for capital letters, so they come by themselves.
-                let starts = self.note().trim_end().chars().last().is_none_or(|last| matches!(last, '.' | '!' | '?'));
-                let first = if starts { b'A' } else { b'a' };
-                self.add_to_note(&char::from(first + key as u8).to_string());
-            }
-            26 => self.add_to_note(" "),
-            _ => self.unnote(false),
-        }
-    }
-
-    pub fn add_to_note(&mut self, text: &str) {
-        let Some(note) = &mut self.page.yours.note else { return };
-        for letter in text.chars().filter(|letter| !letter.is_control()) {
-            let double = letter == ' ' && (note.is_empty() || note.ends_with(' '));
-            if !double && note.chars().count() < NOTE {
-                note.push(letter);
-            }
-        }
-        self.touch();
-    }
-
-    /// Takes back a letter, or all of them.
-    pub fn unnote(&mut self, all: bool) {
-        let Some(note) = &mut self.page.yours.note else { return };
-        if all {
-            note.clear()
-        } else {
-            _ = note.pop()
-        }
-        self.touch();
-    }
-
-    /// Saves what was typed. Nothing happens when nothing was.
-    pub fn keep_note(&mut self) {
-        let Some(note) = self.page.yours.note.take() else { return };
-        let Some(id) = self.game().map(|game| game.id.clone()) else { return };
-        if self.config.note(&id) != note.trim() {
-            self.config.write_note(&id, &note);
-            self.save();
-        }
-        self.touch();
+        });
     }
 
     // ---- The long list ----
@@ -855,11 +775,11 @@ pub mod tests {
         assert_eq!(buttons.map(|place| app.held(place)), [Some(Action::PutOn), Some(Action::Options)]);
         app.page.yours.spot = Spot::Rating;
         assert_eq!(buttons.map(|place| app.held(place)), [None, Some(Action::Options)]);
-        for open in [Spot::Rating, Spot::Note, Spot::All] {
+        for open in [Spot::Note, Spot::Rating, Spot::All] {
             app.page.yours.reset();
+            app.writing = None;
             app.config.rate("steam:7", Rating::from_halves(8));
             go(&mut app, &[Action::Yours(open)]);
-            assert!(app.in_part_of_yours(), "{open:?}");
             assert_eq!(buttons.map(|place| app.held(place)), [None, None], "{open:?}");
         }
         app.page.yours.reset();
@@ -868,30 +788,33 @@ pub mod tests {
     }
 
     #[test]
-    fn a_note_is_typed_with_letters_or_a_keyboard() {
+    fn a_note_is_written_and_kept() {
         use Action::*;
         let mut app = page(Achievements::None, 0);
+        app.gamepad = false;
         go(&mut app, &[Yours(Spot::Star(8))]);
         assert_eq!(go(&mut app, &[Down]), Some(Spot::Note));
-        app.gamepad = true;
-        go(&mut app, &[Accept, Accept, Right, Accept, Trailer, Accept]);
-        assert_eq!((app.note(), app.typing()), ("Ab b", true));
-        go(&mut app, &[Shelf, Back]);
-        assert_eq!((app.config.note("steam:7"), app.typing()), ("Ab", false));
-
-        app.gamepad = false;
         go(&mut app, &[Accept]);
+        assert_eq!(app.writing.as_ref().map(|writing| writing.name.as_str()), Some("Your note"));
         app.typed(&"é".repeat(200));
-        assert_eq!(app.note().chars().count(), NOTE);
-        go(&mut app, &[Back]);
-        assert_eq!(app.note(), "Ab", "put back");
         go(&mut app, &[Accept]);
-        app.erase(true);
-        app.typed("Good  cake");
-        // Another screen opens while it is still typed.
-        app.deals = Some(Ok(vec![]));
-        go(&mut app, &[Open(Tab::Deals)]);
-        assert_eq!(app.config.note("steam:7"), "Good cake");
+        assert_eq!((app.note().chars().count(), app.spot()), (NOTE, Some(Spot::Note)));
+        // Leaving keeps the one from before.
+        app.config.write_note("steam:7", "A\nb");
+        go(&mut app, &[Accept]);
+        app.typed("c");
+        go(&mut app, &[Back]);
+        assert_eq!((app.note(), app.writing.is_none()), ("A\nb", true));
+        go(&mut app, &[Accept, Accept]);
+        assert_eq!(app.note(), "A b");
+        // One from elsewhere is not cut short.
+        app.config.write_note("steam:7", &"a".repeat(NOTE + 20));
+        go(&mut app, &[Accept, Accept]);
+        assert_eq!(app.note().len(), NOTE + 20);
+        go(&mut app, &[Accept]);
+        (0..NOTE + 20).for_each(|_| app.erase(false));
+        go(&mut app, &[Accept]);
+        assert_eq!(app.note(), "");
     }
 
     #[test]

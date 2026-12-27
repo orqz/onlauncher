@@ -95,6 +95,9 @@ pub fn plugin(app: &mut bevy::app::App) {
 
 /// Bevy asks for controller events once in a frame, which would be late during a rest.
 fn listen(pads: Arc<Pads>, waker: bevy::winit::EventLoopProxy<WinitUserEvent>) {
+    if onlauncher_core::desk::is_scripted() {
+        return;
+    }
     std::thread::spawn(move || {
         let Ok(mut gilrs) = gilrs::GilrsBuilder::new().with_force_feedback(false).build() else { return };
         let mut looked: Option<Instant> = None;

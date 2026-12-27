@@ -28,6 +28,7 @@ mod theme;
 mod trailer;
 mod views;
 mod worker;
+mod writing;
 mod you;
 
 use bevy::{
@@ -53,73 +54,80 @@ fn main() {
     // A game last started from here may be started from its store next.
     let _ = onlauncher_core::overlay::forget();
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "onlauncher".into(),
-                    // Desktops find the icon by this.
-                    name: Some("onlauncher".into()),
-                    // Never tears, not even when a frame is late.
-                    present_mode: PresentMode::Fifo,
-                    resolution: (1600, 900).into(),
-                    mode: if windowed {
-                        WindowMode::Windowed
-                    } else {
-                        WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
-                    },
-                    ..default()
-                }),
-                // Closing the window to make room for a game is not the end; `aside` tells the two apart.
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            // Takes graphics memory in small steps instead of large blocks that a game could use.
-            .set(RenderPlugin {
-                render_creation: WgpuSettings { memory_hints: MemoryHints::MemoryUsage, ..default() }.into(),
+    let mut plugins = DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "onlauncher".into(),
+                // Desktops find the icon by this.
+                name: Some("onlauncher".into()),
+                // Never tears, not even when a frame is late.
+                present_mode: PresentMode::Fifo,
+                resolution: (1600, 900).into(),
+                mode: if windowed {
+                    WindowMode::Windowed
+                } else {
+                    WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
+                },
                 ..default()
             }),
-    )
-    // Barely runs while a game is in front.
-    .insert_resource(WinitSettings {
-        focused_mode: UpdateMode::Continuous,
-        unfocused_mode: UpdateMode::reactive_low_power(Duration::from_millis(500)),
-    })
-    .insert_resource(ClearColor(theme::GROUND))
-    .init_resource::<state::App>()
-    .init_resource::<Worker>()
-    .init_resource::<input::Scroll>()
-    .init_resource::<friends::Friends>()
-    .init_resource::<online::Online>()
-    .add_plugins((
-        theme::plugin,
-        motion::plugin,
-        art::plugin,
-        parts::plugin,
-        backdrop::plugin,
-        views::plugin,
-        sound::plugin,
-        trailer::plugin,
-    ))
-    .add_observer(input::click)
-    .add_systems(Startup, |mut app: ResMut<state::App>, worker: Res<Worker>| app.rescan(&worker))
-    .add_systems(PreUpdate, (scale, reduce_motion))
-    .add_systems(
-        Update,
-        (
-            input::scroll,
-            input::write,
-            input::read,
-            receive,
-            settings::tend,
-            quick::tend,
-            online::update,
-            rumble::follow,
+            // Closing the window to make room for a game is not the end; `aside` tells the two apart.
+            exit_condition: ExitCondition::DontExit,
+            ..default()
+        })
+        // Takes graphics memory in small steps instead of large blocks that a game could use.
+        .set(RenderPlugin {
+            render_creation: WgpuSettings { memory_hints: MemoryHints::MemoryUsage, ..default() }.into(),
+            ..default()
+        });
+    // A script plays by itself. The controller next to this PC may be in use for something else.
+    if onlauncher_core::desk::is_scripted() {
+        plugins = plugins.disable::<bevy::gilrs::GilrsPlugin>();
+    }
+    app.add_plugins(plugins)
+        // Barely runs while a game is in front.
+        .insert_resource(WinitSettings {
+            focused_mode: UpdateMode::Continuous,
+            unfocused_mode: UpdateMode::reactive_low_power(Duration::from_millis(500)),
+        })
+        .insert_resource(ClearColor(theme::GROUND))
+        .init_resource::<state::App>()
+        .init_resource::<Worker>()
+        .init_resource::<input::Scroll>()
+        .init_resource::<friends::Friends>()
+        .init_resource::<online::Online>()
+        .add_plugins((
+            theme::plugin,
+            motion::plugin,
+            art::plugin,
+            parts::plugin,
+            backdrop::plugin,
+            views::plugin,
+            sound::plugin,
+            trailer::plugin,
+        ))
+        .add_observer(input::click)
+        .add_systems(Startup, |mut app: ResMut<state::App>, worker: Res<Worker>| app.rescan(&worker))
+        .add_systems(Startup, |worker: Res<Worker>| {
+            worker.run(|| Msg::Layout(onlauncher_core::letters::Layout::of_system()))
+        })
+        .add_systems(PreUpdate, (scale, reduce_motion))
+        .add_systems(
+            Update,
+            (
+                input::scroll,
+                input::write,
+                input::read,
+                receive,
+                settings::tend,
+                quick::tend,
+                writing::tend,
+                online::update,
+                rumble::follow,
+            )
+                .chain()
+                .before(views::Draw),
         )
-            .chain()
-            .before(views::Draw),
-    )
-    .add_systems(Last, quit);
+        .add_systems(Last, quit);
     aside::plugin(&mut app, bell);
     rest::plugin(&mut app);
     app.configure_sets(Update, views::Draw.run_if(aside::is_here));

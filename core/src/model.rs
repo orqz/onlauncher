@@ -161,7 +161,7 @@ pub struct Config {
 }
 
 /// What friends may see on the user's Discord profile.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Discord {
     pub on: bool,
@@ -175,6 +175,19 @@ pub struct Discord {
     pub browsing: bool,
     /// Game id to what is shown of that game, whatever its kind.
     pub games: std::collections::BTreeMap<String, Showing>,
+}
+
+impl Default for Discord {
+    fn default() -> Self {
+        Self {
+            on: true,
+            stores: Showing::default(),
+            emulated: Showing::default(),
+            private: Private::default(),
+            browsing: false,
+            games: Default::default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

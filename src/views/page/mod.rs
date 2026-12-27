@@ -81,10 +81,9 @@ struct Motion {
     down: Spring,
     /// How blurred the art is. Mostly the same, but it also clears up when another screen comes.
     soft: Spring,
-    /// The third part: 0 above it, 1 in it. Then the list of achievements, and how far the rest steps back for a note.
+    /// The third part: 0 above it, 1 in it. Then the list of achievements.
     deep: Spring,
     list: Spring,
-    quiet: Spring,
     /// 0 while nothing may travel.
     far: f32,
     /// Where the logo in the top row ends.

@@ -79,9 +79,6 @@ pub fn caption(app: &App, at: usize) -> (String, String) {
 
 /// The words in the place of the note.
 pub fn note(app: &App, room: f32, size: f32) -> String {
-    if app.noting() {
-        return format!("{}|", app.note().trim_start());
-    }
     let words = app.note().split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() {
         return "Add a note".into();

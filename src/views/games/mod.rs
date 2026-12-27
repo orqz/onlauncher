@@ -7,8 +7,6 @@ mod facts;
 mod grid;
 mod search;
 
-pub use search::{key, spawn as spawn_keys};
-
 use super::{Draw, Screen, Slide, home, unit};
 use crate::{
     backdrop::{Boot, INSET, Stage},

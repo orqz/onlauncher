@@ -14,7 +14,7 @@ use onlauncher_core::{
     meta::{self, SharpArt, Sharpener},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -45,6 +45,8 @@ struct Settings {
     profile: Option<String>,
     links: BTreeMap<String, String>,
     discord: (Option<String>, Discord),
+    /// Games hidden in the library are hidden on Discord too.
+    hidden: BTreeSet<String>,
 }
 
 impl Settings {
@@ -54,6 +56,7 @@ impl Settings {
             profile: config.steam_profile.clone(),
             links: config.friend_links.clone(),
             discord: (config.discord_app_id.clone(), config.discord.clone()),
+            hidden: config.library.hidden.clone(),
         }
     }
 
@@ -63,6 +66,7 @@ impl Settings {
             && self.links == config.friend_links
             && self.discord.0 == config.discord_app_id
             && self.discord.1 == config.discord
+            && self.hidden == config.library.hidden
     }
 }
 

@@ -178,7 +178,7 @@ impl Plan {
         rect(chart.min.x + at as f32 * step, chart.max.y - height, step * BAR, height)
     }
 
-    // ---- The list, and the letters ----
+    // ---- The list ----
 
     pub fn columns(&self) -> usize {
         if self.room.x - 2.0 * EDGE > 1900.0 { 3 } else { 2 }
@@ -209,10 +209,6 @@ impl Plan {
     /// Nothing in focus goes lower than this.
     pub fn end(&self) -> f32 {
         self.bottom()
-    }
-
-    pub fn letters(&self) -> (Vec2, f32) {
-        (Vec2::new(EDGE, self.bottom() - 76.0), self.room.x - 2.0 * EDGE)
     }
 }
 

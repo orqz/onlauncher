@@ -3,9 +3,11 @@ use crate::{
     sound::Cue,
     state::{Action, App, Tab},
     worker::{Msg, Worker},
+    writing::Blank,
 };
 use bevy::{clipboard::Clipboard, prelude::*};
 use onlauncher_core::{autostart, friends, meta, overlay, *};
+use std::collections::BTreeSet;
 
 #[path = "settings/countries.rs"]
 mod countries;
@@ -34,7 +36,6 @@ impl Section {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Service {
     Steam,
-    Discord,
     Beat,
 }
 
@@ -58,6 +59,22 @@ pub enum Item {
     Size,
     Numbers,
     Service(Service),
+    /// Shows on Discord what is played. The next ones only matter while this is on.
+    Discord,
+    Stores,
+    Consoles,
+    /// The game that is selected at home.
+    ThisGame,
+    Private,
+    Browsing,
+}
+
+/// What the rows about Discord depend on.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Sight {
+    pub on: bool,
+    /// Id and title of the game to show an example of.
+    pub game: Option<(String, String)>,
 }
 
 /// What stands at the right end of a row.
@@ -131,7 +148,7 @@ pub struct Ask {
     pub secret: bool,
 }
 
-const ASKS: [(Service, &[Ask]); 3] = [
+const ASKS: [(Service, &[Ask]); 2] = [
     (
         Service::Steam,
         &[
@@ -150,16 +167,6 @@ const ASKS: [(Service, &[Ask]); 3] = [
                 secret: false,
             },
         ],
-    ),
-    (
-        Service::Discord,
-        &[Ask {
-            title: "Discord application ID",
-            hint: "Make an application on Discord's page and copy its Application ID.",
-            page: "https://discord.com/developers/applications",
-            open: "Get the ID",
-            secret: false,
-        }],
     ),
     (
         Service::Beat,
@@ -224,6 +231,8 @@ enum Job {
     Paste,
     /// The new key may know of more games.
     Rescan,
+    /// Finds out whether Discord is there to show anything.
+    Discord,
 }
 
 /// What came of it.
@@ -234,7 +243,14 @@ pub enum News {
     /// Why this computer can't show the overlay, if it can't.
     Overlay(Option<String>),
     Applied(Option<String>),
+    /// Why nothing shows on Discord right now, if so.
+    Discord(Option<String>),
+    /// What friends see of a game, and the question this answers.
+    Seen(u32, Option<friends::Shown>),
 }
+
+/// The game and the settings that an answer from [`friends::discord_preview`] is about.
+type Question = (String, Discord, BTreeSet<String>);
 
 #[derive(Default)]
 pub struct Settings {
@@ -250,10 +266,19 @@ pub struct Settings {
     pub autostart: Option<autostart::Status>,
     /// What was asked for and is not done yet.
     starting: Option<bool>,
-    checks: [Option<Check>; 3],
-    checking: [bool; 3],
+    checks: [Option<Check>; 2],
+    checking: [bool; 2],
     /// Goes up with every new key.
-    round: [u32; 3],
+    round: [u32; 2],
+    /// None while there is no Discord application to show anything through. Then there are no rows about it either.
+    pub sight: Option<Sight>,
+    /// Why nothing shows on Discord right now.
+    no_discord: Option<String>,
+    asking: Option<Question>,
+    /// Goes up with every new question.
+    questions: u32,
+    /// The last answer, and the id of its game.
+    answer: Option<(String, Option<friends::Shown>)>,
     /// Why the overlay can't work here.
     pub no_overlay: Option<String>,
     jobs: Vec<Job>,
@@ -288,7 +313,18 @@ impl Settings {
             }
             Section::Comfort => vec![Item::Swap, Item::Rumble, Item::Clock],
             Section::Overlay => vec![Item::Show, Item::Style, Item::Corner, Item::Size, Item::Numbers],
-            Section::Connections => [Service::Steam, Service::Discord, Service::Beat].map(Item::Service).to_vec(),
+            Section::Connections => {
+                let mut items = vec![Item::Service(Service::Steam), Item::Service(Service::Beat)];
+                if let Some(sight) = &self.sight {
+                    items.push(Item::Discord);
+                    if sight.on {
+                        items.extend([Item::Stores, Item::Consoles]);
+                        items.extend(sight.game.is_some().then_some(Item::ThisGame));
+                        items.extend([Item::Private, Item::Browsing]);
+                    }
+                }
+                items
+            }
         }
     }
 
@@ -296,6 +332,11 @@ impl Settings {
     pub fn item(&self) -> Item {
         let items = self.items();
         self.item.filter(|item| items.contains(item)).unwrap_or(items[0])
+    }
+
+    /// What friends see of this game. None while that is being found out.
+    pub fn seen(&self, id: &str) -> Option<&Option<friends::Shown>> {
+        self.answer.as_ref().filter(|(about, _)| about == id).map(|(_, shown)| shown)
     }
 
     pub fn focus(&self) -> Focus {
@@ -386,6 +427,15 @@ impl Settings {
                 Control::Numbers(look)
             }
             Item::Service(service) => Control::Link(self.link(config, service)),
+            Item::Discord => Control::Switch(config.discord.on),
+            Item::Stores => Control::List(showing(config.discord.stores).into()),
+            Item::Consoles => Control::List(showing(config.discord.emulated).into()),
+            Item::ThisGame => Control::List(self.chosen(config).map_or("Like the others", showing).into()),
+            Item::Private => Control::List(match config.discord.private {
+                Private::Nothing => "Nothing".into(),
+                Private::Neutral => "\u{201c}a game\u{201d}".into(),
+            }),
+            Item::Browsing => Control::Switch(config.discord.browsing),
         }
     }
 
@@ -429,13 +479,29 @@ impl Settings {
                 Some(Check::Unsure(problem)) if configured(config, service) => (problem.clone(), false),
                 _ => fine(match service {
                     Service::Steam => "See who is online and what they play",
-                    Service::Discord => "Shows the game you play on your own profile",
                     Service::Beat if configured(config, service) => "Times from IGDB",
                     Service::Beat => "Needs your own free IGDB key",
                 }),
             },
+            Item::Discord => match &self.no_discord {
+                Some(problem) if config.discord.on => (problem.clone(), false),
+                _ => fine("Friends see what you play"),
+            },
+            Item::Consoles => fine("Unknown ones without a title"),
+            Item::ThisGame => (
+                self.sight.iter().find_map(|sight| Some(short(&sight.game.as_ref()?.1, 26))).unwrap_or_default(),
+                false,
+            ),
+            Item::Private => fine("Hidden, adult and own programs"),
+            Item::Browsing => fine("Says that you are browsing games"),
             _ => fine(""),
         }
+    }
+
+    /// What was chosen for only the game of the example.
+    fn chosen(&self, config: &Config) -> Option<Showing> {
+        let (id, _) = self.sight.as_ref()?.game.as_ref()?;
+        config.discord.games.get(id).copied()
     }
 
     fn ask_again(&mut self, config: &Config, service: Service) {
@@ -467,9 +533,37 @@ pub fn title(item: Item) -> &'static str {
         Item::Size => "Text size",
         Item::Numbers => "Numbers",
         Item::Service(Service::Steam) => "Steam friends",
-        Item::Service(Service::Discord) => "Discord",
         Item::Service(Service::Beat) => "How long to beat",
+        Item::Discord => "Discord status",
+        Item::Stores => "Store games",
+        Item::Consoles => "Console games",
+        Item::ThisGame => "Only this game",
+        Item::Private => "Private games",
+        Item::Browsing => "While no game runs",
     }
+}
+
+fn showing(showing: Showing) -> &'static str {
+    match showing {
+        Showing::Everything => "Everything",
+        Showing::Title => "Only the title",
+        Showing::Nothing => "Nothing",
+    }
+}
+
+/// The next one in a list that goes round.
+fn next<T: Copy + PartialEq>(all: &[T], now: T, on: bool) -> T {
+    let at = all.iter().position(|one| *one == now).unwrap_or(0);
+    all[(at + if on { 1 } else { all.len() - 1 }) % all.len()]
+}
+
+/// So that a long title does not push anything away.
+pub fn short(words: &str, most: usize) -> String {
+    if words.chars().count() <= most {
+        return words.to_owned();
+    }
+    let start: String = words.chars().take(most - 1).collect();
+    format!("{}…", start.trim_end())
 }
 
 pub fn on_the_right(corner: Corner) -> bool {
@@ -486,7 +580,6 @@ fn configured(config: &Config, service: Service) -> bool {
     let hidden = |value: &Option<Secret>| set(value.as_ref().map(Secret::reveal));
     match service {
         Service::Steam => hidden(&config.steam_api_key) && set(config.steam_profile.as_deref()),
-        Service::Discord => set(config.discord_app_id.as_deref()),
         Service::Beat => set(config.twitch_client_id.as_deref()) && hidden(&config.twitch_client_secret),
     }
 }
@@ -626,7 +719,9 @@ impl App {
                         self.settings.chip = at;
                         self.flip_number(at);
                     }
-                    Item::Country | Item::Clock => return self.step_list(item, at == 1),
+                    Item::Country | Item::Clock | Item::Stores | Item::Consoles | Item::ThisGame | Item::Private => {
+                        return self.step_list(item, at == 1);
+                    }
                     Item::Service(service) if at == 0 => return self.connect(service),
                     Item::Service(service) => return self.disconnect(service),
                     _ => return,
@@ -670,6 +765,18 @@ impl App {
                 self.cue = Some(Cue::Toggle);
                 self.settings.save_soon(0.0);
             }
+            Item::Discord | Item::Browsing => {
+                let discord = &mut self.config.discord;
+                let switch = if item == Item::Discord { &mut discord.on } else { &mut discord.browsing };
+                *switch = !*switch;
+                if item == Item::Discord && *switch {
+                    self.settings.jobs.push(Job::Discord);
+                }
+                self.look_at_discord();
+                self.cue = Some(Cue::Toggle);
+                self.settings.save_soon(0.0);
+            }
+            Item::Stores | Item::Consoles | Item::ThisGame | Item::Private => self.step_list(item, true),
             Item::Quit => self.quit = true,
             Item::Show if self.settings.no_overlay.is_none() => {
                 self.config.overlay.on = !self.config.overlay.on;
@@ -711,11 +818,53 @@ impl App {
         if item == Item::Country {
             return self.step_country(on);
         }
-        let all = [Clock::Automatic, Clock::Hours24, Clock::Hours12];
-        let at = all.iter().position(|clock| *clock == self.config.comfort.clock).unwrap_or(0);
-        self.config.comfort.clock = all[(at + if on { 1 } else { all.len() - 1 }) % all.len()];
+        const SHOWINGS: [Showing; 3] = [Showing::Everything, Showing::Title, Showing::Nothing];
+        let discord = &mut self.config.discord;
+        match item {
+            Item::Stores => discord.stores = next(&SHOWINGS, discord.stores, on),
+            Item::Consoles => discord.emulated = next(&SHOWINGS, discord.emulated, on),
+            Item::Private => discord.private = next(&[Private::Nothing, Private::Neutral], discord.private, on),
+            Item::ThisGame => {
+                let all = [None, Some(Showing::Everything), Some(Showing::Title), Some(Showing::Nothing)];
+                let choice = next(&all, self.settings.chosen(&self.config), on);
+                if let Some((id, _)) = self.settings.sight.as_ref().and_then(|sight| sight.game.as_ref()) {
+                    self.config.show_friends(id, &[], choice);
+                }
+            }
+            _ => {
+                let clock = &mut self.config.comfort.clock;
+                *clock = next(&[Clock::Automatic, Clock::Hours24, Clock::Hours12], *clock, on);
+            }
+        }
         self.cue = Some(Cue::Move);
         self.settings.save_soon(0.4);
+    }
+
+    /// Brings the rows about Discord in line with the settings and the selected game.
+    fn look_at_discord(&mut self) {
+        let sight = friends::discord_ready(&self.config).then(|| Sight {
+            on: self.config.discord.on,
+            game: self.home_game().map(|game| (game.id.clone(), game.title.clone())),
+        });
+        if self.settings.sight != sight {
+            self.settings.sight = sight;
+        }
+    }
+
+    /// The game to find out about, if something changed since the last time.
+    fn question(&mut self) -> Option<(u32, Game)> {
+        let (id, _) = self.settings.sight.as_ref().filter(|sight| sight.on)?.game.as_ref()?;
+        let config = &self.config;
+        let same = |(about, discord, hidden): &Question| {
+            about == id && *discord == config.discord && *hidden == config.library.hidden
+        };
+        if self.settings.asking.as_ref().is_some_and(same) {
+            return None;
+        }
+        let game = self.games.iter().find(|game| game.id == *id)?.clone();
+        self.settings.asking = Some((game.id.clone(), config.discord.clone(), config.library.hidden.clone()));
+        self.settings.questions += 1;
+        Some((self.settings.questions, game))
     }
 
     fn step_country(&mut self, on: bool) {
@@ -776,7 +925,6 @@ impl App {
         let config = &mut self.config;
         match service {
             Service::Steam => (config.steam_api_key, config.steam_profile) = (first.map(Secret::new), second),
-            Service::Discord => (config.discord.on, config.discord_app_id) = (first.is_some(), first),
             Service::Beat => {
                 (config.twitch_client_id, config.twitch_client_secret) = (first, second.map(Secret::new));
                 self.beat.clear();
@@ -857,6 +1005,7 @@ impl App {
     }
 
     fn press_stop(&mut self, stop: Stop) {
+        let by_hand = self.gamepad;
         let Some(field) = &mut self.settings.field else { return };
         match stop {
             Stop::Page => {
@@ -865,6 +1014,18 @@ impl App {
                 self.open_url(page);
             }
             Stop::Paste => self.paste(),
+            Stop::Text if by_hand => {
+                let ask = field.ask();
+                let blank =
+                    Blank { text: field.text.clone(), longest: LONGEST, secret: ask.secret, ..Blank::new(ask.title) };
+                self.write_text(blank, |app, text| {
+                    app.wipe(true);
+                    app.fill_in(&text);
+                    if let Some(field) = app.settings.field.as_mut().filter(|field| !field.text.is_empty()) {
+                        field.stop = Stop::Done;
+                    }
+                });
+            }
             Stop::Text | Stop::Done if field.text.is_empty() => {
                 field.problem = Some("Type or paste it first");
                 self.cue = Some(Cue::Error);
@@ -886,6 +1047,9 @@ impl App {
     }
 
     fn pasted(&mut self, text: Option<String>) {
+        if self.writing.is_some() {
+            return self.write_in(&text.unwrap_or_default());
+        }
         match text.filter(|text| !text.trim().is_empty()) {
             Some(text) => {
                 self.fill_in(&text);
@@ -906,7 +1070,7 @@ impl App {
 
     /// Puts what is on the clipboard into the field.
     pub fn paste(&mut self) {
-        if self.filling() {
+        if self.filling() || self.writing.is_some() {
             self.settings.jobs.push(Job::Paste);
         }
     }
@@ -930,6 +1094,11 @@ impl App {
             }
             News::Checked(..) => {}
             News::Overlay(problem) => settings.no_overlay = problem,
+            News::Discord(problem) => settings.no_discord = problem,
+            News::Seen(question, shown) if question == settings.questions => {
+                settings.answer = settings.asking.as_ref().map(|(id, ..)| (id.clone(), shown));
+            }
+            News::Seen(..) => {}
             News::Applied(problem) => {
                 settings.applying = false;
                 if let Some(problem) = problem {
@@ -948,6 +1117,12 @@ impl App {
             let note = "Hyprland does not seem to run startup entries by itself. If so, add a command.".to_owned();
             return self
                 .hear(News::Autostart(autostart::Status { state: autostart::State::On, note: Some(note) }, None));
+        }
+        if let Some(what) = what.strip_prefix("discord") {
+            // Test copies have no way to a real Discord, whatever is set here.
+            self.config.discord_app_id = Some("1".into());
+            self.settings.no_discord = (what == "-closed").then(|| "Discord is not open right now".into());
+            return self.touch();
         }
         let check = match what {
             "works" => Check::Works,
@@ -979,11 +1154,21 @@ pub fn tend(
     *open = here;
     let section = here.then_some(app.settings.section);
     if std::mem::replace(&mut *looked, section) != section && section == Some(Section::Connections) {
-        for service in [Service::Steam, Service::Discord, Service::Beat] {
+        for service in [Service::Steam, Service::Beat] {
             let known = matches!(app.settings.checks[service as usize], Some(Check::Works | Check::Refused(_)));
             if !known && !app.settings.checking[service as usize] && configured(&app.config, service) {
                 app.settings.ask_again(&app.config, service);
             }
+        }
+        if app.config.discord.on && friends::discord_ready(&app.config) {
+            app.settings.jobs.push(Job::Discord);
+        }
+    }
+    if section == Some(Section::Connections) {
+        app.look_at_discord();
+        if let Some((number, game)) = app.question() {
+            let config = app.config.clone();
+            worker.run(move || Msg::Settings(News::Seen(number, friends::discord_preview(&config, &game))));
         }
     }
     if let Some(left) = &mut app.settings.unsaved {
@@ -1012,10 +1197,20 @@ pub fn tend(
                 worker.run(move || {
                     let check = match service {
                         Service::Steam => friends::check_steam(&config),
-                        Service::Discord => friends::check_discord(&config),
                         Service::Beat => meta::check_beat(&config),
                     };
                     Msg::Settings(News::Checked(service, round, check))
+                });
+            }
+            Job::Discord => {
+                let config = app.config.clone();
+                worker.run(move || {
+                    Msg::Settings(News::Discord(match friends::check_discord(&config) {
+                        Check::Works => None,
+                        Check::Refused(problem) | Check::Unsure(problem) => {
+                            Some(problem.trim_end_matches('.').to_owned())
+                        }
+                    }))
                 });
             }
             Job::Rescan => app.rescan(&worker),
