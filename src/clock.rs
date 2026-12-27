@@ -12,6 +12,10 @@ pub fn now(clock: Clock) -> String {
     clock.text(hour as u32, minute as u32, *TWELVE)
 }
 
+pub fn hour() -> u32 {
+    local().0 as u32
+}
+
 /// Reads a way to write the time, such as `%H:%M:%S`, or `h:mm:ss tt` on Windows.
 fn counts_to_twelve(format: &str) -> bool {
     if format.contains('%') {

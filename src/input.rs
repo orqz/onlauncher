@@ -2,6 +2,8 @@
 use crate::{
     aside::Trip,
     backdrop::Boot,
+    rest::Rest,
+    sheet::Page,
     state::{Action, App},
     views::Screen,
     worker::Worker,
@@ -23,7 +25,7 @@ use onlauncher_core::pad::{Brand, Buttons, Place};
 pub struct Click(pub Action);
 
 /// Buttons of a controller by their place. What each does is in `job`, after the user's own changes.
-const PAD: [(GamepadButton, Place); 10] = [
+pub const PAD: [(GamepadButton, Place); 10] = [
     (GamepadButton::South, Place::Bottom),
     (GamepadButton::East, Place::Right),
     (GamepadButton::West, Place::Left),
@@ -93,6 +95,10 @@ fn job(place: Place) -> Action {
     }
 }
 
+/// The screen saver ends when something was touched this short a time ago.
+const WAKING: std::time::Duration = std::time::Duration::from_millis(200);
+/// Seconds back is held until the test of the controller ends.
+pub const HELD_TO_LEAVE: f32 = 0.8;
 /// Seconds a button is held until it does its other job.
 const HOLD: f32 = 0.4;
 
@@ -227,7 +233,26 @@ impl Scroll {
     }
 }
 
+/// Units a second with the right stick all the way down.
+const FASTEST: f32 = 2600.0;
+
+/// Tells when a controller goes, or needs to be charged.
+pub fn notice(rest: Res<Rest>, mut gone: RemovedComponents<Gamepad>, mut app: ResMut<App>, mut low: Local<usize>) {
+    if gone.read().count() > 0 {
+        app.say("Controller disconnected");
+    }
+    if !rest.is_changed() {
+        return;
+    }
+    let empty = rest.pads().iter().filter(|pad| pad.charge.is_some_and(|charge| charge.is_low())).count();
+    if empty > std::mem::replace(&mut *low, empty) {
+        app.say("Your controller is nearly empty");
+    }
+}
+
 pub fn scroll(
+    app: Res<App>,
+    pads: Query<&Gamepad>,
     time: Res<Time>,
     scale: Res<UiScale>,
     window: Single<&Window>,
@@ -254,6 +279,13 @@ pub fn scroll(
         *left -= now;
         scroll.delta += now;
     }
+    // Only where a page scrolls freely. Going from item to item is for the left one.
+    if !app.covered() && (Screen::of(&app) == Screen::Search || app.listing()) {
+        for pad in &pads {
+            let tilt = ((pad.right_stick().y.abs() - 0.15) / 0.85).max(0.0) * -pad.right_stick().y.signum();
+            scroll.delta.y += tilt * tilt.abs() * FASTEST * dt.min(0.05);
+        }
+    }
 }
 
 /// Puts what is typed into the search or the field that is open, and `read` leaves these keys alone. Runs before it, so
@@ -264,7 +296,7 @@ pub fn write(
     mut pressed: MessageReader<KeyboardInput>,
     mut app: ResMut<App>,
 ) {
-    if !app.typing() || !window.is_some_and(|window| window.focused) {
+    if app.asleep || !app.typing() || !window.is_some_and(|window| window.focused) {
         return pressed.clear();
     }
     use KeyCode::*;
@@ -283,9 +315,24 @@ pub fn write(
     }
 }
 
+/// What a line drawn with the right mouse button means, as a share of the height of the window.
+fn stroke(line: Vec2) -> Option<Action> {
+    if line.length() < 0.06 {
+        return Some(Action::Back);
+    }
+    // Lines that go neither way mean nothing.
+    match line.abs().normalize() {
+        way if way.x > 0.85 => Some(Action::TabStep(if line.x > 0.0 { 1 } else { -1 })),
+        way if way.y > 0.85 && line.y < 0.0 => Some(Action::Quick),
+        way if way.y > 0.85 => Some(Action::Open(crate::state::Tab::Library)),
+        _ => None,
+    }
+}
+
 pub fn read(
     time: Res<Time>,
     trip: Res<Trip>,
+    rest: Res<Rest>,
     mut boot: ResMut<Boot>,
     worker: Res<Worker>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -297,6 +344,7 @@ pub fn read(
     mut held: Local<Held>,
     mut grips: Local<Grips>,
     mut typed: Local<bool>,
+    mut drawn: Local<Option<Vec2>>,
 ) {
     // A running game owns the controller; don't move around behind it.
     if !window.focused || !boot.ready() || trip.is_deaf() {
@@ -304,6 +352,17 @@ pub fn read(
             || pads.iter().any(|(_, pad, _)| pad.get_just_pressed().next().is_some());
         if window.focused && pressed {
             boot.skip();
+        }
+        *held = default();
+        grips.spend();
+        app.lean = Vec2::ZERO;
+        return;
+    }
+    if app.asleep {
+        // What wakes it does nothing else.
+        if rest.untouched() < WAKING {
+            app.asleep = false;
+            app.touch();
         }
         *held = default();
         grips.spend();
@@ -356,10 +415,20 @@ pub fn read(
             direction = Some(action);
         }
     }
+    // A right click goes back. Drawing a line with it does more.
+    if mouse.just_pressed(MouseButton::Right) {
+        *drawn = window.cursor_position();
+    }
+    let line = if mouse.just_released(MouseButton::Right) { drawn.take().zip(window.cursor_position()) } else { None };
+    let gesture = match line {
+        Some((from, to)) => stroke((to - from) / window.height()),
+        None if mouse.just_pressed(MouseButton::Back) => Some(Action::Back),
+        None => None,
+    };
     // Nobody wants to quit with these.
-    if mouse.any_just_pressed([MouseButton::Right, MouseButton::Back]) && !app.at_root() {
+    if let Some(action) = gesture.filter(|action| *action != Action::Back || !app.at_root()) {
         keyboard = true;
-        actions.push(Action::Back);
+        actions.push(action);
     }
     if keyboard {
         app.gamepad = false;
@@ -373,6 +442,13 @@ pub fn read(
                 app.brand = brand;
                 app.touch();
             }
+        }
+        if app.sheet.as_ref().is_some_and(|sheet| sheet.listening) {
+            if let Some((_, place)) = PAD.iter().find(|(button, _)| pad.just_pressed(*button)) {
+                app.give_button(*place);
+                grips.spend();
+            }
+            continue;
         }
         let comfort = &app.config.comfort;
         let buttons = Buttons::new(brand, comfort.swap, &comfort.buttons);
@@ -405,15 +481,27 @@ pub fn read(
     }
 
     let dt = time.delta_secs().min(0.05);
+    let testing = app.sheet.as_ref().is_some_and(|sheet| sheet.page == Page::Test);
     for place in Place::ALL {
         let other = app.held(place);
         match grips.feel(place, down[place as usize], other.is_some(), dt) {
+            // There every button only shows itself. Holding back leaves.
+            Some(_) if testing => {}
             Some(Touch::Press) => actions.push(job(place)),
             Some(Touch::Hold) => actions.extend(other),
             None => {}
         }
     }
     app.down = grips.ages();
+    if testing {
+        actions.clear();
+        if app.down[Place::Right as usize] >= HELD_TO_LEAVE || keys.just_pressed(KeyCode::Escape) {
+            app.close_sheet();
+            grips.spend();
+        }
+        *held = default();
+        return;
+    }
     let before = held.direction;
     let steps = held.step(direction, dt);
     actions.extend(direction.or(before).into_iter().flat_map(|action| std::iter::repeat_n(action, steps as usize)));
@@ -427,6 +515,7 @@ pub fn read(
     }
     let wheel = match Screen::of(&app) {
         _ if app.covered() => None,
+        _ if app.choices.is_some() => Some((Action::Up, Action::Down)),
         Screen::Library | Screen::Front | Screen::Settings | Screen::Add => Some((Action::Up, Action::Down)),
         Screen::Page if app.trailer.is_some() || app.listing() => None,
         Screen::Page if app.viewing => Some((Action::Left, Action::Right)),
@@ -435,6 +524,7 @@ pub fn read(
         // Not up and down, which would stop at the buttons.
         Screen::Price => Some((Action::PageStep(-1), Action::PageStep(1))),
         Screen::Deals => Some((Action::Left, Action::Right)),
+        Screen::Picker => Some((Action::Up, Action::Down)),
         Screen::You if app.you.is_shelf() => Some((Action::Left, Action::Right)),
         Screen::You => Some((Action::Up, Action::Down)),
         // It scrolls freely, line by line of covers.
@@ -473,6 +563,14 @@ pub fn click(mut event: On<PointerClick>, targets: Query<&Click>, worker: Res<Wo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_of_the_mouse() {
+        assert_eq!(stroke(Vec2::new(0.01, 0.0)), Some(Action::Back));
+        assert_eq!(stroke(Vec2::new(-0.3, 0.05)), Some(Action::TabStep(-1)));
+        assert_eq!(stroke(Vec2::new(0.02, -0.3)), Some(Action::Quick));
+        assert_eq!(stroke(Vec2::new(0.2, 0.2)), None);
+    }
 
     #[test]
     fn holding_starts_after_a_moment_and_runs_evenly() {

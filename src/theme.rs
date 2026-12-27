@@ -42,11 +42,12 @@ struct Fonts {
 }
 
 pub fn plugin(app: &mut bevy::app::App) {
+    app.init_resource::<TextSize>().add_systems(PostUpdate, enlarge.before(bevy::ui::UiSystems::Prepare));
     app.add_systems(PreStartup, load).add_systems(Update, warm_up);
 }
 
 /// Sizes and weights in use, the ones seen first at the front. Add yours when a screen uses a new one.
-const STYLES: [(f32, u16); 51] = [
+const STYLES: [(f32, u16); 53] = [
     (30.0, 800),
     (34.0, 700),
     (32.0, 700),
@@ -93,9 +94,11 @@ const STYLES: [(f32, u16); 51] = [
     (26.0, 700),
     (19.0, 600),
     (36.0, 600),
+    (76.0, 800),
+    (40.0, 500),
+    (25.0, 500),
     (200.0, 800),
     (150.0, 800),
-    (40.0, 500),
     (32.0, 500),
     (36.0, 500),
 ];
@@ -138,6 +141,34 @@ fn load(mut fonts: ResMut<Assets<Font>>, mut commands: Commands) {
     commands.insert_resource(Fonts { _figtree: files.map(|file| fonts.add(Font::from_bytes(file.to_vec()))) });
 }
 
+/// Steps above the usual size of small words.
+#[derive(Resource, Clone, Copy, Default, PartialEq)]
+pub struct TextSize(pub u32);
+
+/// The size of a text before that.
+#[derive(Component, Clone, Copy)]
+struct Usual(f32);
+
+impl TextSize {
+    /// Large words are easy to read already.
+    fn of(self, usual: f32) -> f32 {
+        let share = ((44.0 - usual) / 16.0).clamp(0.0, 1.0);
+        usual * (1.0 + 0.09 * self.0.min(2) as f32 * share)
+    }
+}
+
+fn enlarge(size: Res<TextSize>, mut texts: Query<(Ref<Usual>, &mut TextFont)>) {
+    // Nothing to do for those who never asked for it.
+    if size.0 == 0 && !size.is_changed() {
+        return;
+    }
+    for (usual, mut font) in &mut texts {
+        if size.is_changed() || usual.is_added() {
+            font.font_size = FontSize::Px(size.of(usual.0));
+        }
+    }
+}
+
 /// There are files for the weights 500, 600, 700 and 800.
 pub fn text(value: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
     (
@@ -151,6 +182,7 @@ pub fn text(value: impl Into<String>, size: f32, weight: u16, color: Color) -> i
         // Large words look loose without this.
         LetterSpacing::Px(if size >= 40.0 || weight >= 800 { size * -0.03 } else { 0.0 }),
         TextColor(color),
+        Usual(size),
         Pickable::IGNORE,
     )
 }

@@ -29,6 +29,8 @@ pub enum Msg {
     History(History),
     /// Games that are not installed, and the number of the question this answers.
     Owned(Owned, u64),
+    /// Something about the library, and the number of the look that found it.
+    Found(Box<crate::stock::Found>, u64),
     /// A store was asked to install a game.
     Installing(Result<(), String>),
     Details(String, Result<Details, String>),

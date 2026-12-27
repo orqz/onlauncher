@@ -71,6 +71,10 @@ impl Desk for Real {
     fn battery(&self) -> Option<Charge> {
         system::battery()
     }
+
+    fn online(&self) -> Option<bool> {
+        super::network::read("/sys/class/net".as_ref())
+    }
 }
 
 const OBJECT: &str = "/org/mpris/MediaPlayer2";

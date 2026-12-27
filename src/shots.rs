@@ -12,6 +12,8 @@
 //! `hours` and `needs` make up how long the selected game takes and what is missing to play it.
 //! `write:words` opens the keyboard on screen with these words.
 //! `quick` opens the quick menu of a PC that is made up.
+//! `sheet:keys`, `buttons`, `test` or the number of a page of the first start opens that page.
+//! `asleep` starts the screen saver and `asleep:off` ends it.
 //! `mouse:x:y` moves the mouse to a pixel, `press` and `release` are its left button.
 //! `trailer` plays the one of the open page, silently and never in a browser. `trailer:broken` acts as if it failed.
 //! `type:abc` also types into the open field. `pretend:works`, `refused`, `offline` or `startup` shows settings that
@@ -22,10 +24,15 @@
 //! `refused`, `nokey`, `none` and `loading` show the other states. `rated:9` gives half stars, `noted:words` writes a
 //! note, `sessions:31` makes them up, and `star:7` clicks half a star, and
 //! `spot:all`, `latest`, `rarest`, `rating`, `note` or `help` presses that part of the third page.
+//! `facts` makes up genres, lengths and drives, and `collections:5` so many collections. `sift` opens the filters,
+//! `lists` the shelves and collections of a game, `choose:3` takes an entry of that list, `picker` asks what to play,
+//! `ask` lets it choose and `spin` takes another one.
+//! `calm` turns reduced motion on.
 //! `ONLAUNCHER_GAMES` can name a JSON file with games to show in place of the real library.
 use crate::{
     frames::Case,
     friends::{Friend, Friends, Playing, Status},
+    sheet::Page,
     state::{Action, App, Spot, Strip, Tab, prices::News},
     worker::{Beat, Msg, Worker},
     writing::Blank,
@@ -45,7 +52,10 @@ use onlauncher_core::{
     Game, LaunchTarget, Rating, Requirement, Shelf,
     achievements::{Achievement, Achievements},
     history::{self, History, Part, PlaySession},
-    library::owned::{Owned, OwnedGame},
+    library::{
+        facts::{Controller, Facts},
+        owned::{Owned, OwnedGame},
+    },
     meta::BeatTimes,
 };
 use std::{
@@ -139,7 +149,7 @@ fn step(
     };
     let (name, value) = step.split_once(':').unwrap_or((&step, ""));
     let (value, after) = match name {
-        "page" | "filter" | "key" | "day" | "star" | "spot" => value.split_once(':').unwrap_or((value, "")),
+        "page" | "filter" | "key" | "day" | "star" | "spot" | "choose" => value.split_once(':').unwrap_or((value, "")),
         _ => (value, value),
     };
     // Long enough for a screenshot to be written, or for the interface to settle.
@@ -194,7 +204,27 @@ fn step(
             let unit = if name == "wheel" { MouseScrollUnit::Line } else { MouseScrollUnit::Pixel };
             return scroll(unit, value.parse().unwrap_or(-1.0));
         }
+        "calm" => return app.config.reduce_motion = value != "off",
         "say" => return app.say(value),
+        // The screen saver, as if nobody had been here for a while.
+        "asleep" => return app.asleep = value != "off",
+        "sheet" => {
+            return app.open_sheet(match value {
+                "buttons" => Page::Buttons,
+                "test" => Page::Test,
+                "keys" => Page::Keys,
+                page => Page::Tour(page.parse().unwrap_or(0)),
+            });
+        }
+        // `look:contrast`, `look:large` and `look:largest` turn those settings on.
+        "look" => {
+            script.wait = 0.0;
+            match value {
+                "contrast" => app.config.comfort.contrast = true,
+                size => app.config.comfort.text_size = if size == "large" { 1 } else { 2 },
+            }
+            return app.touch();
+        }
         "pad" => return app.gamepad = value != "off",
         // Made-up deals from a JSON file, or none at all.
         "sale" => {
@@ -245,6 +275,16 @@ fn step(
             return app.touch();
         }
         "owned" => return own(&mut app, value.parse().unwrap_or(100)),
+        // Made-up genres, lengths and drives, so that everything can be filtered and picked.
+        "facts" => {
+            script.wait = 0.0;
+            return facts(&mut app);
+        }
+        // Made-up collections, so many on top of those that are always there.
+        "collections" => {
+            script.wait = 0.0;
+            return collections(&mut app, value.parse().unwrap_or(5));
+        }
         "few" => {
             let games = app.games.iter().take(value.parse().unwrap_or(6)).cloned().collect();
             return app.receive(Msg::Library(games));
@@ -327,6 +367,14 @@ fn step(
             _ => Spot::All,
         }),
         "shelf" => Action::Shelf,
+        "sift" => Action::View,
+        "lists" => Action::PutOn,
+        "choose" => Action::Choose(value.parse().unwrap_or(0)),
+        "picker" => Action::Picker,
+        // Unlike `accept` this can never start the game that was found.
+        "spin" => Action::Trailer,
+        "ask" if app.picker.as_ref().is_some_and(|picker| picker.step == crate::picker::Step::Ask) => Action::Play,
+        "ask" => return,
         // The wished price on a page of prices.
         "wished" if app.shop.sheet.is_some() => Action::Trailer,
         "all" => Action::AllGames,
@@ -461,6 +509,47 @@ fn own(app: &mut App, count: usize) {
     owned.games.sort_by_key(|owned| owned.game.title.to_lowercase());
     let number = app.stores.asked;
     app.receive(Msg::Owned(owned, number));
+}
+
+fn facts(app: &mut App) {
+    let genres = ["Action", "Adventure", "RPG", "Indie", "Strategy", "Puzzle"];
+    for (at, game) in app.games.clone().iter().enumerate() {
+        let facts = Facts {
+            genres: vec![genres[at % 6].into(), genres[(at / 2 + 3) % 6].into()],
+            released: Some(1_300_000_000 + at as u64 * 20_000_000),
+            controller: (at % 3 != 2).then_some(Controller::Full),
+            solo: at % 5 != 4,
+            together: at % 2 == 0,
+            coop: at % 2 == 0,
+            couch: at % 6 == 0,
+            hours: (at % 4 != 3).then_some([1.5, 9.0, 24.0, 61.0][at / 4 % 4]),
+            size: Some((at as u64 * 7 % 90 + 1) << 30),
+            drive: Some(if at % 3 == 0 { "Games" } else { "System" }.into()),
+        };
+        app.stock.facts.insert(game.id.clone(), facts);
+    }
+    app.sort_grid();
+    app.count_chances();
+}
+
+fn collections(app: &mut App, count: usize) {
+    let names = [
+        "On the couch",
+        "Cosy evenings",
+        "One more run",
+        "Old favourites",
+        "Hard ones",
+        "A collection with quite a long name to it",
+    ];
+    let ids: Vec<String> = app.games.iter().map(|game| game.id.clone()).collect();
+    for at in 0..count {
+        let library = &mut app.config.library;
+        let name = library.spare_name(names[at % names.len()]);
+        if let Some(id) = library.collect(&name, None) {
+            library.sort_in(id, ids.iter().skip(at * 3 % ids.len().max(1)).take(at * 4 + 1).map(String::as_str), true);
+        }
+    }
+    app.sort_grid();
 }
 
 /// Made-up sessions of the last three months, and what the user thinks of some games. `new` is only this evening.

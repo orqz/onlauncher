@@ -241,6 +241,7 @@ impl App {
             self.you.from = Some((self.tab, page));
         }
         self.close_friends();
+        self.picker = None;
         self.settings.leave();
         (self.tab, self.menu, self.page_open, self.viewing) = (Tab::You, false, false, false);
         (self.you.part, self.you.day, self.you.selected) = (Part::Games, None, 0);

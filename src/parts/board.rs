@@ -113,6 +113,8 @@ impl Row {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Face {
+    /// Words alone.
+    Bare,
     Icon(Icon),
     /// Their picture, or the first letter of their name.
     Person(Option<PathBuf>, Color),
@@ -126,6 +128,8 @@ pub enum End {
     /// In percent. It may be more than 100.
     Slider(u32),
     Cover(Option<PathBuf>),
+    /// A button or key.
+    Sign(super::prompt::Prompt),
     /// One of several, and whether it is the one.
     Chosen(bool),
 }
@@ -677,6 +681,7 @@ fn fill_row(card: &mut ChildSpawnerCommands, board: Entity, row: &Row, top: f32,
     let large = row.height > 95.0;
     let left = match row.face {
         Face::Person(..) => 14.0,
+        Face::Bare => 30.0,
         Face::Icon(_) if large => 34.0,
         Face::Icon(_) => 30.0,
     };
@@ -694,6 +699,7 @@ fn fill_row(card: &mut ChildSpawnerCommands, board: Entity, row: &Row, top: f32,
     }
     line.with_children(|line| {
         match &row.face {
+            Face::Bare => {}
             Face::Icon(picture) => _ = line.spawn(icon(*picture, if large { 36.0 } else { 32.0 }, ink)),
             Face::Person(path, color) => _ = line.spawn(avatar(&row.words, path.clone(), *color, Some(theme::ONLINE))),
         }
@@ -707,7 +713,7 @@ fn fill_row(card: &mut ChildSpawnerCommands, board: Entity, row: &Row, top: f32,
         };
         let size = if large {
             29.0
-        } else if matches!(row.face, Face::Person(..)) {
+        } else if matches!(row.face, Face::Person(..)) || row.height < 60.0 {
             23.0
         } else {
             27.0
@@ -725,6 +731,7 @@ fn fill_row(card: &mut ChildSpawnerCommands, board: Entity, row: &Row, top: f32,
                 line.spawn((room, Pickable::IGNORE)).with_child((label(value, 27.0, 500, quiet), Cut::new(value)));
                 line.spawn(icon(Icon::Next, 26.0, quiet));
             }
+            End::Sign(sign) => _ = line.spawn(super::prompt::prompt(*sign, (row.height - 12.0).min(48.0), ink)),
             End::Chosen(chosen) => {
                 if *chosen {
                     line.spawn(icon(Icon::Check, 32.0, ink));

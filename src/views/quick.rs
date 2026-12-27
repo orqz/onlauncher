@@ -268,6 +268,9 @@ fn contents(app: &App, friends: &Friends, rest: &Rest) -> Board {
 
     let mut notes: Vec<_> = rest.pads().into_iter().map(|pad| note(Icon::Controller, pad.charge)).collect();
     notes.extend(quick.facts.battery.map(|charge| note(Icon::Battery, Some(charge))));
+    if quick.facts.online == Some(false) {
+        notes.push((Icon::Alert, "No network".into(), true));
+    }
     let mut cards: Vec<_> = song(app).into_iter().chain(sound(app)).collect();
     if quick.page == Page::Main {
         cards.extend(people(app, friends, usize::MAX));

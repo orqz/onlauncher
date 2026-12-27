@@ -5,12 +5,18 @@ use crate::{
     grid::{Filter, Part},
     input::Click,
     motion::{Feel, Spring},
-    parts::{Fade, Flow, Icon, Paint, Pose, at, label, light_up, main_button, second_button},
+    parts::{
+        Fade, Flow, Icon, Paint, Pose, at, dark_pill, label, light_up, main_button,
+        prompt::{Prompt, prompt},
+        second_button,
+    },
+    sift::Spot,
     state::{Action, App, Tab},
     theme,
     views::{Screen, differs, home},
 };
 use bevy::prelude::*;
+use onlauncher_core::pad::Place;
 
 const HEIGHT: f32 = 66.0;
 
@@ -44,7 +50,7 @@ pub fn hint(
         }
         let screen = screens.iter().find(|(_, screen)| **screen == Screen::Search);
         if let (Some(words), Some((screen, _))) = (words, screen) {
-            let node = Node { justify_content: JustifyContent::FlexEnd, ..at(theme::EDGE, 0.0, layout.room, HEIGHT) };
+            let node = Node { justify_content: JustifyContent::FlexEnd, ..at(layout.left, 0.0, layout.room, HEIGHT) };
             let around = commands.spawn((node, Pose::default(), Fade(0.0), Pickable::IGNORE, ChildOf(screen))).id();
             commands.entity(around).with_child((second_button(words, Icon::Add), Click(Action::Open(Tab::Settings))));
             memory.part = Some(around);
@@ -72,7 +78,7 @@ pub fn hint(
 type Empty = (String, Option<(&'static str, Icon, Action)>);
 
 fn reason(app: &App) -> Option<Empty> {
-    if !app.grid.shown.is_empty() || Screen::of(app) != Screen::Search {
+    if !app.grid.shown.is_empty() || app.grid.in_tiles() || Screen::of(app) != Screen::Search {
         return None;
     }
     Some(match &app.grid.search {
@@ -81,6 +87,10 @@ fn reason(app: &App) -> Option<Empty> {
             ("Add your first game".into(), Some(("Add games", Icon::Add, Action::Open(Tab::Add))))
         }
         Some(wanted) => (format!("No game called {}", wanted.trim()), None),
+        None if app.grid.sift.is_some() => ("No game fits".into(), None),
+        None if app.grid.count() > 0 => {
+            ("No game fits".into(), Some(("Clear the filters", Icon::Again, Action::Sift(Spot::Clear))))
+        }
         None if app.grid.filter == Filter::All => ("Nothing here yet".into(), None),
         None => ("Nothing here yet".into(), Some(("All games", Icon::Home, Action::Filter(0)))),
     })
@@ -114,7 +124,7 @@ pub fn empty(
         align_items: AlignItems::Center,
         justify_content: JustifyContent::Center,
         row_gap: px(38),
-        ..at(theme::EDGE, layout.screen.y * 0.36, layout.room, 300.0)
+        ..at(layout.left, layout.screen.y * 0.36, layout.room, 300.0)
     };
     let part = commands.spawn((node, Flow::arrive(1, Vec2::new(0.0, 40.0)), Pickable::IGNORE, ChildOf(screen))).id();
     commands.entity(part).with_child(label(words, 52.0, 700, theme::WHITE));
@@ -122,4 +132,75 @@ pub fn empty(
         commands.entity(part).with_child((main_button(words, icon), Click(action)));
     }
     memory.part = Some(part);
+}
+
+/// Words, and the sign of the button that does it.
+type Signs = Vec<(Option<Prompt>, String)>;
+
+/// What the buttons do while games are being chosen, and the way back after a collection was deleted.
+pub fn signs(
+    app: Res<App>,
+    screens: Query<(Entity, &Screen)>,
+    mut flows: Query<&mut Flow>,
+    mut commands: Commands,
+    mut shown: Local<(Signs, Option<Entity>)>,
+) {
+    let on = Screen::of(&app) == Screen::Search && app.choices.is_none();
+    let sign = |place, words: &str| (Some(app.prompt(place)), words.to_owned());
+    let now: Signs = match (&app.grid.marks, &app.removed) {
+        (Some(marks), _) if on => match marks.into {
+            Some(_) => {
+                vec![sign(Place::Bottom, "Choose"), sign(Place::SmallRight, "Done"), sign(Place::Right, "Cancel")]
+            }
+            None => vec![
+                sign(Place::Bottom, "Choose"),
+                sign(Place::Left, "Shelves and collections"),
+                sign(Place::Right, "Done"),
+            ],
+        },
+        (_, Some(removed)) if on && app.grid.in_tiles() => {
+            vec![(None, format!("{} is deleted", removed.collection.1.name)), sign(Place::Left, "Undo")]
+        }
+        _ => vec![],
+    };
+    if shown.0 == now {
+        return;
+    }
+    let below = Vec2::new(0.0, 90.0);
+    if let Some(mut old) = shown.1.take().and_then(|old| flows.get_mut(old).ok()) {
+        old.leave(0, below);
+    }
+    if !now.is_empty()
+        && let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Search)
+    {
+        let row = Node {
+            position_type: PositionType::Absolute,
+            bottom: px(INSET + 30.0),
+            width: percent(100),
+            justify_content: JustifyContent::Center,
+            ..default()
+        };
+        let node = Node {
+            height: px(66),
+            padding: px(30).horizontal(),
+            column_gap: px(14),
+            align_items: AlignItems::Center,
+            ..default()
+        };
+        let row = commands.spawn((row, Flow::arrive(0, below), ZIndex(3), Pickable::IGNORE, ChildOf(screen))).id();
+        let pill = commands.spawn((dark_pill(node), Pickable::IGNORE, ChildOf(row))).id();
+        for (index, (button, words)) in now.iter().enumerate() {
+            if let Some(button) = button {
+                let around = Node { margin: px(if index > 0 { 18 } else { 0 }).left(), ..default() };
+                commands.spawn((around, Pickable::IGNORE, ChildOf(pill))).with_child(prompt(
+                    *button,
+                    34.0,
+                    theme::WHITE,
+                ));
+            }
+            commands.entity(pill).with_child(label(words.as_str(), 23.0, 600, theme::WHITE));
+        }
+        shown.1 = Some(row);
+    }
+    shown.0 = now;
 }

@@ -4,9 +4,7 @@ use crate::{
     state::{App, Scan},
     worker::{Msg, Worker},
 };
-use bevy::platform::collections::HashSet;
 use onlauncher_core::{
-    Game,
     history::History,
     library::{
         self,
@@ -57,27 +55,6 @@ impl App {
             self.stores.problem = owned.problem;
             self.fill(None, Some(owned.games.into_iter().map(|owned| owned.game).collect()));
         }
-    }
-
-    /// Puts new games in the place of the old ones, where there are any. Selections stay on their games.
-    pub fn fill(&mut self, installed: Option<Vec<Game>>, owned: Option<Vec<Game>>) {
-        let selected = |shown: &[usize], at: usize| shown.get(at).map(|&at| self.games[at].id.clone());
-        let home = selected(&self.shown, self.selected);
-        let grid = selected(&self.grid.shown, self.grid.selected);
-        let before = self.games.split_off(self.installed);
-        if let Some(installed) = installed {
-            self.games = installed;
-        }
-        let known: HashSet<&str> = self.games.iter().map(|game| game.id.as_str()).collect();
-        let mut owned = owned.unwrap_or(before);
-        owned.retain(|game| !known.contains(game.id.as_str()));
-        drop(known);
-        self.installed = self.games.len();
-        self.games.append(&mut owned);
-        self.history.fill(&mut self.games);
-        self.list(home);
-        self.fill_grid(grid);
-        self.fill_you();
     }
 
     /// The selected game is not installed yet, so its main button installs it.

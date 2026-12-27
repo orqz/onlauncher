@@ -4,6 +4,7 @@
 #![cfg_attr(feature = "throwaway-home", allow(dead_code))]
 mod battery;
 mod music;
+mod network;
 mod pretend;
 // Left out of tests altogether, so that no mistake in one can reach the PC.
 #[cfg(not(any(test, feature = "throwaway-home")))]
@@ -46,6 +47,8 @@ pub trait Desk: Send + Sync {
     fn press(&self, song: &Song, press: Press) -> Result<(), String>;
     /// The battery of the PC itself.
     fn battery(&self) -> Option<Charge>;
+    /// Whether this PC is on a network. None when nobody can tell.
+    fn online(&self) -> Option<bool>;
 }
 
 /// The real one, or one that only pretends.

@@ -110,7 +110,11 @@ fn speak(time: Res<Time<Real>>, window: Option<Single<&Window>>, mut app: ResMut
         speaker.taste.launched = None;
     }
     if let Some(play) = cue.filter(|_| on).and_then(|cue| speaker.taste.pick(cue, time.elapsed())) {
-        speaker.output.play(Play { gain: play.gain * volume.unwrap_or(0.0), ..play });
+        speaker.output.play(Play {
+            gain: play.gain * volume.unwrap_or(0.0),
+            pitch: play.pitch * app.config.sound.tone.pitch(),
+            ..play
+        });
     }
 }
 

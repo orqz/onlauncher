@@ -535,7 +535,9 @@ fn spawn(commands: &mut Commands, screen: Entity, layout: &Layout) -> Parts {
 fn card(commands: &mut Commands, parent: Entity, layout: &Layout, section: Section, dark: bool) -> [Entity; 2] {
     let (words, picture) = match section {
         Section::General => ("General", Icon::Power),
-        Section::Comfort => ("Comfort", Icon::Controller),
+        Section::Comfort => ("Comfort", Icon::Moon),
+        Section::Controller => ("Controller", Icon::Controller),
+        Section::Screen => ("Screen", Icon::View),
         Section::Overlay => ("Overlay", Icon::Pulse),
         Section::Connections => ("Connections", Icon::Link),
         Section::Prices => ("Prices", Icon::Deals),

@@ -85,6 +85,10 @@ impl Desk for Pretend {
         Ok(())
     }
 
+    fn online(&self) -> Option<bool> {
+        Some(true)
+    }
+
     fn battery(&self) -> Option<Charge> {
         None
     }

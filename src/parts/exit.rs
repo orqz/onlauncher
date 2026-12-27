@@ -39,7 +39,7 @@ impl Exit {
 
 fn exit(time: Res<Time>, trip: Res<Trip>, still: Res<Still>, mut parts: Query<(&mut Exit, &mut Pose)>) {
     let dt = time.delta_secs().min(0.05);
-    let away = trip.is_away();
+    let away = trip.is_away() || trip.resting;
     let goal = away as u8 as f32;
     for (mut exit, mut pose) in &mut parts {
         let order = exit.order;

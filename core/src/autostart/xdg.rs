@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 const FILE: &str = "autostart/onlauncher.desktop";
+const WHAT: &str = "Start onlauncher with the PC";
 
 /// Desktops that start XDG autostart files, as named in `XDG_CURRENT_DESKTOP`.
 const DESKTOPS: [&str; 13] = [
@@ -66,15 +67,20 @@ fn locate(exe: PathBuf, var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
 }
 
 pub fn read() -> io::Result<Option<String>> {
-    Ok(super::read_file(&file()?)?.and_then(|content| parse(&String::from_utf8_lossy(&content))))
+    read_from(FILE)
+}
+
+/// The same for another entry of onlauncher, by its place in the folder for settings.
+pub fn read_from(entry: &str) -> io::Result<Option<String>> {
+    Ok(super::read_file(&file(entry)?)?.and_then(|content| parse(&String::from_utf8_lossy(&content))))
 }
 
 pub fn write(program: &str) -> io::Result<()> {
-    super::write_file(&file()?, &entry(program))
+    super::write_file(&file(FILE)?, &entry(program, WHAT, FLAG))
 }
 
 pub fn remove() -> io::Result<()> {
-    super::remove_file(&file()?)
+    super::remove_file(&file(FILE)?)
 }
 
 /// Says so when nothing on this desktop seems to start the entry.
@@ -110,21 +116,21 @@ pub fn shell_command(program: &str) -> String {
     format!("'{}' {FLAG}", program.replace('\'', r"'\''"))
 }
 
-fn file() -> io::Result<PathBuf> {
-    file_in(std::env::var_os("XDG_CONFIG_HOME"), std::env::home_dir())
+pub fn file(entry: &str) -> io::Result<PathBuf> {
+    file_in(entry, std::env::var_os("XDG_CONFIG_HOME"), std::env::home_dir())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "The home folder is unknown."))
 }
 
-fn file_in(config: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+fn file_in(entry: &str, config: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
     // The specification says to ignore a relative path.
     let config = config.map(PathBuf::from).filter(|dir| dir.is_absolute());
     let config = config.or_else(|| home.filter(|dir| dir.is_absolute()).map(|dir| dir.join(".config")))?;
-    Some(config.join(FILE))
+    Some(config.join(entry))
 }
 
-fn entry(program: &str) -> String {
+pub fn entry(program: &str, what: &str, flag: &str) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=onlauncher\nComment=Start onlauncher with the PC\nExec={} {FLAG}\n\
+        "[Desktop Entry]\nType=Application\nName=onlauncher\nComment={what}\nExec={} {flag}\n\
          Terminal=false\n",
         quote(program)
     )
@@ -210,7 +216,7 @@ mod tests {
     #[test]
     fn reads_back_what_it_writes() {
         for program in ["/usr/bin/onlauncher", "/my games/onlauncher", ODD] {
-            assert_eq!(parse(&entry(program)).as_deref(), Some(program));
+            assert_eq!(parse(&entry(program, WHAT, FLAG)).as_deref(), Some(program));
         }
     }
 
@@ -223,7 +229,7 @@ mod tests {
 
     #[test]
     fn an_entry_can_be_switched_off_without_being_deleted() {
-        let on = entry("/usr/bin/onlauncher");
+        let on = entry("/usr/bin/onlauncher", WHAT, FLAG);
         assert_eq!(parse(&format!("{on}Hidden=true\n")), None);
         assert_eq!(parse(&format!("{on}X-GNOME-Autostart-enabled = false\n")), None);
         assert!(parse(&format!("{on}Hidden=false\n")).is_some());
@@ -241,11 +247,11 @@ mod tests {
     fn finds_the_autostart_folder() {
         let home = || Some(PathBuf::from("/home/me"));
         let default = Some(PathBuf::from("/home/me/.config/autostart/onlauncher.desktop"));
-        assert_eq!(file_in(Some("/cfg".into()), home()), Some("/cfg/autostart/onlauncher.desktop".into()));
-        assert_eq!(file_in(None, home()), default);
-        assert_eq!(file_in(Some("".into()), home()), default);
-        assert_eq!(file_in(Some("relative".into()), home()), default);
-        assert_eq!(file_in(None, None), None);
+        assert_eq!(file_in(FILE, Some("/cfg".into()), home()), Some("/cfg/autostart/onlauncher.desktop".into()));
+        assert_eq!(file_in(FILE, None, home()), default);
+        assert_eq!(file_in(FILE, Some("".into()), home()), default);
+        assert_eq!(file_in(FILE, Some("relative".into()), home()), default);
+        assert_eq!(file_in(FILE, None, None), None);
     }
 
     #[test]

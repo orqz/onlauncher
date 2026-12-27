@@ -15,7 +15,7 @@ mod stars;
 pub use exit::Exit;
 pub use flow::{Count, Flow, Press, Word};
 pub use icons::{Drawn, Icon, icon};
-pub use paint::{Fade, Line, Paint, Pose, Shade};
+pub use paint::{Contrast, Fade, Line, Paint, Pose, Shade};
 pub use picture::{Fit, Picture, crop, picture};
 pub use plate::{Covered, plate};
 pub use stars::{Stars, stars, stars_to_pick, step as step_stars, width as stars_width};
@@ -208,6 +208,12 @@ pub fn avatar(name: &str, path: Option<PathBuf>, color: Color, dot: Option<Color
         justify_content: JustifyContent::Center,
         ..default()
     };
+    // The colour is not the only sign: away has a hole in the dot, and busy a line through it.
+    let hole = match dot {
+        Some(color) if color == theme::AWAY => at(3.5, 3.5, 6.0, 6.0),
+        Some(color) if color == theme::BUSY => at(2.0, 5.0, 9.0, 3.0),
+        _ => Node { display: Display::None, ..default() },
+    };
     let spot = Node {
         position_type: PositionType::Absolute,
         right: px(-2),
@@ -228,6 +234,7 @@ pub fn avatar(name: &str, path: Option<PathBuf>, color: Color, dot: Option<Color
                 BorderColor::all(Color::NONE),
                 Line(if dot.is_some() { theme::DARK } else { Color::NONE }),
                 Pickable::IGNORE,
+                children![(pill(hole, theme::DARK), Pickable::IGNORE)],
             ),
         ],
     )

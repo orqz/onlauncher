@@ -9,6 +9,7 @@
 mod launch_agent;
 #[cfg(any(windows, test))]
 mod run_key;
+pub mod watcher;
 #[cfg(any(not(any(windows, target_os = "macos")), test))]
 mod xdg;
 

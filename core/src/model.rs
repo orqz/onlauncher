@@ -8,7 +8,7 @@ mod opinion;
 pub(crate) mod saved;
 mod start;
 
-pub use comfort::{Clock, Comfort, is_night};
+pub use comfort::{Clock, Comfort, Start, is_night};
 pub use library::{Ask, Collection, Company, Library, Mood, OwnArt, Rule, Sort, SpareTime};
 pub use opinion::{Opinion, Rating};
 pub use start::{Gamescope, StartOptions};
@@ -304,11 +304,33 @@ pub struct Sound {
     pub on: bool,
     /// From 0 to 1.
     pub volume: f32,
+    pub tone: Tone,
+}
+
+/// How high the interface sounds are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tone {
+    Deep,
+    #[default]
+    Usual,
+    Bright,
+}
+
+impl Tone {
+    pub const ALL: [Tone; 3] = [Tone::Usual, Tone::Deep, Tone::Bright];
+
+    pub fn pitch(self) -> f32 {
+        match self {
+            Tone::Deep => 0.75,
+            Tone::Usual => 1.0,
+            Tone::Bright => 1.335,
+        }
+    }
 }
 
 impl Default for Sound {
     fn default() -> Self {
-        Self { on: true, volume: 0.7 }
+        Self { on: true, volume: 0.7, tone: Tone::Usual }
     }
 }
 

@@ -33,6 +33,8 @@ pub struct Library {
     /// The other way round.
     pub reversed: bool,
     pub ask: Ask,
+    /// The collections that are there from the start were made. They can be deleted like any other.
+    pub begun: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -44,6 +46,18 @@ pub struct Collection {
     pub games: Vec<String>,
     /// Makes it a smart one: games that fit are in it by themselves.
     pub rule: Option<Rule>,
+}
+
+/// What the collections that are there from the start are filled with.
+fn starters() -> [Rule; 2] {
+    [Rule { almost_finished: true, ..Rule::default() }, Rule { unplayed: true, ..Rule::default() }]
+}
+
+impl Collection {
+    /// Nobody asked for this one, so it is only worth showing with games in it.
+    pub fn is_starter(&self) -> bool {
+        self.rule.as_ref().is_some_and(|rule| starters().contains(rule))
+    }
 }
 
 /// The user's own pictures of one game.
@@ -231,6 +245,33 @@ impl Library {
 
     fn collection_mut(&mut self, id: u32) -> Option<&mut Collection> {
         self.collections.iter_mut().find(|collection| collection.id == id)
+    }
+
+    /// Makes the collections everyone starts with. True the first time.
+    pub fn begin(&mut self) -> bool {
+        if std::mem::replace(&mut self.begun, true) {
+            return false;
+        }
+        for (name, rule) in ["Almost finished", "Never played"].iter().zip(starters()) {
+            self.collect(name, Some(rule));
+        }
+        true
+    }
+
+    /// `name`, or the first of "name 2", "name 3" and so on that no collection has.
+    pub fn spare_name(&self, name: &str) -> String {
+        let numbered = (2..1000).map(|number| format!("{name} {number}"));
+        std::iter::once(name.to_owned())
+            .chain(numbered)
+            .find(|name| self.free_name(name, None).is_some())
+            .unwrap_or_default()
+    }
+
+    /// Changes what a smart collection is filled with.
+    pub fn change_rule(&mut self, id: u32, rule: Rule) {
+        if let Some(collection) = self.collection_mut(id) {
+            collection.rule = Some(rule);
+        }
     }
 
     /// The id of the new collection. None without a name, or if the name is taken.

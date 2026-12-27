@@ -57,6 +57,8 @@ pub struct Trip {
     pub phase: Phase,
     /// Seconds spent in this phase.
     pub age: f32,
+    /// The screen saver is on, so everything floats off.
+    pub resting: bool,
 }
 
 impl Trip {
@@ -370,7 +372,7 @@ fn travel(time: Res<Time<Real>>, aside: Res<Aside>, app: Res<App>, mut trip: Res
         trip.age += if first { time.delta_secs().min(0.05) } else { time.delta_secs() };
     } else {
         debug!("{:?} after {:.1} s", phase, trip.age);
-        *trip = Trip { phase, age: 0.0 };
+        *trip = Trip { phase, age: 0.0, resting: false };
     }
 }
 

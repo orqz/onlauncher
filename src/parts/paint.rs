@@ -3,7 +3,7 @@ use super::Exit;
 use bevy::{platform::collections::HashSet, prelude::*, ui::UiSystems};
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.add_systems(PostUpdate, (pose, paint).before(UiSystems::Prepare));
+    app.init_resource::<Contrast>().add_systems(PostUpdate, (pose, paint).before(UiSystems::Prepare));
 }
 
 /// Where a node is drawn, compared to where the layout puts it. This is the only thing that writes `UiTransform`,
@@ -69,9 +69,26 @@ pub struct Line(pub Color);
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct Shade(pub f32);
 
+/// Whether grey words and thin lines stand out more.
+#[derive(Resource, Clone, Copy, Default, PartialEq)]
+pub struct Contrast(pub bool);
+
+/// Greys go most of the way to the end they are closer to. Colours that say something keep their hue.
+fn stronger(color: Color) -> Color {
+    let Srgba { red, green, blue, alpha } = color.to_srgba();
+    let alpha = if alpha > 0.0 { alpha.powf(0.45) } else { 0.0 };
+    let grey = red.max(green).max(blue) - red.min(green).min(blue) < 0.08;
+    let end = if red > 0.5 { 1.0 } else { 0.0 };
+    let by = if grey { 0.65 } else { 0.0 };
+    let part = |part: f32| part + (end - part) * by;
+    Color::srgba(part(red), part(green), part(blue), alpha)
+}
+
 fn paint(
+    contrast: Res<Contrast>,
     faded: Query<Entity, Or<(Changed<Fade>, Changed<Exit>)>>,
     painted: Query<Entity, Or<(Changed<Paint>, Changed<Line>, Changed<Shade>)>>,
+    all: Query<Entity, Or<(With<Paint>, With<Line>)>>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     fades: Query<&Fade>,
@@ -89,6 +106,9 @@ fn paint(
     mut dirty: Local<HashSet<Entity>>,
 ) {
     dirty.clear();
+    if contrast.is_changed() {
+        dirty.extend(&all);
+    }
     dirty.extend(&painted);
     for entity in &faded {
         dirty.insert(entity);
@@ -104,7 +124,9 @@ fn paint(
             .map(|e| fades.get(e).map_or(1.0, |fade| fade.0.clamp(0.0, 1.0)) * exits.get(e).map_or(1.0, Exit::seen))
             .product();
         let shown = |color: Color| color.with_alpha(color.alpha() * seen);
+        let clear = |color: Color| if contrast.0 { stronger(color) } else { color };
         if let Some(&Paint(color)) = paint {
+            let color = if text.is_some() || image.is_some() { clear(color) } else { color };
             if let Some((mut text, shadow)) = text {
                 text.set_if_neq(TextColor(shown(color)));
                 if let Some(mut shadow) = shadow {
@@ -121,7 +143,7 @@ fn paint(
         if let Some((&Shade(dark), mut shadow)) = shadow {
             shadow.0.iter_mut().for_each(|style| style.color = Color::BLACK.with_alpha(dark * seen));
         }
-        let Some(&Line(color)) = line else { continue };
+        let Some(color) = line.map(|line| clear(line.0)) else { continue };
         // Every node has a border colour, so the outline has to be asked first.
         if let Some(mut outline) = outline {
             if outline.color != shown(color) {
@@ -140,7 +162,7 @@ mod tests {
     #[test]
     fn fades_multiply_on_the_way_down() {
         let mut app = App::new();
-        app.add_systems(Update, paint);
+        app.init_resource::<Contrast>().add_systems(Update, paint);
         let leaf = app.world_mut().spawn((Paint(Color::WHITE), BackgroundColor(Color::NONE), Fade(0.5))).id();
         let middle = app.world_mut().spawn(Node::default()).add_child(leaf).id();
         let root = app.world_mut().spawn(Fade(0.5)).add_child(middle).id();

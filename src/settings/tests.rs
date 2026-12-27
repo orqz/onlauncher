@@ -26,7 +26,7 @@ const BEAT: Item = Item::Service(Service::Beat);
 #[test]
 fn the_focus_goes_from_the_menu_to_the_panel_and_back() {
     let mut app = settings(Section::General);
-    go(&mut app, &[Action::Down, Action::Down, Action::Right]);
+    go(&mut app, &[Action::Down, Action::Down, Action::Down, Action::Down, Action::Right]);
     assert_eq!((app.settings.section, app.settings.inside, app.settings.item()), (Section::Overlay, true, Item::Show));
     go(&mut app, &[Action::Left]);
     assert!(!app.settings.inside && !app.menu);
@@ -200,12 +200,18 @@ fn leaving_the_screen_forgets_what_was_typed() {
 
 #[test]
 fn comfort_changes_at_once() {
+    let mut app = settings(Section::Controller);
+    let rows = [Item::Swap, Item::Rumble].map(|item| Action::Set(Spot::Row(item)));
+    go(&mut app, &rows);
+    assert!(app.config.comfort.swap && !app.config.comfort.rumble);
     let mut app = settings(Section::Comfort);
-    go(&mut app, &[Action::Right, Action::Accept, Action::Down, Action::Accept, Action::Down, Action::Left]);
-    let comfort = &app.config.comfort;
-    assert_eq!((comfort.swap, comfort.rumble, comfort.clock), (true, false, Clock::Hours12));
-    go(&mut app, &[Action::Right, Action::Right]);
+    go(&mut app, &[Action::Set(Spot::Row(Item::Clock)), Action::Left]);
+    // A click goes on and left goes back again.
+    assert_eq!(app.config.comfort.clock, Clock::Automatic);
+    go(&mut app, &[Action::Left, Action::Left]);
     assert_eq!(app.config.comfort.clock, Clock::Hours24);
+    go(&mut app, &[Action::Set(Spot::Row(Item::Saver)), Action::Set(Spot::Part(Item::Saver, 1))]);
+    assert_eq!(app.config.comfort.screensaver, 30);
     assert!(app.settings.unsaved.is_some() && app.settings.inside);
 }
 

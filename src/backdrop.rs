@@ -23,31 +23,32 @@ pub const INSET: f32 = 18.0;
 
 /// The meaning of each value is in the shader.
 #[derive(ShaderType, Clone, Copy, Default, PartialEq)]
-struct Scene {
-    screen: Vec4,
-    wave: Vec4,
-    moves: Vec4,
-    shape: Vec4,
-    list: Vec4,
-    has: Vec4,
-    old_tint: Vec4,
-    new_tint: Vec4,
-    row: Vec4,
+pub struct Scene {
+    pub screen: Vec4,
+    pub wave: Vec4,
+    pub moves: Vec4,
+    pub shape: Vec4,
+    pub list: Vec4,
+    pub has: Vec4,
+    pub old_tint: Vec4,
+    pub new_tint: Vec4,
+    pub row: Vec4,
+    pub rest: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct Backdrop {
     #[uniform(0)]
-    scene: Scene,
+    pub scene: Scene,
     #[texture(1)]
     #[sampler(2)]
-    old_art: Handle<Image>,
+    pub old_art: Handle<Image>,
     #[texture(3)]
-    new_art: Handle<Image>,
+    pub new_art: Handle<Image>,
     #[texture(4)]
-    old_soft: Handle<Image>,
+    pub old_soft: Handle<Image>,
     #[texture(5)]
-    new_soft: Handle<Image>,
+    pub new_soft: Handle<Image>,
 }
 
 impl UiMaterial for Backdrop {
@@ -149,6 +150,8 @@ pub struct Glass {
     /// The same art for a row of cards, which comes and goes on its own.
     row: Handle<Backdrop>,
     panes: [Handle<Backdrop>; PANES],
+    /// The art of the screen saver, which covers everything.
+    pub saver: Handle<Backdrop>,
 }
 
 impl Glass {
@@ -203,6 +206,7 @@ impl Boot {
 
 pub fn plugin(app: &mut bevy::app::App) {
     embedded_asset!(app, "shaders/backdrop.wesl");
+    embedded_asset!(app, "shaders/smear.wesl");
     app.add_plugins(UiMaterialPlugin::<Backdrop>::default())
         .init_resource::<Boot>()
         .init_resource::<Stage>()
@@ -234,7 +238,8 @@ fn setup(mut commands: Commands, mut backdrops: ResMut<Assets<Backdrop>>) {
     ));
     let row = backdrops.add(first.clone());
     let panes = std::array::from_fn(|_| backdrops.add(first.clone()));
-    commands.insert_resource(Glass { window: backdrop, row, panes });
+    let saver = backdrops.add(first);
+    commands.insert_resource(Glass { window: backdrop, row, panes, saver });
 }
 
 /// Every screen says anew in each frame what it needs, so nothing of it stays behind when it is gone.
@@ -339,6 +344,7 @@ fn paint(
     scene.row = Vec4::new(stage.row, 0.0, stage.veil.x, stage.veil.y);
     scene.list = Vec4::new(stage.list.x * unit, stage.list.y * unit, stage.fade * unit, stage.friends * stage.home);
     scene.has.w = stage.blur;
+    scene.rest.z = app.config.comfort.light as u8 as f32;
     // The origin stays where it was while the art spreads, even when the list moves on.
     if spread.at > 0.995 {
         scene.wave = origin.extend(1.0).extend(still.0 as u8 as f32);

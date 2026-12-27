@@ -51,6 +51,10 @@ pub enum Icon {
     Menu,
     /// Tries something again.
     Again,
+    /// Filters.
+    Sift,
+    Higher,
+    Lower,
     Heart,
     HeartFilled,
     Bell,
@@ -420,6 +424,13 @@ impl Icon {
                 Lines(&[(6.0, 21.5), (24.0, 21.5)]),
             ],
             Icon::Again => &[Lines(&RING), Lines(&[(22.2, 12.9), (21.0, 7.5), (26.4, 7.3)])],
+            Icon::Sift => &[
+                Lines(&[(4.5, 8.5), (25.5, 8.5)]),
+                Lines(&[(8.5, 15.0), (21.5, 15.0)]),
+                Lines(&[(12.5, 21.5), (17.5, 21.5)]),
+            ],
+            Icon::Higher => &[Lines(&[(8.0, 18.5), (15.0, 11.5), (22.0, 18.5)])],
+            Icon::Lower => &[Lines(&[(8.0, 11.5), (15.0, 18.5), (22.0, 11.5)])],
             Icon::Speaker => &[Lines(&SPEAKER), Lines(&SOUND_NEAR), Lines(&SOUND_FAR)],
             Icon::Muted => {
                 &[Lines(&SPEAKER), Lines(&[(19.5, 12.0), (25.5, 18.0)]), Lines(&[(25.5, 12.0), (19.5, 18.0)])]
@@ -581,6 +592,9 @@ mod tests {
             Triangle,
             View,
             Menu,
+            Sift,
+            Higher,
+            Lower,
             Speaker,
             Muted,
             Headphones,

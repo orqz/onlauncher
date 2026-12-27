@@ -1,13 +1,18 @@
 //! Everything drawn over the backdrop. This file moves the screens; `shell.rs` has what stays on all of them.
 mod add;
+mod choices;
 mod deals;
 mod games;
 mod home;
 pub mod launch;
 mod page;
 pub mod parts;
+mod picker;
 pub mod quick;
+mod rows;
+mod saver;
 mod settings;
+mod sheet;
 mod shell;
 mod writing;
 mod you;
@@ -39,10 +44,12 @@ pub enum Screen {
     Add,
     Settings,
     You,
+    /// "What should I play?"
+    Picker,
 }
 
 impl Screen {
-    pub const ALL: [Screen; 9] = [
+    pub const ALL: [Screen; 10] = [
         Screen::Library,
         Screen::Front,
         Screen::Page,
@@ -52,11 +59,13 @@ impl Screen {
         Screen::Add,
         Screen::Settings,
         Screen::You,
+        Screen::Picker,
     ];
 
     pub fn of(app: &App) -> Self {
         match app.tab {
             _ if app.shop.sheet.is_some() => Screen::Price,
+            _ if app.picker.is_some() => Screen::Picker,
             Tab::Library | Tab::Search | Tab::You if app.page_open => Screen::Page,
             Tab::Library => Screen::Library,
             Tab::Search => Screen::Search,
@@ -71,7 +80,7 @@ impl Screen {
     fn order(self) -> i32 {
         match self {
             Screen::You => -1,
-            Screen::Library | Screen::Front | Screen::Page => 0,
+            Screen::Library | Screen::Front | Screen::Page | Screen::Picker => 0,
             Screen::Search => 1,
             Screen::Deals | Screen::Price => 2,
             Screen::Add => 3,
@@ -123,7 +132,16 @@ pub fn plugin(app: &mut bevy::app::App) {
         settings::plugin,
         parts::plugin,
     ))
-    .add_plugins((shell::plugin, launch::plugin, writing::plugin, quick::plugin, you::plugin))
+    .add_plugins((
+        shell::plugin,
+        launch::plugin,
+        writing::plugin,
+        quick::plugin,
+        saver::plugin,
+        sheet::plugin,
+        you::plugin,
+    ))
+    .add_plugins((picker::plugin, choices::plugin))
     .add_systems(Startup, setup)
     .add_systems(Update, (switch, power_on).in_set(Draw));
 }

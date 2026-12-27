@@ -14,6 +14,7 @@ struct Scene {
     old_tint: vec4<f32>,
     new_tint: vec4<f32>,
     row: vec4<f32>,      // deeper shade behind a row of cards, whether this draws the row itself, shade over blurred art at the left and from the middle on
+    rest: vec4<f32>,     // how far the window has opened beyond the edges of the screen, how much of all this is gone, less work for a slow card
 }
 
 @group(1) @binding(0) var<uniform> scene: Scene;
@@ -97,7 +98,7 @@ fn picture(art: texture_2d<f32>, soft: texture_2d<f32>, at: Place, glass: bool) 
 
 fn crisp(art: texture_2d<f32>, at: Place) -> vec3<f32> {
     // Art with enough pixels is sharp by itself, and behind a dark screen nobody can tell.
-    if (at.enlarged > 1.08 && scene.moves.w < 0.7) { return sharp(art, at.uv); }
+    if (at.enlarged > 1.08 && scene.moves.w < 0.7 && scene.rest.z < 0.5) { return sharp(art, at.uv); }
     return textureSampleLevel(art, smooth_sampler, at.uv, 0.0).rgb;
 }
 
@@ -186,10 +187,10 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
 
     // The white circle of the logo opens up into the window.
     let open = scene.shape.x;
-    let half_size = mix(vec2<f32>(CIRCLE * unit), window * 0.5, clamp(open, 0.0, 1.0));
+    let half_size = mix(vec2<f32>(CIRCLE * unit), window * 0.5, clamp(open, 0.0, 1.0)) + scene.rest.x * (INSET + RADIUS) * unit;
     let round = mix(CIRCLE, RADIUS, clamp(open * 1.6 - 0.6, 0.0, 1.0)) * unit;
     let outside = box_distance(from_middle, half_size, min(round, min(half_size.x, half_size.y)));
     color = mix(color, vec3<f32>(1.0), scene.shape.y);
     let shown = clamp(0.5 - outside, 0.0, 1.0) * step(0.0001, open);
-    return vec4<f32>(mix(GROUND, color, shown), 1.0);
+    return vec4<f32>(mix(GROUND, color, shown), 1.0 - scene.rest.y);
 }

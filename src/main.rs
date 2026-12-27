@@ -5,27 +5,35 @@
 mod art;
 mod aside;
 mod backdrop;
+mod choices;
 mod clock;
+mod combo;
 #[cfg(any(debug_assertions, feature = "measure"))]
 mod frames;
 mod friends;
 mod grid;
 mod input;
+mod lock;
 mod motion;
 mod online;
 #[cfg(target_os = "linux")]
 mod over;
 mod owned;
 mod parts;
+mod picker;
 mod quick;
 mod rest;
 mod rumble;
+mod screen;
 mod settings;
+mod sheet;
 #[cfg(any(debug_assertions, feature = "measure"))]
 mod shots;
+mod sift;
 mod single;
 mod sound;
 mod state;
+mod stock;
 mod theme;
 mod trailer;
 mod views;
@@ -39,14 +47,16 @@ use bevy::{
         RenderPlugin,
         settings::{MemoryHints, WgpuSettings},
     },
-    window::{ExitCondition, MonitorSelection, PresentMode, WindowMode},
+    window::{ExitCondition, PresentMode},
     winit::{UpdateMode, WinitSettings},
 };
 use std::time::Duration;
 use worker::{Msg, Worker};
 
 fn main() {
-    let windowed = std::env::args().any(|a| a == "--windowed");
+    if combo::is_watcher() {
+        return combo::watch();
+    }
     let Some(bell) = single::claim() else { return };
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -65,11 +75,7 @@ fn main() {
                 // Never tears, not even when a frame is late.
                 present_mode: PresentMode::Fifo,
                 resolution: (1600, 900).into(),
-                mode: if windowed {
-                    WindowMode::Windowed
-                } else {
-                    WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
-                },
+                mode: screen::first(onlauncher_core::Config::load().comfort.windowed),
                 ..default()
             }),
             // Closing the window to make room for a game is not the end; `aside` tells the two apart.
@@ -112,11 +118,13 @@ fn main() {
         .add_systems(Startup, |worker: Res<Worker>| {
             worker.run(|| Msg::Layout(onlauncher_core::letters::Layout::of_system()))
         })
-        .add_systems(PreUpdate, (scale, reduce_motion))
+        .add_systems(Startup, begin)
+        .add_systems(PreUpdate, (scale, look, screen::follow.run_if(any_with_component::<Window>)))
         .add_systems(
             Update,
             (
                 input::scroll,
+                input::notice,
                 input::write,
                 input::read,
                 receive,
@@ -159,8 +167,33 @@ fn scale(window: Single<&Window>, mut scale: ResMut<UiScale>) {
     }
 }
 
-fn reduce_motion(app: Res<state::App>, mut still: ResMut<motion::Still>) {
+/// Opens the screen that the user starts with, and welcomes those who are new.
+fn begin(mut app: ResMut<state::App>, worker: Res<Worker>) {
+    let tab = match app.config.comfort.start {
+        onlauncher_core::Start::Home => return welcome(&mut app),
+        onlauncher_core::Start::Games => state::Tab::Search,
+        onlauncher_core::Start::Deals => state::Tab::Deals,
+    };
+    app.open_tab(tab, &worker);
+}
+
+fn welcome(app: &mut state::App) {
+    // Whoever has settings knows their way.
+    let new = !onlauncher_core::data_dir().join("config.json").exists();
+    if new && !app.config.comfort.welcomed && !onlauncher_core::desk::is_scripted() {
+        app.open_sheet(sheet::Page::Tour(0));
+    }
+}
+
+fn look(
+    app: Res<state::App>,
+    mut still: ResMut<motion::Still>,
+    mut contrast: ResMut<parts::Contrast>,
+    mut size: ResMut<theme::TextSize>,
+) {
     still.set_if_neq(motion::Still(app.config.reduce_motion));
+    contrast.set_if_neq(parts::Contrast(app.config.comfort.contrast));
+    size.set_if_neq(theme::TextSize(app.config.comfort.text_size));
 }
 
 fn receive(
@@ -182,6 +215,10 @@ fn receive(
         }
     }
     app.fetch(&worker);
+    app.removed.take_if(|removed| {
+        removed.left -= time.delta_secs();
+        removed.left <= 0.0
+    });
     if let Some((_, left)) = &mut app.toast {
         *left -= time.delta_secs();
         if *left <= 0.0 {

@@ -4,7 +4,7 @@ use crate::{
     grid::Part,
     input::Click,
     motion::{Feel, Spring, Still, snap, stretch},
-    parts::{self, Covered, Flow, Icon, Inside, Paint, Pose, Press, at, dark_pill, icon, label, plate},
+    parts::{self, Covered, Flow, Icon, Inside, Line, Paint, Pose, Press, at, dark_pill, icon, label, plate},
     state::{Action, App, Tab},
     theme,
     views::{Screen, differs, home},
@@ -15,6 +15,8 @@ const PADDING: f32 = 6.0;
 const HEIGHT: f32 = BAR - 2.0 * PADDING;
 /// The thin line between two kinds of filters, with the space around it.
 const LINE: f32 = 26.0;
+/// The button for the filters, with a number on it.
+const SIFTER: f32 = 204.0;
 /// Width of the profile, which stands at the right end.
 const PROFILE: f32 = 356.0;
 const SEARCH: f32 = 173.0;
@@ -27,17 +29,20 @@ struct Parts {
     plate: Entity,
     items: Vec<Entity>,
     search: Entity,
+    sifter: Entity,
 }
 
 #[derive(Default)]
 pub struct Memory {
-    shown: Option<Vec<(String, usize, u8)>>,
+    shown: Option<(Vec<(String, usize, u8)>, usize)>,
     parts: Option<Parts>,
     x: Spring,
     width: Spring,
     scroll: Spring,
     focus: Spring,
     lit: Spring,
+    sift: Spring,
+    edge: Spring,
     /// The plate has a place to move on from.
     placed: bool,
 }
@@ -55,6 +60,7 @@ pub fn update(
     mut flows: Query<&mut Flow>,
     mut poses: Query<&mut Pose>,
     mut paints: Query<&mut Paint>,
+    mut lines: Query<&mut Line>,
     mut commands: Commands,
     mut memory: Local<Memory>,
 ) {
@@ -70,9 +76,8 @@ pub fn update(
         return;
     }
     let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Search) else { return };
-    let filters = app.filters();
-    let shown = filters.iter().map(|(filter, count)| (filter.name().to_owned(), *count, filter.kind())).collect();
-    if differs(&mut memory.shown, shown) {
+    let filters = words(&app);
+    if differs(&mut memory.shown, (filters.clone(), app.grid.count())) {
         let root = match memory.parts.take() {
             Some(old) => {
                 commands.entity(old.root).despawn_related::<Children>();
@@ -83,7 +88,7 @@ pub fn update(
                 commands.spawn((row, Flow::arrive(0, away), ZIndex(1), Pickable::IGNORE, ChildOf(screen))).id()
             }
         };
-        let parts = spawn(&mut commands, root, memory.shown.as_deref().unwrap_or_default());
+        let parts = spawn(&mut commands, root, &filters, app.grid.count());
         // Until the new words are measured the plate stays as it was.
         commands.entity(parts.plate).insert((
             Node { border_radius: BorderRadius::MAX, ..at(0.0, 0.0, memory.width.at, HEIGHT) },
@@ -102,16 +107,16 @@ pub fn update(
         if width <= 0.0 {
             return;
         }
-        if index > 0 && filters[index].0.kind() != filters[index - 1].0.kind() {
+        if index > 0 && filters[index].2 != filters[index - 1].2 {
             x += LINE;
         }
-        if filters[index].0 == app.grid.filter {
+        if filters.len() == 1 || filters[index].0 == app.grid.filter.name() {
             place = Some((x, width));
         }
         x += width;
     }
     let Some((at, width)) = place else { return };
-    let most = layout.screen.x - theme::EDGE - home::EDGE - PROFILE - SEARCH - 2.0 * 16.0 - 2.0 * PADDING;
+    let most = layout.screen.x - theme::EDGE - home::EDGE - PROFILE - SEARCH - SIFTER - 3.0 * 16.0 - 2.0 * PADDING;
     let room = x.min(most);
     let scroll = snap((at + width / 2.0 - room / 2.0).clamp(0.0, x - room), layout.unit);
     let feel = still.feel(if memory.placed { Feel::QUICK } else { Feel::from(f32::INFINITY) });
@@ -139,17 +144,40 @@ pub fn update(
     let lit = !app.menu && app.grid.part == Part::Search;
     memory.lit.follow(lit as u8 as f32, Feel::QUICK, dt);
     let light = memory.lit.at.clamp(0.0, 1.0);
-    if let Ok(mut fill) = paints.get_mut(parts.search) {
-        fill.set_if_neq(Paint(theme::PILL.mix(&theme::WHITE, light)));
+    let lit = !app.menu && app.grid.part == Part::Sifter;
+    memory.sift.follow(lit as u8 as f32, Feel::QUICK, dt);
+    memory.edge.follow(app.grid.sift.is_some() as u8 as f32, Feel::QUICK, dt);
+    let edge = memory.edge.at.clamp(0.0, 1.0);
+    if let Ok(mut line) = lines.get_mut(parts.sifter) {
+        line.set_if_neq(Line(theme::PILL_EDGE.mix(&theme::WHITE, edge)));
     }
-    for part in children.iter_descendants(parts.search).filter(|part| inside.contains(*part)) {
-        if let Ok(mut paint) = paints.get_mut(part) {
-            paint.set_if_neq(Paint(theme::MUTED.mix(&theme::DARK, light)));
+    for (button, light, rest) in [
+        (parts.search, light, theme::MUTED),
+        (parts.sifter, memory.sift.at.clamp(0.0, 1.0), theme::MUTED.mix(&theme::WHITE, edge)),
+    ] {
+        if let Ok(mut fill) = paints.get_mut(button) {
+            fill.set_if_neq(Paint(theme::PILL.mix(&theme::WHITE, light)));
+        }
+        for part in children.iter_descendants(button).filter(|part| inside.contains(*part)) {
+            if let Ok(mut paint) = paints.get_mut(part) {
+                paint.set_if_neq(Paint(rest.mix(&theme::DARK, light)));
+            }
         }
     }
 }
 
-fn spawn(commands: &mut Commands, root: Entity, filters: &[(String, usize, u8)]) -> Parts {
+/// The filters, or in their place what is shown instead: an open collection, or how many games are chosen.
+fn words(app: &App) -> Vec<(String, usize, u8)> {
+    if let Some(marks) = &app.grid.marks {
+        return vec![("Chosen".into(), marks.games.len(), 0)];
+    }
+    if let Some(open) = app.grid.open.and_then(|id| app.config.library.collection(id)) {
+        return vec![(open.name.clone(), app.grid.shown.len(), 0)];
+    }
+    app.grid.filters.iter().map(|(filter, count)| (filter.name().to_owned(), *count, filter.kind())).collect()
+}
+
+fn spawn(commands: &mut Commands, root: Entity, filters: &[(String, usize, u8)], count: usize) -> Parts {
     let node =
         Node { height: px(BAR), padding: px(PADDING).all(), overflow: Overflow::clip(), flex_shrink: 0.0, ..default() };
     let pill = commands.spawn((dark_pill(node), ChildOf(root))).id();
@@ -186,7 +214,11 @@ fn spawn(commands: &mut Commands, root: Entity, filters: &[(String, usize, u8)])
             if dark {
                 item.insert(Pickable::IGNORE);
             } else {
-                item.insert((Click(Action::Filter(index)), Press::default()));
+                // The name of an open collection leads nowhere.
+                item.insert(Press::default());
+                if filters.len() > 1 {
+                    item.insert(Click(Action::Filter(index)));
+                }
                 items.push(item.id());
             }
         }
@@ -197,7 +229,7 @@ fn spawn(commands: &mut Commands, root: Entity, filters: &[(String, usize, u8)])
     let dark = commands.spawn((dark, Covered(plate), Pickable::IGNORE, ChildOf(inner))).id();
     layer(commands, dark, true, &mut items);
 
-    let node = Node {
+    let node = || Node {
         height: px(BAR),
         padding: UiRect { left: px(26), right: px(32), ..default() },
         column_gap: px(14),
@@ -209,6 +241,37 @@ fn spawn(commands: &mut Commands, root: Entity, filters: &[(String, usize, u8)])
         (icon(Icon::Search, 28.0, theme::MUTED), Inside),
         (label("Search", 23.0, 600, theme::MUTED), Inside),
     ];
-    let search = commands.spawn((dark_pill(node), Press::default(), Click(Action::Search), words, ChildOf(root))).id();
-    Parts { root, pill, inner, plate, items, search }
+    let search =
+        commands.spawn((dark_pill(node()), Press::default(), Click(Action::Search), words, ChildOf(root))).id();
+    let words =
+        children![(icon(Icon::Sift, 28.0, theme::MUTED), Inside), (label("Filter", 23.0, 600, theme::MUTED), Inside),];
+    let sifter = (
+        dark_pill(Node {
+            padding: UiRect { left: px(26), right: px(if count > 0 { 24 } else { 32 }), ..default() },
+            ..node()
+        }),
+        Press::default(),
+    );
+    let sifter = commands.spawn((sifter, Click(Action::View), words, ChildOf(root))).id();
+    if count > 0 {
+        let node = Node {
+            width: px(36),
+            height: px(36),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        };
+        // Dark around it, so that it stays a circle while the button is white.
+        let number = (
+            parts::pill(node, theme::WHITE),
+            BoxShadow::new(theme::DARK.with_alpha(0.3), px(0), px(0), px(1.5), px(0)),
+        );
+        commands.spawn((number, Pickable::IGNORE, ChildOf(sifter))).with_child(label(
+            count.to_string(),
+            21.0,
+            700,
+            theme::DARK,
+        ));
+    }
+    Parts { root, pill, inner, plate, items, search, sifter }
 }

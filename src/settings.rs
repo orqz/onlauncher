@@ -1,12 +1,16 @@
 //! What the settings do and where the focus is in them. No drawing here.
 use crate::{
+    sheet::Page,
     sound::Cue,
     state::{Action, App, Tab},
     worker::{Msg, Worker},
     writing::Blank,
 };
 use bevy::{clipboard::Clipboard, prelude::*};
-use onlauncher_core::{autostart, friends, meta, overlay, *};
+use onlauncher_core::{
+    autostart::{self, watcher},
+    friends, meta, overlay, *,
+};
 use std::collections::BTreeSet;
 
 #[path = "settings/countries.rs"]
@@ -20,14 +24,23 @@ pub enum Section {
     #[default]
     General,
     Comfort,
+    Controller,
+    Screen,
     Overlay,
     Connections,
     Prices,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] =
-        [Section::General, Section::Comfort, Section::Overlay, Section::Connections, Section::Prices];
+    pub const ALL: [Section; 7] = [
+        Section::General,
+        Section::Comfort,
+        Section::Controller,
+        Section::Screen,
+        Section::Overlay,
+        Section::Connections,
+        Section::Prices,
+    ];
 
     pub fn index(self) -> usize {
         self as usize
@@ -72,7 +85,25 @@ pub enum Item {
     Quit,
     Swap,
     Rumble,
+    /// Leads to a page where every button can get another job.
+    Buttons,
+    Test,
+    Keys,
     Clock,
+    TextSize,
+    Contrast,
+    Saver,
+    Night,
+    /// Opens onlauncher from anywhere.
+    Combo,
+    /// The kid lock.
+    Lock,
+    Tone,
+    Start,
+    Windowed,
+    Monitor,
+    Frames,
+    Light,
     Show,
     Style,
     Corner,
@@ -266,6 +297,8 @@ fn service_asks(service: Service) -> &'static [Ask] {
 enum Job {
     /// Finds out whether onlauncher starts with the PC, after changing it if a value is given.
     Autostart(Option<bool>),
+    /// The same for opening it with the buttons of a controller.
+    Combo(Option<bool>),
     Check(Service),
     Overlay,
     Copy,
@@ -279,6 +312,7 @@ enum Job {
 /// What came of it.
 pub enum News {
     Autostart(autostart::Status, Option<String>),
+    Combo(watcher::State, Option<String>),
     /// The number tells an answer about an older key from one about the current key.
     Checked(Service, u32, Check),
     /// Why this computer can't show the overlay, if it can't.
@@ -327,6 +361,9 @@ pub struct Settings {
     unsaved: Option<f32>,
     overlay_changed: bool,
     applying: bool,
+    combo: Option<watcher::State>,
+    /// Names of the monitors that are connected.
+    pub monitors: Vec<String>,
     /// Pressed without a pointer, so that it can give way.
     pub tap: bool,
 }
@@ -345,13 +382,28 @@ impl Settings {
     pub fn items(&self) -> Vec<Item> {
         match self.section {
             Section::General => {
-                let mut items = vec![Item::Autostart, Item::Sounds, Item::Volume, Item::Motion, Item::Quit];
+                let mut items = vec![Item::Autostart, Item::Sounds, Item::Volume, Item::Tone, Item::Start, Item::Quit];
                 if self.needs_command() {
                     items.insert(1, Item::Command);
                 }
                 items
             }
-            Section::Comfort => vec![Item::Swap, Item::Rumble, Item::Clock],
+            Section::Comfort => vec![
+                Item::TextSize,
+                Item::Contrast,
+                Item::Motion,
+                Item::Clock,
+                Item::Saver,
+                Item::Night,
+                Item::Combo,
+                Item::Lock,
+            ],
+            Section::Controller => vec![Item::Swap, Item::Buttons, Item::Rumble, Item::Test, Item::Keys],
+            Section::Screen => {
+                let mut items = vec![Item::Windowed, Item::Monitor, Item::Frames, Item::Light];
+                items.retain(|item| *item != Item::Monitor || self.monitors.len() > 1);
+                items
+            }
             Section::Overlay => vec![Item::Show, Item::Style, Item::Corner, Item::Size, Item::Numbers],
             Section::Prices => {
                 vec![Item::Country, Item::Service(Service::Stores), Item::KeySites, Item::Service(Service::KeySites)]
@@ -447,6 +499,40 @@ impl Settings {
                 Clock::Hours24 => "18:20".into(),
                 Clock::Hours12 => "6:20 PM".into(),
             }),
+            Item::Combo => match &self.combo {
+                Some(watcher::State::Taken | watcher::State::Unavailable(_)) | None => Control::Nothing,
+                Some(state) => Control::Switch(*state == watcher::State::On),
+            },
+            Item::Buttons => Control::Button("Change"),
+            Item::Test => Control::Button("Try"),
+            Item::Lock => Control::Button("Lock"),
+            Item::Tone => Control::List(match config.sound.tone {
+                Tone::Usual => "Usual".into(),
+                Tone::Deep => "Deep".into(),
+                Tone::Bright => "Bright".into(),
+            }),
+            Item::Keys => Control::Button("Show"),
+            Item::TextSize => {
+                Control::List(["Normal", "Large", "Largest"][config.comfort.text_size.min(2) as usize].into())
+            }
+            Item::Contrast => Control::Switch(config.comfort.contrast),
+            Item::Saver => Control::List(match config.comfort.screensaver {
+                0 => "Never".into(),
+                minutes => format!("After {minutes} minutes"),
+            }),
+            Item::Night => Control::Switch(config.comfort.dim_at_night),
+            Item::Start => Control::List(match config.comfort.start {
+                Start::Home => "Home".into(),
+                Start::Games => "All games".into(),
+                Start::Deals => "Deals".into(),
+            }),
+            Item::Windowed => Control::Switch(config.comfort.windowed),
+            Item::Monitor => Control::List(config.comfort.monitor.clone().unwrap_or_else(|| "Main monitor".into())),
+            Item::Frames => Control::List(match config.comfort.frames {
+                0 => "As the screen".into(),
+                frames => format!("{frames} a second"),
+            }),
+            Item::Light => Control::Switch(config.comfort.light),
             Item::Show if self.no_overlay.is_some() => Control::Nothing,
             Item::Show => Control::Switch(look.on),
             Item::Style => Control::Style(look.detailed),
@@ -511,6 +597,26 @@ impl Settings {
             Item::KeySites => fine("Resellers, always apart from official stores"),
             Item::Swap => fine("The two buttons change places on every controller"),
             Item::Rumble => fine("A short tap when a game starts or something is wrong"),
+            Item::Lock => fine("Only favourites play. The PC itself stays open"),
+            Item::Test => fine("Shows every button and stick you use"),
+            Item::Keys => fine("F1 shows this everywhere"),
+            Item::Buttons => fine("Give every button the job you like"),
+            Item::Combo => match &self.combo {
+                Some(watcher::State::Taken) => fine("A helper on this PC already does this"),
+                Some(watcher::State::Unavailable(why)) => (why.clone(), false),
+                _ => fine("Hold shoulders, triggers and PS or Xbox button"),
+            },
+            Item::Contrast => fine("Grey words and thin lines stand out more"),
+            Item::Saver => fine("Art of your games with the time"),
+            Item::Night => fine("Darker art from 10 in the evening to 7"),
+            Item::Start => fine("What you see first"),
+            Item::Windowed => fine("F11 does the same until you quit"),
+            Item::Monitor => match &config.comfort.monitor {
+                Some(name) if !self.monitors.contains(name) => fine("Not connected at the moment"),
+                _ => fine(""),
+            },
+            Item::Frames => fine("Fewer frames use less power"),
+            Item::Light => fine("Simpler art and at most 60 frames, for a slow PC"),
             Item::Show => match &self.no_overlay {
                 Some(reason) => (reason.clone(), true),
                 None => (format!("{} hides it", overlay::HOTKEY), false),
@@ -563,6 +669,12 @@ impl Settings {
     }
 }
 
+/// Goes to the next of all, or the one before it, and around at the ends.
+fn turn<T: Clone + PartialEq>(now: &mut T, all: &[T], on: bool) {
+    let at = all.iter().position(|one| one == now).unwrap_or(0);
+    *now = all[(at + if on { 1 } else { all.len() - 1 }) % all.len()].clone();
+}
+
 pub fn title(item: Item) -> &'static str {
     match item {
         Item::Autostart => "Start with the PC",
@@ -576,6 +688,21 @@ pub fn title(item: Item) -> &'static str {
         Item::Swap => "Swap confirm and back",
         Item::Rumble => "Rumble",
         Item::Clock => "Clock",
+        Item::Buttons => "Buttons",
+        Item::Test => "Controller test",
+        Item::Lock => "Kid lock",
+        Item::Tone => "Sound of the menus",
+        Item::Keys => "All keys",
+        Item::TextSize => "Text size",
+        Item::Contrast => "High contrast",
+        Item::Saver => "Screen saver",
+        Item::Night => "Darker at night",
+        Item::Combo => "Open with the controller",
+        Item::Start => "Start with",
+        Item::Windowed => "In a window",
+        Item::Monitor => "Monitor",
+        Item::Frames => "Frame limit",
+        Item::Light => "Light mode",
         Item::Show => "Show in games",
         Item::Style => "Style",
         Item::Corner => "Corner",
@@ -603,11 +730,6 @@ fn showing(showing: Showing) -> &'static str {
 }
 
 /// The next one in a list that goes round.
-fn next<T: Copy + PartialEq>(all: &[T], now: T, on: bool) -> T {
-    let at = all.iter().position(|one| *one == now).unwrap_or(0);
-    all[(at + if on { 1 } else { all.len() - 1 }) % all.len()]
-}
-
 /// So that a long title does not push anything away.
 pub fn short(words: &str, most: usize) -> String {
     if words.chars().count() <= most {
@@ -764,6 +886,9 @@ impl App {
             }
             Spot::Part(item, at) => {
                 (self.settings.inside, self.settings.item) = (true, Some(item));
+                if matches!(self.settings.control(&self.config, item), Control::List(_)) {
+                    return self.step_list(item, at == 1);
+                }
                 let look = &mut self.config.overlay;
                 match item {
                     Item::Style => look.detailed = at == 1,
@@ -771,9 +896,6 @@ impl App {
                     Item::Numbers => {
                         self.settings.chip = at;
                         self.flip_number(at);
-                    }
-                    Item::Country | Item::Clock | Item::Stores | Item::Consoles | Item::ThisGame | Item::Private => {
-                        return self.step_list(item, at == 1);
                     }
                     Item::Service(service) if at == 0 => return self.connect(service),
                     Item::Service(service) => return self.disconnect(service),
@@ -783,6 +905,14 @@ impl App {
                 self.overlay_changed();
             }
             Spot::Stop(_) => {}
+        }
+    }
+
+    /// Changes a setting from outside of the settings.
+    pub fn flip(&mut self, item: Item, on: bool) {
+        match self.settings.control(&self.config, item) {
+            Control::List(_) => self.step_list(item, on),
+            _ => self.press(item),
         }
     }
 
@@ -816,13 +946,31 @@ impl App {
                 self.cue = Some(Cue::Toggle);
                 self.settings.save_soon(0.0);
             }
-            Item::Swap | Item::Rumble => {
+            Item::Swap | Item::Rumble | Item::Contrast | Item::Night | Item::Windowed | Item::Light => {
                 let comfort = &mut self.config.comfort;
-                let switch = if item == Item::Swap { &mut comfort.swap } else { &mut comfort.rumble };
+                let switch = match item {
+                    Item::Swap => &mut comfort.swap,
+                    Item::Rumble => &mut comfort.rumble,
+                    Item::Contrast => &mut comfort.contrast,
+                    Item::Night => &mut comfort.dim_at_night,
+                    Item::Windowed => &mut comfort.windowed,
+                    _ => &mut comfort.light,
+                };
                 *switch = !*switch;
                 self.cue = Some(Cue::Toggle);
                 self.settings.save_soon(0.0);
             }
+            Item::Combo => {
+                let Some(state @ (watcher::State::Off | watcher::State::On)) = &mut self.settings.combo else { return };
+                let on = *state == watcher::State::Off;
+                *state = if on { watcher::State::On } else { watcher::State::Off };
+                self.settings.jobs.push(Job::Combo(Some(on)));
+                self.cue = Some(Cue::Toggle);
+            }
+            Item::Buttons => self.open_sheet(Page::Buttons),
+            Item::Test => self.open_sheet(Page::Test),
+            Item::Lock => self.open_sheet(Page::Lock),
+            Item::Keys => self.open_sheet(Page::Keys),
             Item::Discord | Item::Browsing => {
                 let discord = &mut self.config.discord;
                 let switch = if item == Item::Discord { &mut discord.on } else { &mut discord.browsing };
@@ -846,6 +994,7 @@ impl App {
                 self.settings.asked = Some(0);
                 self.cue = Some(Cue::Open);
             }
+            _ if matches!(self.settings.control(&self.config, item), Control::List(_)) => self.step_list(item, true),
             _ => {}
         }
     }
@@ -877,22 +1026,29 @@ impl App {
             return self.step_country(on);
         }
         const SHOWINGS: [Showing; 3] = [Showing::Everything, Showing::Title, Showing::Nothing];
+        let monitors: Vec<_> = [None].into_iter().chain(self.settings.monitors.iter().cloned().map(Some)).collect();
+        let comfort = &mut self.config.comfort;
         let discord = &mut self.config.discord;
         match item {
-            Item::Stores => discord.stores = next(&SHOWINGS, discord.stores, on),
-            Item::Consoles => discord.emulated = next(&SHOWINGS, discord.emulated, on),
-            Item::Private => discord.private = next(&[Private::Nothing, Private::Neutral], discord.private, on),
+            Item::Clock => turn(&mut comfort.clock, &[Clock::Automatic, Clock::Hours24, Clock::Hours12], on),
+            Item::TextSize => turn(&mut comfort.text_size, &Comfort::SIZES, on),
+            Item::Tone => turn(&mut self.config.sound.tone, &Tone::ALL, on),
+            Item::Saver => turn(&mut comfort.screensaver, &Comfort::MINUTES, on),
+            Item::Start => turn(&mut comfort.start, &[Start::Home, Start::Games, Start::Deals], on),
+            Item::Frames => turn(&mut comfort.frames, &Comfort::FRAMES, on),
+            Item::Monitor => turn(&mut comfort.monitor, &monitors, on),
+            Item::Stores => turn(&mut discord.stores, &SHOWINGS, on),
+            Item::Consoles => turn(&mut discord.emulated, &SHOWINGS, on),
+            Item::Private => turn(&mut discord.private, &[Private::Nothing, Private::Neutral], on),
             Item::ThisGame => {
                 let all = [None, Some(Showing::Everything), Some(Showing::Title), Some(Showing::Nothing)];
-                let choice = next(&all, self.settings.chosen(&self.config), on);
+                let mut choice = self.settings.chosen(&self.config);
+                turn(&mut choice, &all, on);
                 if let Some((id, _)) = self.settings.sight.as_ref().and_then(|sight| sight.game.as_ref()) {
                     self.config.show_friends(id, &[], choice);
                 }
             }
-            _ => {
-                let clock = &mut self.config.comfort.clock;
-                *clock = next(&[Clock::Automatic, Clock::Hours24, Clock::Hours12], *clock, on);
-            }
+            _ => return,
         }
         self.cue = Some(Cue::Move);
         self.settings.save_soon(0.4);
@@ -1152,6 +1308,12 @@ impl App {
                 self.settings.checking[service as usize] = false;
                 self.settings.checks[service as usize] = Some(check);
             }
+            News::Combo(state, problem) => {
+                settings.combo = Some(state);
+                if let Some(problem) = problem {
+                    self.fail(problem);
+                }
+            }
             News::Checked(..) => {}
             News::Overlay(problem) => settings.no_overlay = problem,
             News::Discord(problem) => settings.no_discord = problem,
@@ -1209,7 +1371,7 @@ pub fn tend(
     let here = app.tab == Tab::Settings;
     if here && !std::mem::replace(&mut *open, here) {
         // Both may have changed since the last visit.
-        app.settings.jobs.extend([Job::Autostart(None), Job::Overlay]);
+        app.settings.jobs.extend([Job::Autostart(None), Job::Combo(None), Job::Overlay]);
     }
     *open = here;
     let section = here.then_some(app.settings.section);
@@ -1250,6 +1412,10 @@ pub fn tend(
             Job::Autostart(change) => worker.run(move || {
                 let problem = change.and_then(|on| autostart::set(on).err()).map(|error| error.to_string());
                 Msg::Settings(News::Autostart(autostart::status(), problem))
+            }),
+            Job::Combo(change) => worker.run(move || {
+                let problem = change.and_then(|on| watcher::set(on).err()).map(|error| error.to_string());
+                Msg::Settings(News::Combo(watcher::state(), problem))
             }),
             Job::Overlay => worker.run(|| Msg::Settings(News::Overlay(overlay::available().err()))),
             Job::Check(service) => {

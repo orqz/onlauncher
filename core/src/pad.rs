@@ -164,6 +164,12 @@ impl Buttons {
     }
 }
 
+/// Like [`assign`], for the job that the button has in the end, after confirm and back changed places.
+pub fn give(moved: &mut BTreeMap<Place, Place>, brand: Brand, swap: bool, button: Place, job: Place) {
+    // Doing it twice changes nothing, so this also takes it back.
+    assign(moved, button, Buttons::new(brand, swap, &BTreeMap::new()).job(job));
+}
+
 /// Gives `button` a new job. The button that had it takes over the old one, so nothing gets lost.
 pub fn assign(moved: &mut BTreeMap<Place, Place>, button: Place, job: Place) {
     let job_of = |moved: &BTreeMap<Place, Place>, place: Place| moved.get(&place).copied().unwrap_or(place);
@@ -212,6 +218,19 @@ mod tests {
         assert_eq!(confirm(Brand::Nintendo, false), Place::Right);
         assert_eq!(sign(confirm(Brand::Nintendo, false), Brand::Nintendo), Sign::Text("A"));
         assert_eq!(confirm(Brand::Nintendo, true), Place::Bottom);
+    }
+
+    #[test]
+    fn a_button_gets_its_job_whatever_is_swapped() {
+        for (brand, swap) in
+            [(Brand::Xbox, false), (Brand::Xbox, true), (Brand::Nintendo, false), (Brand::Nintendo, true)]
+        {
+            for job in Place::ALL {
+                let mut moved = BTreeMap::new();
+                give(&mut moved, brand, swap, Place::Top, job);
+                assert_eq!(Buttons::new(brand, swap, &moved).job(Place::Top), job, "{brand:?} {swap}");
+            }
+        }
     }
 
     #[test]

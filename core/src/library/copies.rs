@@ -207,7 +207,8 @@ fn take_over(id: &str, from: &str, config: &mut Config) {
     }
 }
 
-fn dress(mut game: Game, config: &Config) -> Game {
+/// Gives a game the user's own name and pictures.
+pub fn dress(mut game: Game, config: &Config) -> Game {
     if let Some(name) = config.library.names.get(&game.id) {
         game.original = Some(std::mem::replace(&mut game.title, name.clone()));
     }

@@ -50,6 +50,8 @@ struct Pads {
 #[derive(Resource)]
 pub struct Rest {
     stirred: Instant,
+    /// When the user last did something.
+    touched: Instant,
     quiet: bool,
     woken: bool,
     pads: Arc<Pads>,
@@ -72,6 +74,11 @@ impl Rest {
         self.woken
     }
 
+    /// How long nobody has done anything.
+    pub fn untouched(&self) -> Duration {
+        self.touched.elapsed()
+    }
+
     /// The controllers that are connected.
     pub fn pads(&self) -> Vec<Pad> {
         self.pads.all.lock().map(|all| all.clone()).unwrap_or_default()
@@ -86,9 +93,16 @@ impl Rest {
 pub fn plugin(app: &mut bevy::app::App) {
     let pads = Arc::new(Pads::default());
     listen(pads.clone(), (**app.world().resource::<EventLoopProxyWrapper>()).clone());
-    app.insert_resource(Rest { stirred: Instant::now(), quiet: false, woken: false, pads, seen: 0 })
-        .add_systems(First, wake.before(crate::motion::keep_pace))
-        .add_systems(Last, rest.run_if(aside::is_here));
+    app.insert_resource(Rest {
+        stirred: Instant::now(),
+        touched: Instant::now(),
+        quiet: false,
+        woken: false,
+        pads,
+        seen: 0,
+    })
+    .add_systems(First, wake.before(crate::motion::keep_pace))
+    .add_systems(Last, rest.run_if(aside::is_here));
 }
 
 /// Bevy asks for controller events once in a frame, which would be late during a rest.
@@ -156,6 +170,7 @@ fn wake(
     let input = rest.pads_moved() || counts.iter().any(|count| *count > 0);
     rest.woken = rest.quiet && input;
     if input {
+        rest.touched = Instant::now();
         rest.stir();
     }
 }
@@ -188,7 +203,9 @@ fn rest(
     let news = std::mem::replace(&mut *revision, app.revision) != app.revision;
     // Holding a key or stick sends no events.
     let held = keys.get_pressed().next().is_some()
-        || pads.iter().any(|pad| pad.get_pressed().next().is_some() || pad.left_stick().length() > 0.3);
+        || pads.iter().any(|pad| {
+            pad.get_pressed().next().is_some() || pad.left_stick().length() > 0.3 || pad.right_stick().length() > 0.3
+        });
     if news || held || app.launching || !boot.ready() || !changed.is_empty() {
         rest.stir();
     }
@@ -200,7 +217,14 @@ fn rest(
     if rest.quiet && rest.pads.events.load(SeqCst) != rest.seen {
         rest.quiet = false;
     }
+    let comfort = &app.config.comfort;
+    let most = match comfort.frames {
+        0 if comfort.light => 60,
+        frames if comfort.light => frames.min(60),
+        frames => frames,
+    };
     let pace = match rest.quiet {
+        false if most > 0 => UpdateMode::reactive_low_power(Duration::from_secs_f64(1.0 / most as f64)),
         false => UpdateMode::Continuous,
         true => UpdateMode::reactive_low_power(if still.0 { STILL } else { DRIFTING }),
     };

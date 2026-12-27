@@ -7,12 +7,16 @@ mod watch;
 mod yours;
 
 use crate::{
+    choices::{Choices, Removed},
     friends::Panel,
     grid::{self, Grid, Part},
     owned::Stores,
+    picker::Picker,
     quick::{self, Quick},
     settings::{self, Settings},
+    sift,
     sound::Cue,
+    stock::Stock,
     worker::{Beat, Msg, Worker, catch},
     writing::Writing,
     you::{self, You},
@@ -95,6 +99,12 @@ pub enum Action {
     /// A filter or a letter in All games was clicked.
     Filter(usize),
     Key(usize),
+    /// So was something in the panel with filters, a collection, an entry of the list over everything, or something
+    /// in "What should I play?".
+    Sift(sift::Spot),
+    Tile(usize),
+    Choose(usize),
+    Ask(usize),
     Connect,
     /// Opens the friends panel, or closes it.
     Friends,
@@ -128,6 +138,8 @@ pub enum Action {
     Quick,
     /// Something in the quick menu was clicked.
     QuickAt(quick::Spot),
+    /// A row of a page like that was clicked.
+    Row(usize),
     /// Shows all keys.
     Help,
     /// A key of the keyboard on screen was clicked, by row and column.
@@ -188,7 +200,7 @@ struct Place {
     spot: (Zone, usize, Strip, usize, usize, usize, usize, settings::Focus, usize),
     you: you::Spot,
     /// The friends panel, the game page, and a screenshot or trailer.
-    page: (bool, bool, bool, bool),
+    page: (usize, bool, bool, bool, bool),
     shop: Option<(prices::Part, usize, usize, usize, bool)>,
     yours: yours::Place,
     question: Option<Question>,
@@ -251,6 +263,7 @@ pub struct App {
     /// How many of `games` are installed.
     pub installed: usize,
     pub stores: Stores,
+    pub stock: Stock,
     /// What was played through onlauncher, read again with the library.
     pub history: History,
     pub grid: Grid,
@@ -268,6 +281,12 @@ pub struct App {
     pub can_connect: bool,
     pub friends: Panel,
     pub quick: Quick,
+    /// "What should I play?", over whatever screen it was asked on.
+    pub picker: Option<Picker>,
+    /// A list over everything else.
+    pub choices: Option<Choices>,
+    /// Can still be brought back.
+    pub removed: Option<Removed>,
     /// A line of text is being written, over everything else.
     pub writing: Option<Writing>,
     /// The keys of the keyboard on screen.
@@ -333,6 +352,10 @@ pub struct App {
     /// Play was pressed on the game that is already running.
     pub resume: bool,
     pub gamepad: bool,
+    /// A page over everything, such as the one with all keys.
+    pub sheet: Option<crate::sheet::Sheet>,
+    /// The screen saver is on.
+    pub asleep: bool,
     /// The controller that was used last, and what is printed on it.
     pub pad: Option<Entity>,
     pub brand: Brand,
@@ -352,6 +375,7 @@ impl Default for App {
             games: vec![],
             installed: 0,
             stores: default(),
+            stock: default(),
             history: default(),
             grid: default(),
             you: default(),
@@ -364,6 +388,9 @@ impl Default for App {
             can_connect: false,
             friends: default(),
             quick: default(),
+            picker: None,
+            choices: None,
+            removed: None,
             writing: None,
             layout: default(),
             tags: default(),
@@ -406,6 +433,8 @@ impl Default for App {
             from_page: false,
             resume: false,
             gamepad: true,
+            sheet: None,
+            asleep: false,
             pad: None,
             brand: default(),
             down: default(),
@@ -429,6 +458,11 @@ impl App {
     /// The games to choose from on this screen, as indices into `games`, and which one is selected.
     pub fn current(&self) -> (&[usize], usize) {
         match self.tab {
+            _ if self.picker.is_some() => (self.picker.as_ref().map_or(&[], |picker| picker.won()), 0),
+            // The art behind the collections is that of the selected one.
+            Tab::Search if self.grid.in_tiles() => {
+                (self.grid.tiles.get(self.grid.tile).map_or(&[], |tile| &tile.fan), 0)
+            }
             Tab::Search => (&self.grid.shown, self.grid.selected),
             Tab::You => (&self.you.shown, self.you.place),
             _ => (&self.shown, self.selected),
@@ -439,16 +473,30 @@ impl App {
         self.details.get(&game.id)?.as_ref()?.as_ref().ok()
     }
 
+    /// The user's own pictures of a game. The game has them already, but sharper ones must not replace them.
+    fn own_art(&self, game: &Game) -> Option<&OwnArt> {
+        self.config.library.art.get(&game.id)
+    }
+
     pub fn logo(&self, game: &Game) -> Option<PathBuf> {
+        if self.own_art(game).is_some_and(|art| art.logo.is_some()) {
+            return game.logo.clone();
+        }
         self.sharp.get(&game.id).and_then(|sharp| sharp.logo.clone()).or_else(|| game.logo.clone())
     }
 
     pub fn cover(&self, game: &Game) -> Option<PathBuf> {
+        if self.own_art(game).is_some_and(|art| art.cover.is_some()) {
+            return game.cover.clone();
+        }
         let sharp = self.sharp.get(&game.id).and_then(|sharp| sharp.cover.clone());
         sharp.or_else(|| game.cover.clone()).or_else(|| self.detail(game)?.cover.clone())
     }
 
     pub fn hero(&self, game: &Game) -> Option<PathBuf> {
+        if self.own_art(game).is_some_and(|art| art.hero.is_some()) {
+            return game.hero.clone();
+        }
         let sharp = self.sharp.get(&game.id).and_then(|sharp| sharp.hero.clone());
         sharp.or_else(|| game.hero.clone()).or_else(|| self.detail(game)?.hero.clone())
     }
@@ -468,7 +516,7 @@ impl App {
 
     /// The art behind everything. Blurred among all games, a cover does as well.
     pub fn scene(&self, game: &Game) -> Option<PathBuf> {
-        let blurred = self.tab == Tab::Search && !self.page_open && !self.grid.is_row();
+        let blurred = self.picker.is_none() && self.tab == Tab::Search && !self.page_open && !self.grid.is_row();
         self.hero(game).or_else(|| self.cover(game).filter(|_| blurred))
     }
 
@@ -479,8 +527,11 @@ impl App {
     /// How far the backdrop recedes behind the current screen.
     pub fn dim(&self) -> f32 {
         match self.tab {
+            _ if self.picker.is_some() => 0.0,
             // The grid needs a calm background, while a row of games shows their art. The others blur it themselves.
             Tab::Search if !self.page_open && !self.grid.is_row() => 0.7,
+            // The art itself is the light here.
+            _ if self.config.comfort.dim_at_night && is_night(crate::clock::hour()) => 0.4,
             _ => 0.0,
         }
     }
@@ -506,9 +557,16 @@ impl App {
     /// A game is in focus, so that buttons can do something with it.
     pub fn on_game(&self) -> bool {
         let here = match self.tab {
-            _ if self.shop.sheet.is_some() || self.menu || self.launching || self.viewing || self.trailer.is_some() => {
+            _ if self.shop.sheet.is_some()
+                || self.menu
+                || self.launching
+                || self.viewing
+                || self.trailer.is_some()
+                || self.choices.is_some() =>
+            {
                 false
             }
+            _ if self.picker.is_some() => true,
             Tab::Library | Tab::Search | Tab::You if self.page_open => !self.in_part_of_yours(),
             Tab::Library => !self.friends.open && !matches!(self.zone, Zone::All | Zone::Friends | Zone::Profile),
             Tab::Search => self.grid.part == Part::Games,
@@ -522,36 +580,45 @@ impl App {
     pub fn held(&self, place: pad::Place) -> Option<Action> {
         match place {
             _ if self.launching || self.writing.is_some() => None,
-            pad::Place::SmallLeft => (!self.quick.open).then_some(Action::Quick),
-            _ if self.quick.open || self.shop.sheet.is_some() => None,
+            pad::Place::SmallLeft => (!self.quick.open && self.sheet.is_none()).then_some(Action::Quick),
+            _ if self.quick.open || self.sheet.is_some() || self.shop.sheet.is_some() => None,
             // There it takes the rating back.
             pad::Place::Left if self.page_open && self.spot() == Some(Spot::Rating) => None,
+            pad::Place::Left | pad::Place::Top
+                if self.grid.marks.is_some() && self.tab == Tab::Search && !self.page_open =>
+            {
+                None
+            }
             pad::Place::Left if self.on_game() => Some(Action::PutOn),
             pad::Place::SmallRight if self.on_game() => Some(Action::Options),
-            pad::Place::Top if self.tab == Tab::Search && self.on_game() && !self.page_open => Some(Action::Picker),
+            pad::Place::Top
+                if self.tab == Tab::Search && self.on_game() && !self.page_open && self.picker.is_none() =>
+            {
+                Some(Action::Picker)
+            }
             _ => None,
         }
     }
 
     /// Going back from here would quit.
     pub fn at_root(&self) -> bool {
-        !self.covered()
+        let over = self.covered() || self.choices.is_some() || self.picker.is_some() || self.shop.sheet.is_some();
+        !over
             && self.tab == Tab::Library
             && !self.page_open
             && !self.friends.open
             && !self.menu
-            && self.shop.sheet.is_none()
             && self.zone == Zone::List
     }
 
     /// Something lies over the whole screen, which then has to keep still.
     pub fn covered(&self) -> bool {
-        self.writing.is_some() || self.quick.open
+        self.writing.is_some() || self.quick.open || self.sheet.is_some() || self.asleep
     }
 
     /// Letters are typed rather than doing something.
     pub fn typing(&self) -> bool {
-        self.writing.is_some() || !self.quick.open && (self.searching() || self.filling())
+        self.writing.is_some() || !self.quick.open && self.sheet.is_none() && (self.searching() || self.filling())
     }
 
     pub fn typed(&mut self, text: &str) {
@@ -600,6 +667,9 @@ impl App {
             Shelf::Playing => Some("Playing"),
             Shelf::Finished => Some("Finished"),
         };
+        if let Some(words) = self.sorted_by(game) {
+            return Some(words);
+        }
         let words = self.tags.get(&game.id).copied().or(shelf);
         let hours = || game.playtime.filter(|time| *time >= 60).map(|time| format!("{} h played", time / 60));
         let console = || (game.source == Source::Emulated).then(|| game.platform.clone());
@@ -652,7 +722,7 @@ impl App {
     pub fn receive(&mut self, msg: Msg) {
         match msg {
             Msg::History(history) => {
-                self.history = history;
+                self.receive_history(history);
                 self.page.yours.ask_again();
             }
             Msg::Library(games) => {
@@ -661,6 +731,7 @@ impl App {
                 self.loading = self.scan == Scan::Due;
                 self.fill(Some(games), None);
             }
+            Msg::Found(found, round) => self.learn_found(*found, round),
             Msg::Owned(owned, number) => self.receive_owned(owned, number),
             Msg::Installing(Err(error)) => return self.fail(error),
             Msg::Installing(Ok(())) => return,
@@ -732,6 +803,7 @@ impl App {
             self.rescan(worker);
         }
         self.look_around(worker);
+        self.study(worker);
         if self.settle < 0.25 {
             return;
         }
@@ -822,6 +894,7 @@ impl App {
                 self.friends.at,
             ),
             page: (
+                self.grid.depth(),
                 self.friends.open,
                 self.page_open,
                 self.shop.sheet.is_some(),
@@ -846,7 +919,24 @@ impl App {
             }
             _ if self.writing.is_some() => return self.act_writing(action),
             _ if self.quick.open => return self.act_quick(action, worker),
+            _ if self.sheet.is_some() => return self.act_sheet(action),
+            Action::Help => return self.open_sheet(crate::sheet::Page::Keys),
             Action::Quick => return self.toggle_quick(),
+            _ if self.choices.is_some() => return self.act_choices(action),
+            Action::PutOn if self.on_game() => return self.offer_lists(),
+            Action::Picker if self.shop.sheet.is_none() => return self.open_picker(),
+            _ if self.picker.is_some()
+                && !self.menu
+                && !matches!(action, Action::Open(_) | Action::TabStep(_) | Action::Menu | Action::Search) =>
+            {
+                return self.act_picker(action, worker);
+            }
+            // The filters and what they found are next to each other, and these go from one to the other.
+            Action::TabStep(_)
+                if self.tab == Tab::Search && self.grid.sift.is_some() && !self.page_open && !self.menu =>
+            {
+                return self.act_grid(action, worker);
+            }
             Action::Open(tab) => return self.open_tab(tab, worker),
             Action::TabStep(step) => {
                 // You comes before the first screen in the menu, and after the last.
@@ -884,9 +974,19 @@ impl App {
         }
     }
 
+    /// Where everybody may be.
+    pub fn open_at_home(&mut self) {
+        self.settings.leave();
+        (self.tab, self.page_open, self.menu) = (Tab::Library, false, false);
+    }
+
     pub fn open_tab(&mut self, tab: Tab, worker: &Worker) {
+        if self.keeps_from(tab) {
+            return;
+        }
         self.close_friends();
         self.leave_yours();
+        self.picker = None;
         self.close_prices();
         self.tab = tab;
         self.page_open = false;
@@ -969,6 +1069,9 @@ impl App {
     }
 
     pub fn toggle_favourite(&mut self) {
+        if self.asks_code() {
+            return;
+        }
         let Some(id) = self.game().map(|g| g.id.clone()) else { return };
         if !self.config.favourites.remove(&id) {
             self.config.favourites.insert(id);
@@ -1050,17 +1153,25 @@ impl App {
     }
 
     pub fn play(&mut self, worker: &Worker) {
+        if self.game().cloned().is_some_and(|game| self.keeps_from_playing(&game)) {
+            return;
+        }
         if self.installs() {
             return self.install(worker);
         }
-        let Some(game) = self.game().cloned() else { return };
+        let Some(game) = self.game() else { return };
+        // The copy the user wants to play, if several stores have it.
+        let game = self.stock.entries.to_start(game, &self.config).clone();
         self.launching = true;
         self.toast = None;
         self.cue = Some(Cue::Launch);
         // The way into a game starts at home.
         self.from_page = self.page_open;
         let (shown, selected) = self.current();
-        if let Some(&index) = shown.get(selected).filter(|_| matches!(self.tab, Tab::Search | Tab::You)) {
+        if let Some(&index) =
+            shown.get(selected).filter(|_| matches!(self.tab, Tab::Search | Tab::You) || self.picker.is_some())
+        {
+            (self.picker, self.page_open) = (None, false);
             self.bring(index);
         }
         (self.tab, self.page_open, self.menu) = (Tab::Library, false, false);
@@ -1105,6 +1216,9 @@ impl App {
     }
 
     pub fn open_url(&mut self, url: &str) {
+        if self.asks_code() {
+            return;
+        }
         match library::open_url(url) {
             Ok(()) => {
                 self.cue = Some(Cue::Choose);
@@ -1124,6 +1238,7 @@ pub fn picks(games: &[Game], config: &Config) -> Vec<(usize, Option<&'static str
     let mut pick = |tag: Option<&'static str>, most: usize, rank: &dyn Fn(&Game) -> u64| {
         let mut found: Vec<_> = (0..games.len())
             .filter(|at| !picks.iter().any(|(picked, _)| picked == at) && rank(&games[*at]) > 0)
+            .filter(|at| !config.library.hidden.contains(&games[*at].id))
             .collect();
         found.sort_by_key(|&at| std::cmp::Reverse(rank(&games[at])));
         let room = PICKS.saturating_sub(picks.len()).min(most);
@@ -1164,7 +1279,7 @@ pub fn home() -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// Goes through the actions, waiting for folders to load after each one.
@@ -1211,7 +1326,7 @@ mod tests {
         assert_eq!(app.held(pad::Place::SmallLeft), None);
     }
 
-    fn game(id: &str, playtime: u32, last_played: u64) -> Game {
+    pub fn game(id: &str, playtime: u32, last_played: u64) -> Game {
         Game {
             id: id.into(),
             title: id.into(),

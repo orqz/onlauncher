@@ -19,6 +19,20 @@ pub struct Comfort {
     /// Darker art late in the evening.
     pub dim_at_night: bool,
     pub contrast: bool,
+    /// Steps above the usual size of small words, up to [`Comfort::SIZES`].
+    pub text_size: u32,
+    pub start: Start,
+    /// In a window instead of the whole screen.
+    pub windowed: bool,
+    /// The name of a monitor. None is the main one.
+    pub monitor: Option<String>,
+    /// Frames a second at most. 0 is what the screen can show.
+    pub frames: u32,
+    /// Less work for a slow graphics card.
+    pub light: bool,
+    /// The buttons that open the kid lock, and whether it is on.
+    pub lock: Vec<Place>,
+    pub locked: bool,
     /// The first start was gone through or skipped.
     pub welcomed: bool,
 }
@@ -34,6 +48,14 @@ impl Default for Comfort {
             screensaver: 5,
             dim_at_night: false,
             contrast: false,
+            text_size: 0,
+            start: Start::Home,
+            windowed: false,
+            monitor: None,
+            frames: 0,
+            light: false,
+            lock: vec![],
+            locked: false,
             welcomed: false,
         }
     }
@@ -41,6 +63,17 @@ impl Default for Comfort {
 
 impl Comfort {
     pub const MINUTES: [u32; 4] = [0, 5, 10, 30];
+    pub const SIZES: [u32; 3] = [0, 1, 2];
+    pub const FRAMES: [u32; 4] = [0, 120, 60, 30];
+}
+
+/// The screen that onlauncher opens with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Start {
+    #[default]
+    Home,
+    Games,
+    Deals,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

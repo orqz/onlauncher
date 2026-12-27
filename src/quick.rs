@@ -25,6 +25,7 @@ pub struct Facts {
     pub speakers: Option<Speakers>,
     pub song: Option<Song>,
     pub battery: Option<Charge>,
+    pub online: Option<bool>,
     pub powers: Vec<Power>,
 }
 
@@ -447,6 +448,7 @@ pub fn tend(
                 speakers: desk.speakers(),
                 song: desk.song(player.as_deref()),
                 battery: desk.battery(),
+                online: desk.online(),
                 powers: desk.powers(),
             };
             Msg::Quick(News::Facts(round, facts))
@@ -482,8 +484,13 @@ mod tests {
         let pretend = Arc::new(Pretend::default());
         let mut app = App { config: Config::default(), ..default() };
         app.quick.desk = pretend.clone();
-        app.quick.facts =
-            Facts { speakers: pretend.speakers(), song: pretend.song(None), battery: None, powers: pretend.powers() };
+        app.quick.facts = Facts {
+            speakers: pretend.speakers(),
+            song: pretend.song(None),
+            battery: None,
+            online: None,
+            powers: pretend.powers(),
+        };
         app.toggle_quick();
         (app, pretend)
     }
