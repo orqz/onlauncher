@@ -70,6 +70,11 @@ impl Stopper {
         send(&self.targets()?, system::force)
     }
 
+    /// The programs of the game that run now.
+    pub fn programs(&self) -> Vec<u32> {
+        self.targets().unwrap_or_default().into_iter().map(|(pid, _)| pid).collect()
+    }
+
     fn targets(&self) -> Result<Vec<(u32, u64)>, String> {
         let mut list = processes::List::default();
         let mut known = self.lock();

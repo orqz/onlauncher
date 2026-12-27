@@ -1,5 +1,6 @@
 //! A see-through surface above everything on the screen, full-screen games included. The game keeps the focus and
 //! notices nothing. Only desktops with `wlr-layer-shell` have this: Hyprland, Sway, KDE Plasma and others, not GNOME.
+use super::hand::Hand;
 use bevy::window::{RawHandleWrapper, WindowWrapper};
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
@@ -20,14 +21,20 @@ use wayland_client::{
     delegate_noop,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_callback, wl_compositor, wl_output, wl_region, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
     },
 };
 use wayland_protocols::wp::{
     fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
     viewporter::client::{wp_viewport, wp_viewporter},
 };
-use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use wayland_protocols_wlr::{
+    layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1},
+    virtual_pointer::v1::client::{
+        zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1, zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
+    },
+};
 use zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1};
 use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1};
 
@@ -46,7 +53,7 @@ pub struct Shell {
 
 /// What the desktop said about the surfaces, by their id.
 #[derive(Default)]
-struct Heard {
+pub struct Heard {
     surfaces: HashMap<ObjectId, Told>,
     outputs: HashMap<ObjectId, String>,
 }
@@ -227,6 +234,19 @@ impl Shell {
         self.heard.surfaces.remove(&sheet.surface.id());
     }
 
+    pub fn hand(&mut self) -> Option<Hand> {
+        Hand::new(&self.connection, &self.globals, &self.queue.handle())
+    }
+
+    /// A mouse that is moved from here. None where the desktop does not allow it.
+    pub fn mouse(&mut self) -> Option<Mouse> {
+        let handle = self.queue.handle();
+        let seat: wl_seat::WlSeat = self.globals.bind(&handle, 1..=1, ()).ok()?;
+        let mice: ZwlrVirtualPointerManagerV1 = self.globals.bind(&handle, 1..=2, ()).ok()?;
+        let device = mice.create_virtual_pointer(Some(&seat), &handle, ());
+        Some(Mouse { connection: self.connection.clone(), device, begun: Instant::now(), down: None })
+    }
+
     /// A small red dot in the corner that stays until it is dropped. It is drawn once and then costs nothing.
     pub fn dot(&mut self) -> Option<Dot> {
         const SIDE: i32 = 18;
@@ -252,6 +272,66 @@ impl Shell {
         sheet.surface.commit();
         let _ = self.connection.flush();
         Some(Dot { buffer, _sheet: sheet })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Click {
+    Left,
+    Right,
+}
+
+pub struct Mouse {
+    connection: Connection,
+    device: ZwlrVirtualPointerV1,
+    begun: Instant,
+    down: Option<Click>,
+}
+
+impl Mouse {
+    fn now(&self) -> u32 {
+        self.begun.elapsed().as_millis() as u32
+    }
+
+    /// In the desktop's own units.
+    pub fn go(&self, by: bevy::math::Vec2) {
+        self.device.motion(self.now(), by.x.into(), by.y.into());
+        self.done();
+    }
+
+    /// None lets go.
+    pub fn press(&mut self, click: Option<Click>) {
+        let before = std::mem::replace(&mut self.down, click);
+        if before == click {
+            return;
+        }
+        for (click, state) in [(before, wl_pointer::ButtonState::Released), (click, wl_pointer::ButtonState::Pressed)] {
+            if let Some(click) = click {
+                // BTN_LEFT and BTN_RIGHT.
+                self.device.button(self.now(), if click == Click::Left { 0x110 } else { 0x111 }, state);
+            }
+        }
+        self.done();
+    }
+
+    pub fn scroll(&self, down: f64) {
+        self.device.axis_source(wl_pointer::AxisSource::Finger);
+        self.device.axis(self.now(), wl_pointer::Axis::VerticalScroll, down);
+        self.done();
+    }
+
+    fn done(&self) {
+        self.device.frame();
+        let _ = self.connection.flush();
+    }
+}
+
+impl Drop for Mouse {
+    fn drop(&mut self) {
+        // A button that stays down would hold on to whatever is below.
+        self.press(None);
+        self.device.destroy();
+        let _ = self.connection.flush();
     }
 }
 
@@ -392,6 +472,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Heard {
 
 delegate_noop!(Heard: ignore wl_compositor::WlCompositor);
 delegate_noop!(Heard: ignore wl_region::WlRegion);
+delegate_noop!(Heard: ignore wl_seat::WlSeat);
+delegate_noop!(Heard: ignore ZwlrVirtualPointerManagerV1);
+delegate_noop!(Heard: ignore ZwlrVirtualPointerV1);
 delegate_noop!(Heard: ignore wl_shm::WlShm);
 delegate_noop!(Heard: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Heard: ignore wl_buffer::WlBuffer);

@@ -1,5 +1,5 @@
 //! What is in the menu over a game, and what it looks like.
-use super::Over;
+use super::{Over, typing};
 use crate::{
     friends::Friends,
     motion::{Feel, Spring, Still},
@@ -48,6 +48,9 @@ pub enum Spot {
     Record,
     Picture,
     Microphone,
+    /// Discord if it is open, or else whatever has the focus.
+    Write,
+    Numbers,
     Keep,
     End,
     /// The same as on the quick menu.
@@ -68,6 +71,8 @@ impl Spot {
             Spot::Microphone => OWN + 4,
             Spot::Keep => OWN + 5,
             Spot::End => OWN + 6,
+            Spot::Write => OWN + 7,
+            Spot::Numbers => OWN + 8,
         }
     }
 }
@@ -86,6 +91,9 @@ pub struct Facts {
     /// How far a held row is, from 0 to 1.
     pub held: f32,
     pub battery: Option<Charge>,
+    pub discord: bool,
+    /// Whether the numbers in the game are visible. None if it was started without them.
+    pub numbers: Option<bool>,
 }
 
 #[derive(Default)]
@@ -114,7 +122,9 @@ impl Menu {
             (true, false) => Spot::Wait,
             (true, true) => Spot::Force,
         };
-        let own = [vec![Spot::Resume], vec![close], vec![Spot::Record, Spot::Picture, Spot::Microphone]];
+        let mut tools = vec![Spot::Record, Spot::Picture, Spot::Microphone, Spot::Write];
+        tools.extend(self.facts.numbers.map(|_| Spot::Numbers));
+        let own = [vec![Spot::Resume], vec![close], tools];
         own.into_iter().chain(theirs).collect()
     }
 
@@ -189,12 +199,15 @@ impl Menu {
         };
         let tool = |spot: Spot, picture, words: String| Tool { id: spot.id(), picture, words };
         let record = facts.recording.map_or("Record".into(), |length| format!("Stop  {}", clock(length)));
-        let voice = if app.config.comfort.microphone { "Microphone on" } else { "Microphone off" };
-        let tools = vec![
+        let voice = if app.config.comfort.microphone { "Mic on" } else { "Mic off" };
+        let mut tools = vec![
             tool(Spot::Record, Icon::Record, record),
             tool(Spot::Picture, Icon::Camera, "Screenshot".into()),
             tool(Spot::Microphone, Icon::Microphone, voice.into()),
+            tool(Spot::Write, Icon::Chat, if facts.discord { "Discord" } else { "Type" }.into()),
         ];
+        let numbers = facts.numbers.map(|shown| if shown { "FPS on" } else { "FPS off" });
+        tools.extend(numbers.map(|words| tool(Spot::Numbers, Icon::Pulse, words.into())));
         let mut cards = vec![
             Card { id: 10, items: Items::Rows(vec![resume, close]), last: false },
             Card { id: 11, items: Items::Tools(tools), last: false },
@@ -239,6 +252,7 @@ pub struct Root {
     seen: Spring,
     board: Option<Entity>,
     note: Option<(String, Entity)>,
+    hints: Option<(typing::Hints, Entity)>,
 }
 
 pub fn root() -> impl Bundle {
@@ -311,6 +325,22 @@ pub fn draw(
         (None, None) => {}
     }
 
+    let hints = over.typing.as_ref().map(|typing| typing.hints(&app));
+    if hints != root.hints.as_ref().map(|(hints, _)| *hints) {
+        let old = root.hints.take();
+        let fresh = old.is_none();
+        match (old, hints) {
+            (Some((_, old)), None) => {
+                if let Ok(mut flow) = flows.get_mut(old) {
+                    flow.leave(0, Vec2::new(0.0, -30.0));
+                }
+            }
+            (Some((_, old)), Some(_)) => commands.entity(old).despawn(),
+            (None, _) => {}
+        }
+        root.hints = hints.map(|hints| (hints, typing::draw(hints, fresh, &app, entity, &mut commands)));
+    }
+
     let words = over.note.as_ref().map(|(words, _)| words);
     if words != root.note.as_ref().map(|(words, _)| words) {
         if let Some((_, old)) = root.note.take()
@@ -322,8 +352,9 @@ pub fn draw(
     }
 
     // Nothing is left to see.
-    if !open && over.note.is_none() && root.board.is_none() && children.get(entity).map_or(0, |parts| parts.len()) == 0
-    {
+    let empty = |entity| children.get(entity).map_or(0, |parts| parts.len()) == 0;
+    let calm = !open && over.note.is_none() && over.typing.is_none();
+    if calm && root.board.is_none() && empty(entity) && over.keyboard.is_none_or(empty) {
         over.tear_down(&mut commands);
     }
 }
@@ -406,6 +437,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn numbers_are_only_offered_where_they_work() {
+        let (app, mut menu) = (app(), menu(false, false));
+        let offered = |menu: &Menu| menu.rows(&app).concat().contains(&Spot::Numbers);
+        assert!(!offered(&menu));
+        menu.facts.numbers = Some(false);
+        assert!(offered(&menu));
     }
 
     #[test]

@@ -15,5 +15,6 @@ pub mod pad;
 pub mod play;
 pub mod report;
 pub mod saves;
+pub mod typing;
 
 pub use model::*;

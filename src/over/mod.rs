@@ -2,9 +2,11 @@
 //!
 //! onlauncher has no window of its own at that time. The menu is on a surface that exists only while it is open, so a
 //! closed menu costs nothing.
+mod hand;
 mod menu;
 mod pads;
 mod surface;
+mod typing;
 
 use crate::{
     art::Art,
@@ -12,6 +14,7 @@ use crate::{
     quick,
     rest::Rest,
     state::App,
+    views::writing as keyboard,
     worker::Worker,
 };
 use bevy::{
@@ -23,15 +26,18 @@ use bevy::{
 use menu::{Facts, Menu, Page, Spot};
 use onlauncher_core::{
     capture::{self, Recording, Take},
+    overlay,
     pad::{Buttons, Place},
     play::Stopper,
+    typing::{self as desk, Visit},
 };
 use pads::{Button, News, Pads};
 use std::{
     sync::{Mutex, mpsc},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use surface::{Dot, Sheet, Shell};
+use typing::Typing;
 
 /// The renderer may use a surface this much longer than its window exists.
 const LATE: f32 = 0.5;
@@ -41,6 +47,8 @@ const NOTE: f32 = 2.6;
 const HOLD: f32 = 1.2;
 /// From holding a direction until it repeats, and from one repeat to the next.
 const REPEAT: [f32; 2] = [0.4, 0.12];
+/// How long the red dot stays. The recorder takes the whole screen, so it would be in all of the video.
+const DOT: Duration = Duration::from_secs(3);
 
 pub fn plugin(app: &mut bevy::app::App) {
     let (tell, said) = mpsc::channel();
@@ -52,6 +60,10 @@ pub fn plugin(app: &mut bevy::app::App) {
 /// What a job of its own found out.
 enum Said {
     Obs(Option<&'static str>),
+    /// Whether Discord is open, and whether the game shows numbers, if it can.
+    Around(bool, Option<bool>),
+    /// The window to type in is there.
+    Visit(Result<Visit, String>),
     /// The game was asked to close, or ended by force.
     Closing(Result<usize, String>),
     Picture(Result<std::path::PathBuf, String>),
@@ -78,6 +90,11 @@ impl Voice {
     }
 }
 
+/// Whether the keyboard on screen is drawn from here.
+pub fn is_typing(over: Res<Over>) -> bool {
+    over.open.is_some()
+}
+
 /// The surface and what is drawn on it.
 struct Open {
     sheet: WindowWrapper<Sheet>,
@@ -97,6 +114,11 @@ pub struct Over {
     /// Surfaces that are gone, and for how long they are still needed.
     old: Vec<(WindowWrapper<Sheet>, f32)>,
     menu: Option<Menu>,
+    typing: Option<Typing>,
+    /// What the keyboard on screen is drawn in.
+    keyboard: Option<Entity>,
+    /// The numbers were shown or hidden for this game only.
+    changed: bool,
     /// A message, and how long it stays.
     note: Option<(String, f32)>,
     recording: Option<(Mutex<Recording>, Option<Dot>)>,
@@ -105,6 +127,7 @@ pub struct Over {
     screen: Option<String>,
     pressed: Option<Instant>,
     obs: Option<&'static str>,
+    around: (bool, Option<bool>),
     direction: Option<(Button, f32)>,
     holding: Option<f32>,
     /// The game was asked to close.
@@ -132,6 +155,17 @@ impl Over {
             pads.take(false);
         }
     }
+
+    /// Goes back to the game, which gets the controller again.
+    fn stop_typing(&mut self, app: &mut App) {
+        let Some(typing) = self.typing.take() else { return };
+        app.writing = None;
+        app.touch();
+        if let Some(visit) = typing.visit {
+            std::thread::spawn(|| visit.back());
+        }
+        self.close_menu();
+    }
 }
 
 fn tend(
@@ -146,9 +180,11 @@ fn tend(
     mut art: ResMut<Art>,
     mut images: ResMut<Assets<Image>>,
     mut scale: ResMut<UiScale>,
+    board: Option<Single<Entity, With<keyboard::Over>>>,
     mut commands: Commands,
 ) {
     let over = &mut *over;
+    over.keyboard = board.map(|board| *board);
     let dt = time.delta_secs().min(0.05);
     let game = aside.running(real.elapsed_secs());
     if game.is_none() {
@@ -158,8 +194,12 @@ fn tend(
         {
             recording.stop();
         }
+        if std::mem::take(&mut over.changed) {
+            let _ = overlay::apply(&app.config);
+        }
     }
     let Some(game) = game.filter(|_| trip.phase == Phase::Gone) else {
+        over.stop_typing(&mut app);
         over.close_menu();
         (over.pads, over.note, over.shooting, over.asked) = (None, None, None, false);
         over.tear_down(&mut commands);
@@ -182,12 +222,24 @@ fn tend(
     };
     for news in news {
         match news {
+            News::Guide(_) if over.typing.is_some() => over.stop_typing(&mut app),
             News::Guide(_) if over.menu.is_some() => over.close_menu(),
             News::Guide(_) if over.shell.is_none() => return aside.call(),
-            News::Guide(at) => over.open_menu(at),
+            News::Guide(at) => over.open_menu(at, &game),
             News::Button(Button::Place(place), down, brand) => {
                 let comfort = &app.config.comfort;
                 let job = Buttons::new(brand, comfort.swap, &comfort.buttons).job(place);
+                if app.brand != brand {
+                    app.brand = brand;
+                }
+                if let Some(typing) = &mut over.typing {
+                    match (job, down) {
+                        (Place::Right, true) => over.stop_typing(&mut app),
+                        (job, true) => typing.press(job, &mut app),
+                        (job, false) => typing.let_go(job, &mut app),
+                    }
+                    continue;
+                }
                 match (job, down) {
                     (Place::Bottom, true) => over.accept(&game, &mut app, &worker),
                     (Place::Bottom, false) => over.holding = None,
@@ -198,6 +250,12 @@ fn tend(
             News::Button(way, true, _) => over.go(way, &mut app),
             News::Button(way, false, _) => {
                 over.direction = over.direction.filter(|(held, _)| *held != way);
+            }
+            News::Stick(across, along, right)
+                if let Some(typing) = &mut over.typing
+                    && (right || typing.scrolls(&app)) =>
+            {
+                typing.lean(Vec2::new(across, along), right);
             }
             News::Stick(across, along, false) => {
                 let way = match (across.abs() > along.abs(), across < 0.0, along < 0.0) {
@@ -237,10 +295,21 @@ fn tend(
     for said in said {
         match said {
             Said::Obs(note) => over.obs = note,
+            Said::Around(discord, numbers) => over.around = (discord, numbers),
+            // The menu may have been closed meanwhile.
+            Said::Visit(Ok(visit)) if over.menu.is_none() => visit.back(),
+            Said::Visit(Ok(visit)) => over.type_into(visit, &mut app),
+            Said::Visit(Err(problem)) => {
+                over.say(problem);
+                over.close_menu();
+            }
             Said::Closing(Ok(_)) => {}
             Said::Closing(Err(problem)) | Said::Picture(Err(problem)) => over.say(problem),
             Said::Picture(Ok(_)) => over.say("Screenshot saved"),
         }
+    }
+    if let Some(typing) = &mut over.typing {
+        typing.tend(dt, &mut app);
     }
     over.look_after(dt, &mut app);
     if let Some((_, left)) = &mut over.note {
@@ -257,7 +326,10 @@ fn tend(
         let screen = over.screen.clone();
         over.voice.run(move || Said::Picture(capture::screenshot(&title, screen.as_deref())));
     }
-    if (over.menu.is_some() || over.note.is_some()) && over.open.is_none() && over.shooting.is_none() {
+    if (over.menu.is_some() || over.typing.is_some() || over.note.is_some())
+        && over.open.is_none()
+        && over.shooting.is_none()
+    {
         over.set_up(&mut scale, &mut commands);
     }
     if over.shell.as_mut().and_then(|shell| shell.get_mut().ok()).is_some_and(|shell| !shell.listen()) {
@@ -267,15 +339,18 @@ fn tend(
     if over.shell.is_none() && over.open.is_some() {
         // The screen was turned off or unplugged.
         over.tear_down(&mut commands);
+        over.stop_typing(&mut app);
         over.close_menu();
     }
 
     let recording = over.recording.as_mut().and_then(|(recording, _)| Some(recording.get_mut().ok()?.length()));
     let battery = rest.pads().iter().find_map(|pad| pad.charge);
+    let (discord, numbers) = over.around;
     let (asked, held) = (over.asked, over.holding.map_or(0.0, |held| held / HOLD));
     if let Some(menu) = &mut over.menu {
         let force = asked && game.stopper.may_force();
-        menu.facts = Facts { title: game.title, played: game.played, recording, asked, force, held, battery };
+        menu.facts =
+            Facts { title: game.title, played: game.played, recording, asked, force, held, battery, discord, numbers };
     }
     lend(over.menu.is_some(), &mut app);
     // Everything was put away for the game. The menu has a few pictures as well.
@@ -315,12 +390,16 @@ impl Over {
             open: None,
             old: vec![],
             menu: None,
+            typing: None,
+            keyboard: None,
+            changed: false,
             note: None,
             recording: None,
             shooting: None,
             screen: None,
             pressed: None,
             obs: None,
+            around: (false, None),
             direction: None,
             holding: None,
             asked: false,
@@ -330,7 +409,7 @@ impl Over {
         }
     }
 
-    fn open_menu(&mut self, pressed: Instant) {
+    fn open_menu(&mut self, pressed: Instant, game: &Running) {
         self.menu = Some(Menu::default());
         self.note = None;
         if let Some(Ok(pads)) = self.pads.as_mut().map(Mutex::get_mut) {
@@ -338,9 +417,32 @@ impl Over {
         }
         self.pressed = Some(pressed);
         self.voice.run(|| Said::Obs(capture::obs_note()));
+        let stopper = game.stopper.clone();
+        self.voice.run(move || {
+            let numbers = overlay::is_in(&stopper.programs()).then(overlay::is_shown);
+            Said::Around(desk::has_discord(), numbers)
+        });
+    }
+
+    /// The controller stays with onlauncher until this is over.
+    fn type_into(&mut self, visit: Visit, app: &mut App) {
+        let shell = self.shell.as_mut().and_then(|shell| shell.get_mut().ok());
+        let Some((hand, mouse)) = shell.and_then(|shell| Some((shell.hand()?, shell.mouse()))) else {
+            visit.back();
+            self.say("This desktop does not allow typing with a controller.");
+            return self.close_menu();
+        };
+        self.typing = Some(Typing::new(visit, hand, mouse));
+        (self.menu, self.direction, self.holding) = (None, None, None);
+        app.write_elsewhere();
     }
 
     fn go(&mut self, way: Button, app: &mut App) {
+        if let Some(typing) = &mut self.typing {
+            typing.go(way, app);
+            self.direction = Some((way, REPEAT[0]));
+            return;
+        }
         let Some(menu) = &mut self.menu else { return };
         self.holding = None;
         let volume = menu.chosen(app) == Spot::Quick(quick::Spot::Volume);
@@ -379,6 +481,15 @@ impl Over {
             Spot::Microphone => {
                 app.config.comfort.microphone = !app.config.comfort.microphone;
                 app.save();
+            }
+            Spot::Write if self.around.0 => self.voice.run(|| Said::Visit(Visit::discord())),
+            Spot::Write => self.type_into(Visit::stay(), app),
+            Spot::Numbers => {
+                let shown = !self.around.1.unwrap_or(false);
+                match overlay::show(&app.config, shown) {
+                    Ok(()) => (self.around.1, self.changed) = (Some(shown), true),
+                    Err(_) => self.say("The numbers could not be changed."),
+                }
             }
             Spot::Close => menu.turn(Page::Close),
             Spot::Keep => menu.turn(Page::Main),
@@ -422,6 +533,11 @@ impl Over {
         let voice = self.voice.clone();
         match Recording::start(&take, move || voice.wake()) {
             Ok(recording) => {
+                let voice = self.voice.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(DOT);
+                    voice.wake();
+                });
                 let dot = self.shell.as_mut().and_then(|shell| shell.get_mut().ok()?.dot());
                 self.recording = Some((Mutex::new(recording), dot));
             }
@@ -467,12 +583,19 @@ impl Over {
         ));
         let camera = camera.id();
         let root = commands.spawn((menu::root(), UiTargetCamera(camera))).id();
+        if let Some(keyboard) = self.keyboard {
+            commands.entity(keyboard).insert(UiTargetCamera(camera));
+        }
         shell.time(&sheet);
         self.open = Some(Open { sheet, window, camera, root, pressed: self.pressed.take() });
     }
 
     fn tear_down(&mut self, commands: &mut Commands) {
         let Some(open) = self.open.take() else { return };
+        if let Some(board) = self.keyboard {
+            keyboard::clear(board, commands);
+            commands.entity(board).remove::<UiTargetCamera>();
+        }
         for entity in [open.root, open.camera, open.window] {
             commands.entity(entity).despawn();
         }
@@ -489,6 +612,12 @@ impl Over {
             self.old.iter().filter(|(_, left)| *left <= 0.0).for_each(|(sheet, _)| shell.forget(sheet));
         }
         self.old.retain(|(_, left)| *left > 0.0);
+        if let Some((recording, dot)) = &mut self.recording
+            && dot.is_some()
+            && recording.get_mut().is_ok_and(|recording| recording.length() >= DOT)
+        {
+            *dot = None;
+        }
         let news = self.recording.as_mut().and_then(|(recording, _)| recording.get_mut().ok()?.news());
         if let Some(news) = news {
             self.recording = None;

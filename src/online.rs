@@ -213,7 +213,11 @@ pub fn update(
             app.sharp.remove(&key);
             online.sharp_for = None;
         } else if focused && app.settle > REST && online.sharp_for.as_ref() != Some(&key) {
-            let ids: Vec<_> = nearby(app.deal).filter_map(|at| app.sale().get(at)?.steam_appid).collect();
+            // Covers show many at once, so theirs are asked for by the line.
+            let columns = if app.market.covers() { app.market.columns.clamp(1, 6) } else { 0 };
+            let line = app.deal - app.deal % columns.max(1);
+            let around = line.saturating_sub(columns)..line + 2 * columns;
+            let ids: Vec<_> = nearby(app.deal).chain(around).filter_map(|at| app.sale().get(at)?.steam_appid).collect();
             sharpener.near_apps(&ids);
             online.sharp_for = Some(key);
         }

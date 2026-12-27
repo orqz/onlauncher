@@ -237,6 +237,12 @@ fn step(
             script.wait = 0.0;
             return priced(&mut app, value, &worker);
         }
+        // `market:free`, `wishes` or `found:words` makes up what stands there, and `market:row:2`, `search` and `filter`
+        // press the buttons at the top.
+        "market" => {
+            script.wait = 0.0;
+            return market(&mut app, value, &worker);
+        }
         "friends" => {
             script.wait = 0.0;
             return *friends = people(value, &app);
@@ -395,6 +401,104 @@ fn step(
     // `right:0.05` moves on sooner, to catch animations half way, and so does `filter:2:0.05`.
     script.wait = after.parse().unwrap_or(script.wait);
     app.act(action, &worker);
+}
+
+/// Made-up things for Deals, and the buttons of it.
+fn market(app: &mut App, value: &str, worker: &Worker) {
+    use crate::state::market::{Kind, News, Press};
+    use onlauncher_core::meta::deals::*;
+    // The buttons alone leave everything real.
+    app.market.made_up |= ["free", "wishes", "found", "answer"].iter().any(|made| value.starts_with(made));
+    let open = |app: &mut App, kind: Kind| {
+        let row = app.market.words.iter().position(|word| word.kind == kind).unwrap_or(0);
+        app.act(Action::Market(Press::Word(row)), worker);
+    };
+    let deals = app.deals.as_ref().and_then(|deals| deals.as_ref().ok()).cloned().unwrap_or_default();
+    let hours = |count: u64| now() + count * 3600;
+    match value.split_once(':').unwrap_or((value, "")) {
+        ("free", _) => {
+            let gift = |title: &str, store: &str, source, starts, ends, image: usize| Gift {
+                title: title.into(),
+                store: store.into(),
+                starts,
+                ends,
+                exact: true,
+                worth: Some(Money::new(1999, if source == "GamerPower" { "USD" } else { "EUR" })),
+                url: "https://example.com".into(),
+                source,
+                image: deals.get(image).and_then(|deal| deal.image.clone()),
+            };
+            let gifts = vec![
+                gift("Hollow Knight", "Epic Games Store", "Epic", None, Some(hours(9)), 0),
+                gift("Hades", "GOG", "GamerPower", None, Some(hours(70)), 1),
+                gift("Celeste", "Epic Games Store", "Epic", Some(hours(60)), Some(hours(230)), 2),
+            ];
+            app.hear_market(News::Gifts(Ok((gifts, None))));
+            open(app, Kind::Free);
+        }
+        ("wishes", state) => {
+            let mut wishes = Wishes::default();
+            let mut items = std::collections::HashMap::new();
+            for (at, deal) in deals.iter().enumerate().filter(|_| state != "none") {
+                let Some(id) = deal.steam_appid else { continue };
+                wishes.add(&deal.title, Some(id));
+                let target = [Some(800), Some(500), None, None][at % 4];
+                target
+                    .into_iter()
+                    .for_each(|cents| wishes.wait_for(&deal.title, Some(id), Some(Money::new(cents, "EUR"))));
+                let price = Price {
+                    now: deal.now(),
+                    normal: Money::new((deal.normal_price * 100.0).round() as u64, "EUR"),
+                    percent: deal.savings_percent,
+                    ends: None,
+                };
+                let price = (at % 4 != 3).then_some(price);
+                items.insert(
+                    id,
+                    Item {
+                        id,
+                        title: deal.title.clone(),
+                        coming: price.is_none(),
+                        price,
+                        seen: now(),
+                        ..Item::default()
+                    },
+                );
+            }
+            app.shop.wishes = Some(wishes);
+            app.hear_market(News::Wished(items, Default::default(), None));
+            open(app, Kind::Wishes);
+        }
+        ("found", term) => app.market.look_for(term.into()),
+        ("answer", what) => {
+            let found = deals.iter().enumerate().map(|(at, deal)| {
+                let abroad = onlauncher_core::Deal {
+                    store: "Fanatical".into(),
+                    currency: "USD".into(),
+                    us_only: true,
+                    about: Some(Money::new(690, "EUR")),
+                    ..deal.clone()
+                };
+                let known = Found { title: deal.title.clone(), steam_appid: deal.steam_appid, ..Found::default() };
+                match at % 4 {
+                    1 => Found { abroad: vec![abroad], ..known },
+                    3 => Found { coming: true, ..known },
+                    _ => Found { local: Some(deal.clone()), ..known },
+                }
+            });
+            let found = match what {
+                "none" => Ok(vec![]),
+                "offline" => Err("Could not connect. Check your internet connection.".into()),
+                _ => Ok(found.collect()),
+            };
+            app.answer_search(found);
+        }
+        ("row", row) => app.act(Action::Market(Press::Word(row.parse().unwrap_or(0))), worker),
+        ("search", _) => app.act(Action::Market(Press::Search), worker),
+        ("filter", _) => app.act(Action::Market(Press::Filter), worker),
+        ("second", _) => app.act(Action::Market(Press::Second), worker),
+        _ => error!("Unknown part of Deals {value}"),
+    }
 }
 
 /// Made-up prices of the selected deal, on the page that shows them.

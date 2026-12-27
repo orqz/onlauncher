@@ -634,7 +634,7 @@ impl Settings {
                     Service::Beat => "Needs your own free IGDB key",
                     Service::KeySites if config.hide_key_sites => "Only used while key sites are on",
                     Service::KeySites => "The best price on key sites, from GG.deals",
-                    Service::Stores => "More stores in your currency, from IsThereAnyDeal",
+                    Service::Stores => "Prices in your currency, from IsThereAnyDeal",
                 }),
             },
             Item::Discord => match &self.no_discord {
@@ -1089,6 +1089,7 @@ impl App {
         self.config.country = next;
         // Prices are in the money of the old country.
         self.deals = None;
+        self.market.forget();
         self.offers.clear();
         self.cue = Some(Cue::Move);
         self.settings.save_soon(0.4);

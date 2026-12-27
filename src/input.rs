@@ -523,6 +523,7 @@ pub fn read(
         Screen::Price if app.trailer.is_some() => None,
         // Not up and down, which would stop at the buttons.
         Screen::Price => Some((Action::PageStep(-1), Action::PageStep(1))),
+        Screen::Deals if app.market.covers() => Some((Action::Up, Action::Down)),
         Screen::Deals => Some((Action::Left, Action::Right)),
         Screen::Picker => Some((Action::Up, Action::Down)),
         Screen::You if app.you.is_shelf() => Some((Action::Left, Action::Right)),
@@ -545,7 +546,7 @@ pub fn read(
         Some(Action::Down) => Vec2::new(0.0, held.part),
         _ if Screen::of(&app) == Screen::You && app.you.is_shelf() => Vec2::new(scroll.part, 0.0),
         _ if matches!(Screen::of(&app), Screen::Library | Screen::Add | Screen::You) => Vec2::new(0.0, scroll.part),
-        _ if Screen::of(&app) == Screen::Deals => Vec2::new(scroll.part, 0.0),
+        _ if Screen::of(&app) == Screen::Deals && !app.market.covers() => Vec2::new(scroll.part, 0.0),
         _ => Vec2::ZERO,
     };
 }

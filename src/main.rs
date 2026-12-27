@@ -47,7 +47,7 @@ use bevy::{
         RenderPlugin,
         settings::{MemoryHints, WgpuSettings},
     },
-    window::{ExitCondition, PresentMode},
+    window::{ExitCondition, PresentMode, PrimaryWindow},
     winit::{UpdateMode, WinitSettings},
 };
 use std::time::Duration;
@@ -160,7 +160,7 @@ fn fit(width: f32, height: f32) -> f32 {
     (height / 1080.0).min(width / 1500.0).max(0.3)
 }
 
-fn scale(window: Single<&Window>, mut scale: ResMut<UiScale>) {
+fn scale(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>) {
     let wanted = fit(window.width(), window.height());
     if (scale.0 - wanted).abs() > 0.001 {
         scale.0 = wanted;

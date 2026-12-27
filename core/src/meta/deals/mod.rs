@@ -39,7 +39,7 @@ mod steam;
 mod watch;
 mod wish;
 
-pub use find::{Found, Prices, feed, places, prices_of, search};
+pub use find::{Found, Prices, feed, pictures, places, prices_of, search};
 pub use free::{Gift, gifts, weekends};
 pub use itad::{Bundle, Tier, check as check_itad, ready as itad_ready};
 pub use judge::{Advice, Known, Lowest, Mark, Set, Verdict, hours_per_unit, mark, sets};

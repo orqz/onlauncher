@@ -20,6 +20,8 @@ const KEY: Vec2 = Vec2::new(104.0, 88.0);
 const GAP: f32 = 12.0;
 const PAD: f32 = 22.0;
 const BOTTOM: f32 = INSET + 62.0;
+/// Its top while it writes for another program, with room for the other forms of a letter.
+const LIVE_TOP: f32 = 96.0;
 const RADIUS: f32 = 26.0;
 /// Colours are mixed as light, so these are fainter than they look.
 const FILL: f32 = 0.0165;
@@ -39,7 +41,7 @@ fn place(cap: &Cap) -> Rect {
 }
 
 #[derive(Component)]
-struct Over;
+pub struct Over;
 /// The text on both sides of the cursor.
 #[derive(Component)]
 struct Half {
@@ -68,11 +70,26 @@ pub fn plugin(app: &mut bevy::app::App) {
             commands.spawn((Over, filling(), Pickable::IGNORE, GlobalZIndex(40)));
         })
         .add_systems(Update, (build, text, keys, fly).chain().in_set(Draw).run_if(|boot: Res<Boot>| boot.ready()));
+    #[cfg(target_os = "linux")]
+    app.add_systems(Update, (build, keys).chain().after(Draw).before(parts::Animate).run_if(crate::over::is_typing));
+}
+
+/// Below the keyboard while it writes for another program.
+#[cfg(target_os = "linux")]
+pub fn live_bottom() -> f32 {
+    LIVE_TOP + size().y
+}
+
+/// Takes all of it away at once.
+#[cfg(target_os = "linux")]
+pub fn clear(over: Entity, commands: &mut Commands) {
+    commands.entity(over).despawn_related::<Children>();
+    commands.insert_resource(Shown::default());
 }
 
 /// What there is of it now.
 #[derive(Resource, Default)]
-struct Shown {
+pub struct Shown {
     seen: Spring,
     /// Catches clicks that would go to the screen behind.
     catcher: Option<Entity>,
@@ -108,10 +125,11 @@ fn build(
     let wanted = app.writing.is_some() as u8 as f32;
     shown.seen.follow(wanted, Feel::NORMAL, time.delta_secs().min(0.05));
     let covered = shown.seen.at.clamp(0.0, 1.0);
+    let writing = app.writing.as_ref();
     if stage.covered != covered {
         stage.covered = covered;
     }
-    if covered > 0.0 {
+    if covered > 0.0 && writing.is_none_or(|writing| !writing.live) {
         stage.blur = stage.blur.max(covered);
         stage.veil = stage.veil.max(Vec2::splat(0.6 * covered));
     }
@@ -122,7 +140,6 @@ fn build(
         }
     };
     let (above, below) = (Vec2::new(0.0, -60.0), Vec2::new(0.0, size().y + BOTTOM));
-    let writing = app.writing.as_ref();
     let name = writing.map(|writing| &writing.name);
     if let Some((_, head)) = shown.head.take_if(|(old, _)| Some(&*old) != name) {
         leave(head, above);
@@ -142,14 +159,15 @@ fn build(
         return;
     };
     shown.catcher.get_or_insert_with(|| commands.spawn((filling(), ZIndex(-1), ChildOf(*over))).id());
-    if shown.head.is_none() {
+    if shown.head.is_none() && !writing.live {
         shown.head = Some((writing.name.clone(), head(&mut commands, *over, &writing.name, above)));
     }
-    if !writing.keys && shown.hints.is_none() {
+    if !writing.keys && !writing.live && shown.hints.is_none() {
         shown.hints = Some(hints(&mut commands, *over, &app));
     }
     if writing.keys && shown.panel.is_none() {
-        let (root, plate) = keyboard(&mut commands, *over, &app, &writing.typist.caps(), below);
+        let (root, plate) =
+            keyboard(&mut commands, *over, &app, &writing.typist.caps(), if writing.live { -below } else { below });
         shown.panel = Some(Panel { root, plate, brand: app.brand, spot: None, sent: writing.sent, forms: None });
     }
 }
@@ -219,11 +237,15 @@ fn hints(commands: &mut Commands, over: Entity, app: &App) -> Entity {
 /// The panel and the plate in it.
 fn keyboard(commands: &mut Commands, over: Entity, app: &App, caps: &[Cap], from: Vec2) -> (Entity, Entity) {
     let size = size();
+    // Other programs have their line of text at the bottom.
+    let live = app.writing.as_ref().is_some_and(|writing| writing.live);
+    let (top, bottom) = if live { (px(LIVE_TOP), auto()) } else { (auto(), px(BOTTOM)) };
     let node = Node {
         position_type: PositionType::Absolute,
         left: percent(50),
         margin: px(-size.x / 2.0).left(),
-        bottom: px(BOTTOM),
+        top,
+        bottom,
         width: px(size.x),
         height: px(size.y),
         border_radius: BorderRadius::all(px(44)),
@@ -284,7 +306,8 @@ fn inside(key: &mut ChildSpawnerCommands, app: &App, index: usize, cap: &Cap, in
             key.spawn(button(Place::Top));
         }
         Key::Done => {
-            key.spawn(label("Done", 24.0, 600, ink));
+            let live = app.writing.as_ref().is_some_and(|writing| writing.live);
+            key.spawn(label(if live { "Enter" } else { "Done" }, 24.0, 600, ink));
             key.spawn(button(Place::SmallRight));
         }
     }
@@ -398,6 +421,7 @@ fn keys(
     let corner = Vec2::new((window.x - size.x) / 2.0, window.y - BOTTOM - size.y);
     if sent
         && !still.0
+        && !writing.live
         && let Some(letter) = typist.before().filter(|letter| *letter != ' ')
     {
         let letter = if typist.secret { '•' } else { letter };

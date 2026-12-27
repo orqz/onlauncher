@@ -14,7 +14,7 @@ mod saver;
 mod settings;
 mod sheet;
 mod shell;
-mod writing;
+pub mod writing;
 mod you;
 
 use crate::{

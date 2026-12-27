@@ -5,6 +5,19 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+/// A window as far as it matters here.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Window {
+    pub address: String,
+    pub class: String,
+    pub title: String,
+    pub workspace: i64,
+    /// 0 for not at all, 1 for a large window, 2 for the whole screen.
+    pub fullscreen: u64,
+    /// How many windows had the focus since. 0 has it now.
+    pub rank: u64,
+}
+
 pub struct Hyprland {
     folder: PathBuf,
 }
@@ -45,6 +58,41 @@ impl Hyprland {
     pub fn windows(&self) -> Vec<Value> {
         let answer = self.say("j/clients").and_then(|answer| serde_json::from_str(&answer).ok());
         answer.unwrap_or_default()
+    }
+
+    pub fn known_windows(&self) -> Vec<Window> {
+        let known = |window: Value| {
+            let address = window["address"].as_str()?.strip_prefix("0x").filter(|address| is_address(address))?;
+            Some(Window {
+                address: address.into(),
+                class: window["class"].as_str()?.into(),
+                title: window["title"].as_str()?.into(),
+                workspace: window["workspace"]["id"].as_i64()?,
+                fullscreen: window["fullscreen"].as_u64().unwrap_or(0),
+                rank: window["focusHistoryID"].as_u64()?,
+            })
+        };
+        self.windows().into_iter().filter_map(known).collect()
+    }
+
+    pub fn focus(&self, address: &str) -> bool {
+        is_address(address)
+            && self.dispatch(
+                &format!("hl.dsp.focus({{ window = 'address:0x{address}' }})"),
+                &format!("focuswindow address:0x{address}"),
+            )
+    }
+
+    /// As in `Window::fullscreen`. The window must have the focus.
+    pub fn set_fullscreen(&self, address: &str, how: u64) -> bool {
+        is_address(address)
+            && self.dispatch(
+                &format!(
+                    "hl.dsp.window.fullscreen_state({{ internal = {how}, client = {how}, action = 'set', \
+                     window = 'address:0x{address}' }})"
+                ),
+                &format!("fullscreenstate {how} {how}"),
+            )
     }
 
     /// Closes the windows of these programs the way Alt+F4 does, so they can still ask or save something.

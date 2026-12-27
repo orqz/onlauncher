@@ -1,4 +1,7 @@
 //! What is on sale. The selected deal fills the window with its art, and the others travel past in a row below.
+mod bar;
+mod covers;
+mod panel;
 mod price;
 mod row;
 mod words;
@@ -6,6 +9,7 @@ mod words;
 use super::{Draw, Screen, Slide, unit};
 use crate::{
     backdrop::{Boot, INSET, Other, Stage},
+    motion::{Feel, Spring},
     state::App,
 };
 use bevy::prelude::*;
@@ -27,7 +31,7 @@ struct Deals;
 pub fn plugin(app: &mut bevy::app::App) {
     app.add_plugins(price::plugin).init_resource::<Layout>().add_systems(
         Update,
-        (measure, row::update, words::update, stage)
+        (measure, bar::update, panel::update, covers::update, row::update, words::update, stage)
             .chain()
             .in_set(Deals)
             .in_set(Draw)
@@ -97,11 +101,24 @@ impl Look {
 }
 
 /// Fills the window with the selected deal.
-fn stage(mut app: ResMut<App>, layout: Res<Layout>, screens: Query<(&Screen, &Slide)>, mut stage: ResMut<Stage>) {
+fn stage(
+    mut app: ResMut<App>,
+    layout: Res<Layout>,
+    screens: Query<(&Screen, &Slide)>,
+    mut stage: ResMut<Stage>,
+    time: Res<Time>,
+    mut veil: Local<Spring>,
+) {
     let app = app.bypass_change_detection();
     app.deal_tap = false;
     let slide = screens.iter().find(|(screen, _)| **screen == Screen::Deals).map(|(_, slide)| slide);
-    stage.row = slide.map_or(0.0, Slide::seen);
+    let seen = slide.map_or(0.0, Slide::seen);
+    stage.row = seen;
+    // Words stand all over the art while there are covers.
+    veil.follow(app.market.covers() as u8 as f32, Feel::NORMAL, time.delta_secs().min(0.05));
+    if app.shop.sheet.is_none() {
+        stage.veil = Vec2::new(0.42, 0.16) * veil.at * seen;
+    }
     let Some(deal) = app.sale().get(app.deal).filter(|_| Screen::of(app) == Screen::Deals) else {
         if Screen::of(app) == Screen::Deals {
             stage.other = None;
@@ -111,7 +128,8 @@ fn stage(mut app: ResMut<App>, layout: Res<Layout>, screens: Query<(&Screen, &Sl
     let (picture, soft) = match Look::of(deal, app.deal_art(deal), app.settle) {
         // What is there stays until it is known what comes next.
         Look::Waiting => return,
-        Look::Wide(hero) => (Some(hero), false),
+        // Behind covers it only gives colour.
+        Look::Wide(hero) => (Some(hero), app.market.covers()),
         Look::Small { picture, .. } => (Some(picture), true),
         Look::Nothing => (None, false),
     };

@@ -1,5 +1,6 @@
 //! What is on screen and what each button does. No drawing here.
 mod browse;
+pub mod market;
 mod page;
 pub mod prices;
 mod scout;
@@ -114,6 +115,8 @@ pub enum Action {
     Pick(usize),
     /// Something further down the game page was clicked.
     PickOn(Strip, usize),
+    /// Something in Deals besides the games was clicked.
+    Market(market::Press),
     /// All prices of the game whose page is open.
     Prices,
     /// So was something in its third part.
@@ -183,8 +186,6 @@ pub struct Opening {
     pub since: Instant,
 }
 
-/// Deals skipped at once.
-const DEALS: usize = 5;
 const ASK_TO_QUIT: &str = "Press again to quit";
 /// How many games the home screen picks out.
 pub const PICKS: usize = 6;
@@ -202,6 +203,7 @@ struct Place {
     /// The friends panel, the game page, and a screenshot or trailer.
     page: (usize, bool, bool, bool, bool),
     shop: Option<(prices::Part, usize, usize, usize, bool)>,
+    market: market::Spot,
     yours: yours::Place,
     question: Option<Question>,
     side: Option<usize>,
@@ -246,6 +248,7 @@ impl Place {
             || now.you != self.you
             || now.menu != self.menu
             || now.shop != self.shop
+            || now.market != self.market
             || now.side != self.side
             || now.yours != self.yours
         {
@@ -313,6 +316,7 @@ pub struct App {
     pub beat: HashMap<String, Option<Beat>>,
     pub needs: HashMap<String, Vec<Requirement>>,
     pub shop: prices::Shop,
+    pub market: market::Market,
     pub deals: Option<Result<Vec<Deal>, String>>,
     pub deal: usize,
     /// The button that opens the store has the focus, not the row of deals.
@@ -408,6 +412,7 @@ impl Default for App {
             beat: default(),
             needs: default(),
             shop: default(),
+            market: default(),
             deals: None,
             deal: 0,
             deal_button: false,
@@ -499,14 +504,6 @@ impl App {
         }
         let sharp = self.sharp.get(&game.id).and_then(|sharp| sharp.hero.clone());
         sharp.or_else(|| game.hero.clone()).or_else(|| self.detail(game)?.hero.clone())
-    }
-
-    /// The deals, once they are there.
-    pub fn sale(&self) -> &[Deal] {
-        match &self.deals {
-            Some(Ok(deals)) => deals,
-            _ => &[],
-        }
     }
 
     /// Large art of a game on sale. None until the answer is there.
@@ -755,9 +752,10 @@ impl App {
             Msg::Deals(result) => {
                 self.deals = Some(result);
                 (self.deal, self.deal_button, self.settle) = (0, false, 0.0);
+                self.learn_deals();
             }
             Msg::Scores(appid, (metacritic, positive)) => {
-                let deals = self.deals.iter_mut().flatten().flatten();
+                let deals = self.deals.iter_mut().flatten().flatten().chain(self.market.on_screen());
                 for deal in deals.filter(|deal| deal.steam_appid == Some(appid)) {
                     deal.metacritic = deal.metacritic.or(metacritic);
                     deal.steam_positive = deal.steam_positive.or(positive);
@@ -768,6 +766,7 @@ impl App {
             Msg::Settings(news) => self.hear(news),
             Msg::Quick(news) => return self.hear_quick(news),
             Msg::Shop(news) => self.hear_shop(news),
+            Msg::Market(news) => return self.hear_market(news),
             Msg::Layout(layout) => self.layout = layout,
             Msg::Crashed => return self.crashed(),
             Msg::Launched(_, Err(error)) => {
@@ -901,6 +900,7 @@ impl App {
                 self.viewing || self.trailer.is_some() || self.listing(),
             ),
             shop: self.shop.sheet.as_ref().map(|s| (s.part, s.button, s.row, s.point, s.wished.is_some())),
+            market: self.market.spot(),
             yours: self.page.yours.place(),
             question: self.question.clone(),
             side: self.browse.button,
@@ -938,6 +938,7 @@ impl App {
                 return self.act_grid(action, worker);
             }
             Action::Open(tab) => return self.open_tab(tab, worker),
+            Action::TabStep(_) if self.market_holds_tabs() => {}
             Action::TabStep(step) => {
                 // You comes before the first screen in the menu, and after the last.
                 let at = Tab::ALL
@@ -998,12 +999,15 @@ impl App {
         if tab == Tab::Deals && !matches!(self.deals, Some(Ok(_))) {
             self.load_deals(worker);
         }
+        if tab == Tab::Deals {
+            self.sort_market(false);
+        }
     }
 
     fn load_deals(&mut self, worker: &Worker) {
         self.deals = None;
         let config = self.config.clone();
-        worker.run(move || Msg::Deals(meta::top_deals_in(&meta::price_country(&config))));
+        worker.run(move || Msg::Deals(meta::deals::feed(&meta::price_country(&config)).map(|(deals, _)| deals)));
     }
 
     fn act_library(&mut self, action: Action, worker: &Worker) {
@@ -1098,57 +1102,6 @@ impl App {
         if next != self.tab {
             self.open_tab(next, worker);
             self.menu = true;
-        }
-    }
-
-    fn act_deals(&mut self, action: Action, worker: &Worker) {
-        let deals = match &self.deals {
-            Some(Err(_)) if action == Action::Accept => {
-                self.cue = Some(Cue::Choose);
-                return self.load_deals(worker);
-            }
-            Some(Ok(deals)) if !deals.is_empty() => deals,
-            _ => match action {
-                Action::Back => return self.tab = Tab::Library,
-                Action::Left => return self.menu = true,
-                _ => return,
-            },
-        };
-        let last = deals.len() - 1;
-        let before = self.deal;
-        match action {
-            Action::Back if self.deal_button => self.deal_button = false,
-            Action::Back => self.tab = Tab::Library,
-            Action::Left if self.deal_button || self.deal == 0 => self.menu = true,
-            Action::Left => self.deal -= 1,
-            Action::Right if !self.deal_button => self.deal = (self.deal + 1).min(last),
-            Action::Up => self.deal_button = true,
-            Action::Down => self.deal_button = false,
-            Action::PageStep(step) => {
-                self.deal_button = false;
-                self.deal = self.deal.saturating_add_signed(step as isize * DEALS as isize).min(last);
-            }
-            Action::Pick(index) if index != self.deal => {
-                self.deal_button = false;
-                self.deal = index.min(last);
-            }
-            Action::Accept | Action::Pick(_) => {
-                self.deal_tap = action == Action::Accept;
-                let deal = deals[self.deal].clone();
-                self.open_prices(deal, worker);
-            }
-            Action::Trailer => {
-                let deal = deals[self.deal].clone();
-                self.open_prices(deal, worker);
-            }
-            Action::Shelf => {
-                let (title, appid) = (deals[self.deal].title.clone(), deals[self.deal].steam_appid);
-                self.toggle_wish(&title, appid);
-            }
-            _ => {}
-        }
-        if self.deal != before {
-            self.settle = 0.0;
         }
     }
 
@@ -1559,12 +1512,12 @@ pub mod tests {
             (Action::Left, (0, false, true), Some(Cue::Move)),
             (Action::Right, (0, false, false), Some(Cue::Move)),
             (Action::Right, (1, false, false), Some(Cue::Move)),
-            (Action::PageStep(1), (6, false, false), Some(Cue::Move)),
-            (Action::PageStep(1), (8, false, false), Some(Cue::Move)),
+            (Action::Pick(8), (8, false, false), Some(Cue::Move)),
             (Action::Right, (8, false, false), Some(Cue::Edge)),
             (Action::Up, (8, true, false), Some(Cue::Move)),
+            // The second button, and then nothing.
+            (Action::Right, (8, true, false), Some(Cue::Move)),
             (Action::Right, (8, true, false), Some(Cue::Edge)),
-            (Action::Up, (8, true, false), Some(Cue::Edge)),
             (Action::Back, (8, false, false), Some(Cue::Back)),
             (Action::Pick(3), (3, false, false), Some(Cue::Move)),
         ];

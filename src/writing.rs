@@ -37,6 +37,8 @@ pub struct Writing {
     pub typist: Typist,
     /// The keyboard on screen is shown. A real key puts it away.
     pub keys: bool,
+    /// The words go to another program at once, so they are not shown here.
+    pub live: bool,
     /// How often a letter came from the keyboard on screen.
     pub sent: u32,
     done: Done,
@@ -53,8 +55,26 @@ impl App {
     pub fn write_text(&mut self, blank: Blank, done: impl FnOnce(&mut App, String) + Send + Sync + 'static) {
         let typist = Typist::new(self.layout, &blank.text, blank.longest, blank.secret);
         let keys = self.gamepad;
-        self.writing = Some(Writing { name: blank.name, typist, keys, sent: 0, done: Box::new(done), held: None });
+        self.writing =
+            Some(Writing { name: blank.name, typist, keys, live: false, sent: 0, done: Box::new(done), held: None });
         self.cue = Some(Cue::Open);
+        self.touch();
+    }
+
+    /// Shows the keyboard for another program. Whoever asks for it presses the keys on it.
+    #[cfg(target_os = "linux")]
+    pub fn write_elsewhere(&mut self) {
+        // Starts with something in it, or the first letter would be a capital.
+        let typist = Typist::new(self.layout, " ", usize::MAX, false);
+        self.writing = Some(Writing {
+            name: String::new(),
+            typist,
+            keys: true,
+            live: true,
+            sent: 0,
+            done: Box::new(|_, _| {}),
+            held: None,
+        });
         self.touch();
     }
 

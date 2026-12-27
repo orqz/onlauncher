@@ -308,7 +308,10 @@ impl App {
     pub fn hear_shop(&mut self, news: News) {
         let shop = &mut self.shop;
         match news {
-            News::Wishes(wishes) => _ = shop.wishes.get_or_insert(wishes),
+            News::Wishes(wishes) => {
+                shop.wishes.get_or_insert(wishes);
+                self.sort_market(false);
+            }
             News::Prices(number, prices) => {
                 let Some(sheet) = shop.sheet.as_mut().filter(|sheet| sheet.number == number) else { return };
                 let focus = sheet.focused();
@@ -342,7 +345,7 @@ impl App {
         self.shop.wishes.as_ref()?.find(title, appid)
     }
 
-    fn keep_wishes(&mut self) {
+    pub(super) fn keep_wishes(&mut self) {
         if cfg!(test) {
             return;
         }
@@ -573,6 +576,7 @@ pub fn tend(
     if !here {
         return;
     }
+    state.tend_market(time.delta_secs(), &worker);
     if state.shop.age > FIRST && !scripted() {
         state.shop.age = FIRST - PAUSE;
         let config = state.config.clone();

@@ -6,8 +6,14 @@ use crate::{
     backdrop::INSET,
     input::Click,
     motion::{Feel, Spring, Still},
-    parts::{Count, Fade, Fit, Flow, Icon, Paint, Pose, Press, at, filling, label, main_button, picture, tag},
-    state::{Action, App},
+    parts::{
+        Count, Fade, Fit, Flow, Icon, Paint, Pose, Press, at, filling, label, light_up, main_button, picture,
+        second_button, tag,
+    },
+    state::{
+        Action, App,
+        market::{self, Part, gift_button},
+    },
     theme::{self, text},
     views::home::words::fit,
     worker::Worker,
@@ -92,6 +98,8 @@ pub struct Memory {
     small: Place,
     meter: Option<Meter>,
     ring: Spring,
+    /// How lit the second button is.
+    lit: Spring,
     waited: f32,
 }
 
@@ -108,6 +116,7 @@ pub fn update(
     mut fades: Query<&mut Fade>,
     mut buttons: Query<(&mut Pose, &mut Outline)>,
     mut presses: Query<&mut Press>,
+    (mut paints, children): (Query<&mut Paint>, Query<&Children>),
     mut texts: Query<&mut Text>,
     mut commands: Commands,
     mut memory: Local<Memory>,
@@ -119,9 +128,12 @@ pub fn update(
         place.tidy(dt, &mut commands);
     }
     let travel = Vec2::new(layout.travel * TRAVEL, 0.0);
-    let deal = app.sale().get(app.deal);
-    let key = deal.map(|deal| format!("{} {}", app.deal, deal.title)).unwrap_or_default();
-    memory.waited = if app.deals.is_none() { memory.waited + dt } else { 0.0 };
+    // Covers say everything themselves.
+    let away = app.market.covers();
+    let deal = app.sale().get(app.deal).filter(|_| !away);
+    let about = app.deal_label(app.deal);
+    let key = deal.map(|deal| format!("{} {} {}", app.market.row, app.deal, deal.title)).unwrap_or_default();
+    memory.waited = if !away && app.market_waits() { memory.waited + dt } else { 0.0 };
 
     // Logos of the deals next to this one, so that they are there in time.
     if app.settle > 0.2 {
@@ -134,17 +146,19 @@ pub fn update(
 
     // While the row runs, words would only flicker, but the price counts along.
     let rested = app.settle > 0.07;
-    let name = match (deal, &app.deals) {
+    let name = match (deal, away || app.market_waits()) {
         (Some(deal), _) => Name::of(deal, &app, &mut art, &images, &worker),
-        (None, None) if memory.waited > 0.4 => Name::Message("Looking for deals", String::new()),
-        (None, None) => Name::Waiting,
-        (None, Some(Err(reason))) => Name::Message("Can't reach the stores", reason.clone()),
-        (None, Some(Ok(_))) => Name::Message("No deals right now", "New ones turn up every day.".into()),
+        (None, true) if memory.waited > 0.4 => Name::Message("Looking for deals", String::new()),
+        (None, true) => Name::Waiting,
+        (None, false) => {
+            let (title, reason) = app.market_words();
+            Name::Message(title, reason)
+        }
     };
     let shown = memory.name.group.as_ref().is_some_and(|group| group.about.starts_with(&key) && !key.is_empty());
     // A title that is there already stays until its logo is ready.
     if !(shown && matches!(name, Name::Waiting)) {
-        let about = match &name {
+        let words = match &name {
             Name::Waiting => String::new(),
             Name::Title => format!("{key} title"),
             Name::Logo(path, _) => format!("{key} {}", path.display()),
@@ -152,8 +166,9 @@ pub fn update(
         };
         // The logo takes the place of the title without going anywhere.
         let way = if shown { Vec2::ZERO } else { travel };
-        if memory.name.clear(&about, way, 0, &mut flows) && rested {
-            memory.name.group = Some(head(&mut commands, screen, about, name, deal, way, layout.screen.x));
+        if memory.name.clear(&words, way, 0, &mut flows) && rested {
+            memory.name.group =
+                Some(head(&mut commands, screen, words, name, deal, about.tag.clone(), way, layout.screen.x));
         }
     }
 
@@ -182,23 +197,56 @@ pub fn update(
         }
     }
 
-    let failed = matches!(app.deals, Some(Err(_)));
-    let words = match deal {
-        Some(_) => "See prices".into(),
-        None if failed => "Try again".into(),
-        None => String::new(),
+    let gift = app.gift(app.deal).filter(|_| deal.is_some());
+    let words = match (gift, deal) {
+        (Some(gift), _) => gift_button(gift),
+        (None, Some(_)) => "See prices".into(),
+        (None, None) if away || app.market_waits() => String::new(),
+        (None, None) => app.market_way_out().into(),
     };
+    let alone = deal.is_none() && !words.is_empty();
+    let second = match deal {
+        Some(_) if gift.is_some() => ("I have it", if about.done { Icon::Check } else { Icon::Add }),
+        Some(deal) if app.wish(&deal.title, deal.steam_appid).is_some() => ("On your wishlist", Icon::Check),
+        Some(_) => ("Wishlist", Icon::Add),
+        None => ("", Icon::Add),
+    };
+    let both =
+        if words.is_empty() { String::new() } else { format!("{words} {}{}", second.0, second.1 == Icon::Check) };
     // The old button stays until the new one covers it, so it never turns see-through.
-    if memory.button.clear(&words, Vec2::ZERO, if words.is_empty() { 0 } else { 9 }, &mut flows) {
+    if memory.button.clear(&both, Vec2::ZERO, if words.is_empty() { 0 } else { 9 }, &mut flows) {
         let ring = Outline { width: px(3), offset: px(5), color: Color::NONE };
-        let node = Node { width: Val::Auto, ..above(BUTTON, 86.0) };
+        let node =
+            Node { width: Val::Auto, column_gap: px(16), align_items: AlignItems::Center, ..above(BUTTON, 86.0) };
         let root = commands.spawn((node, Pickable::IGNORE, ChildOf(screen))).id();
-        let icon = if failed { Icon::Again } else { Icon::Deals };
+        let icon = match words.as_str() {
+            "Try again" => Icon::Again,
+            "Clear filters" => Icon::Close,
+            _ if gift.is_some() => Icon::Download,
+            _ => Icon::Deals,
+        };
         let part = (main_button(&words, icon), ring, Click(Action::Accept), Flow::arrive(0, Vec2::ZERO), ChildOf(root));
         let part = commands.spawn(part).id();
-        memory.button.group = Some(Group { about: words, root, parts: vec![part] });
+        let mut parts = vec![part];
+        if !second.0.is_empty() {
+            let more = (second_button(second.0, second.1), Click(Action::Market(market::Press::Second)));
+            parts.push(commands.spawn((more, Flow::arrive(0, Vec2::ZERO), ChildOf(root))).id());
+        }
+        memory.button.group = Some(Group { about: both, root, parts });
     }
-    memory.ring.follow(((app.deal_button || failed) && !app.menu) as u8 as f32, Feel::POP, dt);
+    let chosen = app.deal_button && !app.menu;
+    let games = app.market.part == Part::Games && !app.menu;
+    memory.ring.follow((chosen && !app.market.second || alone && games) as u8 as f32, Feel::POP, dt);
+    memory.lit.follow((chosen && app.market.second) as u8 as f32, Feel::QUICK, dt);
+    if let Some(&more) = memory.button.group.as_ref().and_then(|group| group.parts.get(1)) {
+        light_up(more, memory.lit.at.clamp(0.0, 1.0), &mut paints, &children);
+        if app.deal_tap
+            && app.market.second
+            && let Ok(mut press) = presses.get_mut(more)
+        {
+            press.tap();
+        }
+    }
     if let Some(&button) = memory.button.group.as_ref().and_then(|group| group.parts.first()) {
         // It is white already, so a ring and some size show that it is in focus.
         let light = memory.ring.at;
@@ -212,6 +260,7 @@ pub fn update(
             }
         }
         if app.deal_tap
+            && !app.market.second
             && let Ok(mut press) = presses.get_mut(button)
         {
             press.tap();
@@ -284,6 +333,7 @@ fn head(
     about: String,
     name: Name,
     deal: Option<&Deal>,
+    tagged: Option<String>,
     travel: Vec2,
     width: f32,
 ) -> Group {
@@ -297,9 +347,10 @@ fn head(
     let root = commands.spawn((node, Pickable::IGNORE, ChildOf(screen))).id();
     let mut parts = vec![];
     if let Some(deal) = deal {
-        let words = match saving(deal) {
-            Some(saving) => format!("{saving} on {}", deal.store),
-            None => format!("On {}", deal.store),
+        let words = match (tagged, saving(deal)) {
+            (Some(words), _) => words,
+            (None, Some(saving)) => format!("{saving} on {}", deal.store),
+            (None, None) => format!("On {}", deal.store),
         };
         let part = (tag(words, 21.0, theme::WHITE, theme::OUTLINE), Flow::arrive(0, -travel), ChildOf(root));
         parts.push(commands.spawn(part).id());
@@ -417,7 +468,7 @@ fn meter(
         let entity = commands.spawn((label("", BIG, 800, theme::WHITE), Fade(0.0), ChildOf(root))).id();
         Meter { entity, at: Spring::default(), currency: String::new(), here: default() }
     });
-    meter.here.follow(deal.is_some() as u8 as f32, Feel::NORMAL, dt);
+    meter.here.follow(deal.is_some() as u8 as f32, if deal.is_some() { Feel::NORMAL } else { Feel::GONE }, dt);
     if let Ok(mut fade) = fades.get_mut(meter.entity) {
         fade.set_if_neq(Fade(meter.here.at));
     }

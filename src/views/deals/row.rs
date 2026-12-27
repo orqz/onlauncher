@@ -7,8 +7,8 @@ use crate::{
     backdrop::{Glass, INSET},
     input::Click,
     motion::{Feel, Spring, Still, snap},
-    parts::{Covered, Fade, Fit, Paint, Pose, Press, at, filling, label, picture, plate},
-    state::{Action, App},
+    parts::{Covered, Fade, Fit, Paint, Picture, Pose, Press, at, filling, label, picture, plate},
+    state::{Action, App, market::Label},
     theme::{self, text},
     views::home::words::fit,
 };
@@ -40,6 +40,7 @@ struct Card {
     index: usize,
     /// Store address, to notice another list.
     url: String,
+    label: Label,
     glass: Entity,
     light: Entity,
     top: Entity,
@@ -107,7 +108,7 @@ pub fn update(
     mut fades: Query<&mut Fade>,
     mut paints: Query<&mut Paint>,
     mut presses: Query<&mut Press>,
-    mut pictures: Query<&mut ImageNode>,
+    mut pictures: Query<(&mut ImageNode, &mut Picture)>,
     mut commands: Commands,
     mut memory: Local<Memory>,
 ) {
@@ -129,7 +130,9 @@ pub fn update(
     let top = layout.screen.y - BOTTOM - CARD.y;
     let across = ((layout.screen.x - LEFT) / PITCH).ceil() as usize;
 
-    let count = app.sale().len();
+    // Covers take its place.
+    let away = app.market.covers();
+    let count = if away { 0 } else { app.sale().len() };
     if count == 0 {
         for card in memory.cards.drain(..) {
             card.despawn(&mut commands);
@@ -140,11 +143,11 @@ pub fn update(
             }
         }
         // Answers from the last hour are there at once, and need no stand-ins.
-        memory.waited = if app.deals.is_none() { memory.waited + dt } else { 0.0 };
+        memory.waited = if app.deals.is_none() && !away { memory.waited + dt } else { 0.0 };
         if memory.waited > 0.25 && memory.blanks.is_empty() {
             memory.blanks = (0..across).map(|index| blank(&mut commands, &glass, root, index, top)).collect();
         }
-        if app.deals.is_some() {
+        if app.deals.is_some() || away {
             memory.blanks.drain(..).for_each(|blank| blank.despawn(&mut commands));
         }
         let now = time.elapsed_secs();
@@ -195,7 +198,9 @@ pub fn update(
     let first = ((scroll / PITCH).floor() - 1.0).max(0.0) as usize;
     let last = (first + across + 3).min(count);
     memory.cards.retain(|card| {
-        let stays = (first..last).contains(&card.index) && app.sale()[card.index].url == card.url;
+        let stays = (first..last).contains(&card.index)
+            && app.sale()[card.index].url == card.url
+            && app.deal_label(card.index) == card.label;
         if !stays {
             card.despawn(&mut commands);
         }
@@ -204,7 +209,7 @@ pub fn update(
     let missing: Vec<usize> =
         (first..last).filter(|index| !memory.cards.iter().any(|card| card.index == *index)).collect();
     for &index in missing.iter().take(BATCH) {
-        let mut card = card(&mut commands, &glass, parts, &app.sale()[index], index);
+        let mut card = card(&mut commands, &glass, parts, &app.sale()[index], app.deal_label(index), index);
         if let Some(entry) = memory.entry.filter(|entry| *entry != Entry::Stay) {
             card.wait = (index - first) as f32 * 0.03;
             match entry {
@@ -253,7 +258,13 @@ pub fn update(
         let taller =
             Pose { at: Vec2::new(0.0, -GROW * under / 2.0), scale: Vec2::new(1.0, height / PICTURE.y), ..default() };
         put(&mut commands, &mut poses, card.frame, taller);
-        if let Ok(mut node) = pictures.get_mut(card.picture)
+        if let Ok((_, mut shown)) = pictures.get_mut(card.picture)
+            && let Some(path) = app.sale()[card.index].image.as_ref()
+            && shown.path() != Some(path)
+        {
+            shown.set(Some(path.clone()));
+        }
+        if let Ok((mut node, _)) = pictures.get_mut(card.picture)
             && let Some(size) = images.get(&node.image).map(|image| image.size_f32())
         {
             let part = Some(crop(size, PICTURE.x / height * SQUEEZE));
@@ -334,13 +345,13 @@ impl Card {
     }
 }
 
-fn card(commands: &mut Commands, glass: &Glass, parts: &Parts, deal: &Deal, index: usize) -> Card {
+fn card(commands: &mut Commands, glass: &Glass, parts: &Parts, deal: &Deal, label: Label, index: usize) -> Card {
     let whole = || at(0.0, 0.0, CARD.x, CARD.y);
     let node = Node { border_radius: BorderRadius::all(px(26)), ..whole() };
     let back = commands.spawn((glass.row_card(node), ChildOf(parts.glass))).id();
     let light = commands
         .spawn((whole(), Pose::default(), Pickable::IGNORE, ChildOf(parts.light)))
-        .with_children(|card| prices(card, deal, false))
+        .with_children(|card| prices(card, deal, &label, false))
         .id();
 
     let top = commands.spawn((whole(), Press::default(), Click(Action::Pick(index)), ChildOf(parts.top))).id();
@@ -367,10 +378,11 @@ fn card(commands: &mut Commands, glass: &Glass, parts: &Parts, deal: &Deal, inde
     let picture = commands.spawn((shown, ChildOf(frame))).id();
     commands
         .spawn((Node { overflow: Overflow::clip(), ..filling() }, Covered(parts.plate), Pickable::IGNORE, ChildOf(top)))
-        .with_children(|card| prices(card, deal, true));
+        .with_children(|card| prices(card, deal, &label, true));
     Card {
         index,
         url: deal.url.clone(),
+        label,
         glass: back,
         light,
         top,
@@ -383,7 +395,7 @@ fn card(commands: &mut Commands, glass: &Glass, parts: &Parts, deal: &Deal, inde
 }
 
 /// The line below the picture, once for the glass and once for the plate.
-fn prices(card: &mut ChildSpawnerCommands, deal: &Deal, dark: bool) {
+fn prices(card: &mut ChildSpawnerCommands, deal: &Deal, about: &Label, dark: bool) {
     let node = Node {
         padding: px(6).top(),
         column_gap: px(14),
@@ -394,6 +406,12 @@ fn prices(card: &mut ChildSpawnerCommands, deal: &Deal, dark: bool) {
     let (now, before) = (money(deal.price, &deal.currency), money(deal.normal_price, &deal.currency));
     card.spawn((node, Pickable::IGNORE)).with_children(|line| {
         let room = now.chars().count() + before.chars().count() < 19;
+        if !about.note.is_empty() {
+            line.spawn(label(about.price.clone().unwrap_or(now), 28.0, 700, ink));
+            line.spawn((Node { flex_grow: 1.0, ..default() }, Pickable::IGNORE));
+            line.spawn(label(about.note.as_str(), 23.0, 600, ink.with_alpha(if dark { 0.85 } else { 0.72 })));
+            return;
+        }
         line.spawn(label(now, 28.0, 700, ink));
         let Some(saving) = saving(deal) else { return };
         let faint = ink.with_alpha(if dark { 0.75 } else { 0.6 });

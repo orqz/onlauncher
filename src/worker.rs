@@ -49,6 +49,7 @@ pub enum Msg {
     Settings(News),
     Quick(crate::quick::News),
     Shop(crate::state::prices::News),
+    Market(crate::state::market::News),
     /// Where the letters are on the keyboard of this PC.
     Layout(onlauncher_core::letters::Layout),
     /// A game, and what is needed to follow it.

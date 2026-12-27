@@ -326,6 +326,12 @@ pub fn feed(country: &str) -> Result<(Vec<Deal>, Option<String>), String> {
     }
 }
 
+/// Wide pictures of games on Steam, to be asked for a few at a time. Not every game has one. Blocking.
+pub fn pictures(appids: &[u32]) -> Vec<(u32, Option<PathBuf>)> {
+    let wanted: Vec<Vec<String>> = appids.iter().map(|id| vec![format!("{STEAM_ART}/{id}/header.jpg")]).collect();
+    appids.iter().copied().zip(download_all(&wanted)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::steam::tests::{item, price};

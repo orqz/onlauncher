@@ -114,6 +114,32 @@ pub fn apply(config: &Config) -> io::Result<()> {
     write_settings(&config.overlay)
 }
 
+/// Shows or hides the numbers in the game that runs, if it was started with them. The settings stay as they are.
+pub fn show(config: &Config, shown: bool) -> io::Result<()> {
+    write_settings(&Overlay { on: shown, ..config.overlay.clone() })
+}
+
+/// Whether the numbers in the game are visible, as far as the settings say.
+pub fn is_shown() -> bool {
+    std::fs::read_to_string(settings_file()).is_ok_and(|text| !text.lines().any(|line| line == "no_display=1"))
+}
+
+/// Whether one of these programs shows our numbers, so that [`show`] does something. A game that was started without
+/// them can't get them later.
+#[cfg(target_os = "linux")]
+pub fn is_in(programs: &[u32]) -> bool {
+    let read = |pid: &u32, what: &str| std::fs::read(format!("/proc/{pid}/{what}")).unwrap_or_default();
+    let ours = folder().join("layer.");
+    let told = format!("MANGOHUD_CONFIGFILE={}", settings_file().display());
+    programs.iter().any(|pid| {
+        let files = read(pid, "maps");
+        let files = String::from_utf8_lossy(&files);
+        files.contains("libMangoHud")
+            && (files.contains(&*ours.to_string_lossy())
+                || read(pid, "environ").split(|byte| *byte == 0).any(|variable| variable == told.as_bytes()))
+    })
+}
+
 /// Forgets the last game, so that it has no overlay when started from elsewhere.
 pub fn forget() -> io::Result<()> {
     leave(&layer_dir())
