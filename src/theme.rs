@@ -46,7 +46,7 @@ pub fn plugin(app: &mut bevy::app::App) {
 }
 
 /// Sizes and weights in use, the ones seen first at the front. Add yours when a screen uses a new one.
-const STYLES: [(f32, u16); 47] = [
+const STYLES: [(f32, u16); 51] = [
     (30.0, 800),
     (34.0, 700),
     (32.0, 700),
@@ -94,6 +94,10 @@ const STYLES: [(f32, u16); 47] = [
     (19.0, 600),
     (36.0, 600),
     (200.0, 800),
+    (150.0, 800),
+    (40.0, 500),
+    (32.0, 500),
+    (36.0, 500),
 ];
 
 /// Only numbers are ever this large.
@@ -117,7 +121,7 @@ fn warm_up(
         (*done, *warmed) = (0, scale.0);
     }
     let Some(&(size, weight)) = STYLES.get(*done / LETTERS.len()) else { return };
-    let letters = if size < HUGE { LETTERS[*done % LETTERS.len()] } else { "0123456789" };
+    let letters = if size < HUGE { LETTERS[*done % LETTERS.len()] } else { "0123456789.€$" };
     let letters = text(letters, size, weight, Color::NONE);
     let node = Node { position_type: PositionType::Absolute, ..default() };
     *last = Some(commands.spawn((letters, node, Visibility::Hidden)).id());

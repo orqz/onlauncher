@@ -31,7 +31,6 @@ pub struct Calm;
 /// Batteries last for hours, so there is no hurry.
 const BATTERIES: Duration = Duration::from_secs(30);
 
-#[allow(dead_code)]
 /// A controller, for those who want to know how it is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pad {
@@ -74,7 +73,6 @@ impl Rest {
     }
 
     /// The controllers that are connected.
-    #[allow(dead_code)]
     pub fn pads(&self) -> Vec<Pad> {
         self.pads.all.lock().map(|all| all.clone()).unwrap_or_default()
     }
@@ -96,6 +94,9 @@ pub fn plugin(app: &mut bevy::app::App) {
 /// Bevy asks for controller events once in a frame, which would be late during a rest.
 fn listen(pads: Arc<Pads>, waker: bevy::winit::EventLoopProxy<WinitUserEvent>) {
     if onlauncher_core::desk::is_scripted() {
+        if let Ok(mut all) = pads.all.lock() {
+            *all = vec![Pad { brand: Brand::default(), charge: Some(Charge { percent: 80, charging: false }) }];
+        }
         return;
     }
     std::thread::spawn(move || {

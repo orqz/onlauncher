@@ -10,6 +10,8 @@ const ASSETS: &str = "https://shared.steamstatic.com/store_item_assets";
 
 /// Only this many games around the selection are ever fetched.
 const NEARBY: usize = 7;
+/// The same for a screen full of small covers.
+const COVERS: usize = 18;
 /// Room for the art of about 250 games.
 const DISK_LIMIT: u64 = 512 << 20;
 /// How long to leave a picture alone after it could not be had.
@@ -47,18 +49,18 @@ impl Sharpener {
     /// Replaces what is being fetched. Call it when the selection comes to rest,
     /// with the selected game first, or with no games to stop, as when one starts.
     pub fn near(&self, games: &[&Game]) {
-        self.want(games.iter().filter_map(|g| Wanted::new(g)));
+        self.want(games.iter().filter_map(|g| Wanted::new(g)), NEARBY);
     }
 
     /// The same for Steam games that the user does not have, such as those on sale.
     /// Their art arrives under [`app_key`].
     pub fn near_apps(&self, appids: &[u32]) {
-        self.want(appids.iter().map(|&id| Wanted::app(id)));
+        self.want(appids.iter().map(|&id| Wanted::app(id)), COVERS);
     }
 
-    fn want(&self, wanted: impl Iterator<Item = Wanted>) {
+    fn want(&self, wanted: impl Iterator<Item = Wanted>, most: usize) {
         let mut state = self.queue.lock();
-        state.wanted = wanted.take(NEARBY).collect();
+        state.wanted = wanted.take(most).collect();
         state.turn += 1;
         self.queue.changed.notify_one();
     }

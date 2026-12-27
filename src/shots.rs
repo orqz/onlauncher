@@ -11,6 +11,7 @@
 //! says what is wrong, `plays:Theo:Megabonk` starts a game, `away:Theo` and `gone:Theo` change where somebody is.
 //! `hours` and `needs` make up how long the selected game takes and what is missing to play it.
 //! `write:words` opens the keyboard on screen with these words.
+//! `quick` opens the quick menu of a PC that is made up.
 //! `mouse:x:y` moves the mouse to a pixel, `press` and `release` are its left button.
 //! `trailer` plays the one of the open page, silently and never in a browser. `trailer:broken` acts as if it failed.
 //! `type:abc` also types into the open field. `pretend:works`, `refused`, `offline` or `startup` shows settings that
@@ -25,7 +26,7 @@
 use crate::{
     frames::Case,
     friends::{Friend, Friends, Playing, Status},
-    state::{Action, App, Spot, Strip, Tab},
+    state::{Action, App, Spot, Strip, Tab, prices::News},
     worker::{Beat, Msg, Worker},
     writing::Blank,
 };
@@ -201,6 +202,11 @@ fn step(
             script.wait = 0.0;
             return app.receive(Msg::Deals(deals.ok_or("Could not connect. Check your internet connection.".into())));
         }
+        // The page of made-up prices: `prices:buy`, `wait`, `keys`, `abroad`, `none` or `offline`. `prices:real` asks the stores.
+        "prices" => {
+            script.wait = 0.0;
+            return priced(&mut app, value, &worker);
+        }
         "friends" => {
             script.wait = 0.0;
             return *friends = people(value, &app);
@@ -271,6 +277,18 @@ fn step(
         }
         "trailer" => {
             let known = app.game().and_then(|game| app.detail(game)?.trailer.clone()).is_some();
+            if app.shop.sheet.is_some() {
+                let at = app
+                    .shop
+                    .sheet
+                    .as_ref()
+                    .and_then(|s| s.buttons().iter().position(|b| *b == crate::state::prices::Buy::Trailer));
+                return if let Some(at) = at {
+                    app.act(Action::Side(at), &worker)
+                } else {
+                    error!("There is no trailer to play here")
+                };
+            }
             if !app.page_open || !known || onlauncher_core::meta::trailer::ffmpeg().is_none() {
                 return error!("There is no trailer to play here");
             }
@@ -297,6 +315,7 @@ fn step(
         "back" => Action::Back,
         "view" => Action::PickOn(Strip::Screenshots, value.parse().unwrap_or(0)),
         "menu" => Action::Menu,
+        "quick" => Action::Quick,
         "star" => Action::Yours(Spot::Star(value.parse().unwrap_or(7))),
         // Unlike `accept` this can never open a browser or start a game.
         "spot" => Action::Yours(match value.split(':').next().unwrap_or("") {
@@ -308,6 +327,8 @@ fn step(
             _ => Spot::All,
         }),
         "shelf" => Action::Shelf,
+        // The wished price on a page of prices.
+        "wished" if app.shop.sheet.is_some() => Action::Trailer,
         "all" => Action::AllGames,
         "panel" => Action::Friends,
         "page" => Action::PageStep(value.parse().unwrap_or(1)),
@@ -326,6 +347,101 @@ fn step(
     // `right:0.05` moves on sooner, to catch animations half way, and so does `filter:2:0.05`.
     script.wait = after.parse().unwrap_or(script.wait);
     app.act(action, &worker);
+}
+
+/// Made-up prices of the selected deal, on the page that shows them.
+fn priced(app: &mut App, value: &str, worker: &Worker) {
+    use onlauncher_core::{Deal, meta::deals::*};
+    const DAY: u64 = 86_400;
+    let Some(deal) = app.sale().get(app.deal).cloned() else { return error!("There is no deal to open") };
+    app.shop.made_up = value != "real";
+    app.open_prices(deal.clone(), worker);
+    let Some(sheet) = app.shop.sheet.as_ref().filter(|_| value != "real") else { return };
+    let number = sheet.number;
+    let offer = |store: &str, cents: u64, saving: u32, us_only: bool| Deal {
+        store: store.into(),
+        price: cents as f32 / 100.0,
+        normal_price: 14.99,
+        currency: if us_only { "USD" } else { "EUR" }.into(),
+        us_only,
+        savings_percent: saving,
+        ends: (saving > 0 && !us_only).then(|| now() + 8 * DAY),
+        seen: Some(now() - 400),
+        about: us_only.then(|| Money::new(cents * 9 / 10, "EUR")),
+        url: "https://example.com".into(),
+        ..deal.clone()
+    };
+    let point = |from: u64, until: u64, cents| Point {
+        from: now() - from * DAY,
+        until: now() - until * DAY,
+        now: cents,
+        normal: 1499,
+    };
+    let points = vec![
+        point(84, 64, 1499),
+        point(63, 56, 899),
+        point(55, 32, 1499),
+        point(31, 24, 825),
+        point(23, 6, 1499),
+        point(5, 0, if value == "wait" { 1499 } else { 749 }),
+    ];
+    let ever = |cents, currency, us_only| Lowest {
+        price: Money::new(cents, currency),
+        when: Some(now() - 200 * DAY),
+        known: Known::Ever("CheapShark"),
+        us_only,
+    };
+    let link = |name| Link { name, url: "https://example.com".into() };
+    let sites = KeySites {
+        links: ["GG.deals", "Kinguin", "G2A", "Eneba", "Loaded (CDKeys)"].map(link).to_vec(),
+        ..KeySites::default()
+    };
+    let advice = |verdict, reason: &str| Some(Advice { verdict, reason: reason.into() });
+    let usual = Prices {
+        offers: vec![
+            offer("Steam", 749, 50, false),
+            offer("GOG", 749, 50, false),
+            offer("Epic Games Store", 1499, 0, false),
+            offer("Fanatical", 899, 40, true),
+            offer("Green Man Gaming", 1049, 30, true),
+        ],
+        links: vec![link("Humble Store")],
+        key_sites: Some(sites.clone()),
+        lowest: vec![ever(749, "EUR", false)],
+        mark: Some(Mark::BestEver),
+        advice: advice(Verdict::Buy, "It was never cheaper."),
+        rates_note: Some("\"About\" is worked out with the European Central Bank's rate of 24 December.".into()),
+        ..Prices::default()
+    };
+    let history = History { currency: "EUR".into(), points };
+    let prices = match value {
+        "offline" => Err("Could not connect. Check your internet connection.".to_owned()),
+        "none" => Ok(Prices { offers: vec![], lowest: vec![], mark: None, advice: None, ..usual }),
+        "abroad" => Ok(Prices {
+            offers: vec![offer("Fanatical", 899, 40, true), offer("Green Man Gaming", 1049, 30, true)],
+            lowest: vec![ever(624, "USD", true)],
+            mark: Some(Mark::Above(45)),
+            advice: None,
+            ..usual
+        }),
+        "wait" => Ok(Prices {
+            history,
+            offers: vec![offer("Steam", 1499, 0, false), offer("Fanatical", 1349, 10, true)],
+            mark: Some(Mark::Above(90)),
+            advice: advice(Verdict::Wait, "It was €7.49 in November."),
+            ..usual
+        }),
+        "keys" => Ok(Prices {
+            key_sites: Some(KeySites {
+                best: Some(Money::new(410, "EUR")),
+                page: Some("https://example.com".into()),
+                ..sites
+            }),
+            ..usual
+        }),
+        _ => Ok(Prices { history, ..usual }),
+    };
+    app.hear_shop(News::Prices(number, prices.map(Box::new)));
 }
 
 /// Made-up games that are not installed, with the pictures of those that are. Every fifth has none.

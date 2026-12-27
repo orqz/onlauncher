@@ -25,11 +25,26 @@ pub struct Song {
     pub can_go_on: bool,
 }
 
+/// Bytes on disk for pictures of songs.
+const SLEEVES: u64 = 30 << 20;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Picture {
     File(PathBuf),
     /// Always https.
     Web(String),
+}
+
+/// The picture of a song as a file, downloaded if it has to be. Blocking.
+pub fn sleeve(picture: &Picture) -> Option<PathBuf> {
+    match picture {
+        Picture::File(path) => path.is_file().then(|| path.clone()),
+        Picture::Web(address) => {
+            let dir = crate::meta::cache_dir().join("music");
+            crate::meta::prune(&dir, SLEEVES);
+            crate::meta::download_to(&dir, &[vec![address.clone()]]).pop()?
+        }
+    }
 }
 
 /// The players among all names on the bus.

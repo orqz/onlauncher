@@ -1,6 +1,7 @@
 //! What is on screen and what each button does. No drawing here.
 mod browse;
 mod page;
+pub mod prices;
 mod scout;
 mod watch;
 mod yours;
@@ -124,7 +125,6 @@ pub enum Action {
     /// Opens or closes the quick menu.
     Quick,
     /// Something in the quick menu was clicked.
-    #[allow(dead_code)]
     QuickAt(quick::Spot),
     /// Shows all keys.
     Help,
@@ -186,7 +186,8 @@ struct Place {
     spot: (Zone, usize, Strip, usize, usize, usize, usize, settings::Focus, usize),
     you: you::Spot,
     /// The friends panel, the game page, and a screenshot or trailer.
-    page: (bool, bool, bool),
+    page: (bool, bool, bool, bool),
+    shop: Option<(prices::Part, usize, usize, usize, bool)>,
     yours: yours::Place,
     question: Option<Question>,
     side: Option<usize>,
@@ -230,6 +231,7 @@ impl Place {
             || now.grid != self.grid
             || now.you != self.you
             || now.menu != self.menu
+            || now.shop != self.shop
             || now.side != self.side
             || now.yours != self.yours
         {
@@ -289,6 +291,7 @@ pub struct App {
     /// None while it is being looked up.
     pub beat: HashMap<String, Option<Beat>>,
     pub needs: HashMap<String, Vec<Requirement>>,
+    pub shop: prices::Shop,
     pub deals: Option<Result<Vec<Deal>, String>>,
     pub deal: usize,
     /// The button that opens the store has the focus, not the row of deals.
@@ -375,6 +378,7 @@ impl Default for App {
             offers: default(),
             beat: default(),
             needs: default(),
+            shop: default(),
             deals: None,
             deal: 0,
             deal_button: false,
@@ -500,7 +504,9 @@ impl App {
     /// A game is in focus, so that buttons can do something with it.
     pub fn on_game(&self) -> bool {
         let here = match self.tab {
-            _ if self.menu || self.launching || self.viewing || self.trailer.is_some() => false,
+            _ if self.shop.sheet.is_some() || self.menu || self.launching || self.viewing || self.trailer.is_some() => {
+                false
+            }
             Tab::Library | Tab::Search | Tab::You if self.page_open => !self.in_part_of_yours(),
             Tab::Library => !self.friends.open && !matches!(self.zone, Zone::All | Zone::Friends | Zone::Profile),
             Tab::Search => self.grid.part == Part::Games,
@@ -515,7 +521,7 @@ impl App {
         match place {
             _ if self.launching || self.writing.is_some() => None,
             pad::Place::SmallLeft => (!self.quick.open).then_some(Action::Quick),
-            _ if self.quick.open => None,
+            _ if self.quick.open || self.shop.sheet.is_some() => None,
             // There it takes the rating back.
             pad::Place::Left if self.page_open && self.spot() == Some(Spot::Rating) => None,
             pad::Place::Left if self.on_game() => Some(Action::PutOn),
@@ -532,6 +538,7 @@ impl App {
             && !self.page_open
             && !self.friends.open
             && !self.menu
+            && self.shop.sheet.is_none()
             && self.zone == Zone::List
     }
 
@@ -687,6 +694,7 @@ impl App {
             Msg::Folder(path, entries) => self.show_folder(path, entries),
             Msg::Settings(news) => self.hear(news),
             Msg::Quick(news) => return self.hear_quick(news),
+            Msg::Shop(news) => self.hear_shop(news),
             Msg::Layout(layout) => self.layout = layout,
             Msg::Crashed => return self.crashed(),
             Msg::Launched(_, Err(error)) => {
@@ -811,7 +819,13 @@ impl App {
                 self.settings.focus(),
                 self.friends.at,
             ),
-            page: (self.friends.open, self.page_open, self.viewing || self.trailer.is_some() || self.listing()),
+            page: (
+                self.friends.open,
+                self.page_open,
+                self.shop.sheet.is_some(),
+                self.viewing || self.trailer.is_some() || self.listing(),
+            ),
+            shop: self.shop.sheet.as_ref().map(|s| (s.part, s.button, s.row, s.point, s.wished.is_some())),
             yours: self.page.yours.place(),
             question: self.question.clone(),
             side: self.browse.button,
@@ -830,7 +844,7 @@ impl App {
             }
             _ if self.writing.is_some() => return self.act_writing(action),
             _ if self.quick.open => return self.act_quick(action, worker),
-            Action::Quick if quick::DRAWN => return self.toggle_quick(),
+            Action::Quick => return self.toggle_quick(),
             Action::Open(tab) => return self.open_tab(tab, worker),
             Action::TabStep(step) => {
                 // You comes before the first screen in the menu, and after the last.
@@ -851,6 +865,7 @@ impl App {
             _ => {}
         }
         match self.tab {
+            _ if self.shop.sheet.is_some() => self.act_prices(action),
             Tab::Library | Tab::Search | Tab::You if self.page_open => {
                 self.act_page(action, worker);
                 if !self.page_open {
@@ -870,10 +885,14 @@ impl App {
     pub fn open_tab(&mut self, tab: Tab, worker: &Worker) {
         self.close_friends();
         self.leave_yours();
+        self.close_prices();
         self.tab = tab;
         self.page_open = false;
         self.menu = false;
         self.settings.leave();
+        if tab == Tab::Deals {
+            self.read_wishes(worker);
+        }
         if tab == Tab::Deals && !matches!(self.deals, Some(Ok(_))) {
             self.load_deals(worker);
         }
@@ -1010,8 +1029,16 @@ impl App {
             }
             Action::Accept | Action::Pick(_) => {
                 self.deal_tap = action == Action::Accept;
-                let url = deals[self.deal].url.clone();
-                self.open_url(&url);
+                let deal = deals[self.deal].clone();
+                self.open_prices(deal, worker);
+            }
+            Action::Trailer => {
+                let deal = deals[self.deal].clone();
+                self.open_prices(deal, worker);
+            }
+            Action::Shelf => {
+                let (title, appid) = (deals[self.deal].title.clone(), deals[self.deal].steam_appid);
+                self.toggle_wish(&title, appid);
             }
             _ => {}
         }

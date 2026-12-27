@@ -23,6 +23,12 @@ pub struct Trailer {
     pub presses: u32,
 }
 
+impl Trailer {
+    pub(super) fn new(game: String, address: String) -> Self {
+        Self { game, address, stage: Stage::Loading, paused: false, presses: 0 }
+    }
+}
+
 impl App {
     /// Plays the trailer here, or opens its page when that is not possible.
     pub(super) fn trailer(&mut self) {
@@ -36,7 +42,7 @@ impl App {
         match (&details.trailer, &details.trailer_url) {
             (Some(address), _) if plays_here && self.page_open => {
                 let (game, address) = (game.clone(), address.clone());
-                self.trailer = Some(Trailer { game, address, stage: Stage::Loading, paused: false, presses: 0 });
+                self.trailer = Some(Trailer::new(game, address));
                 // Where the focus is after coming back.
                 let button = self.buttons().iter().position(|button| *button == Button::Trailer);
                 (self.strip, self.focus) = (Strip::Buttons, button.unwrap_or(0));
@@ -75,7 +81,8 @@ impl App {
     /// Closes it when its page is not there any more, whatever took it away.
     pub fn keep_trailer(&mut self) {
         let Some(trailer) = &self.trailer else { return };
-        let here = self.page_open && !self.launching && self.game().is_some_and(|game| game.id == trailer.game);
+        let here = self.is_film(&trailer.game)
+            || self.page_open && !self.launching && self.game().is_some_and(|game| game.id == trailer.game);
         if !here {
             self.close_trailer();
         }

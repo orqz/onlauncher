@@ -155,6 +155,12 @@ pub struct Config {
     pub overlay: Overlay,
     /// Two-letter country for prices, e.g. "PT". None follows the system.
     pub country: Option<String>,
+    /// The user's own free IsThereAnyDeal key, for prices of many stores in the own currency.
+    pub itad_key: Option<Secret>,
+    /// The user's own free GG.deals key, for the best price on key sites.
+    pub gg_deals_key: Option<Secret>,
+    /// Leaves out the sites where people resell keys.
+    pub hide_key_sites: bool,
     pub sound: Sound,
     pub library: Library,
     pub comfort: Comfort,
@@ -329,6 +335,7 @@ pub struct Details {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Deal {
     pub title: String,
     pub store: String,
@@ -346,6 +353,57 @@ pub struct Deal {
     pub steam_appid: Option<u32>,
     pub url: String,
     pub image: Option<PathBuf>,
+    /// When the sale is over, in Unix seconds, if the store says so.
+    pub ends: Option<u64>,
+    /// When the store was asked for this price, in Unix seconds.
+    pub seen: Option<u64>,
+    /// About what a foreign price is in the user's own currency. Has to be shown as such.
+    pub about: Option<crate::meta::deals::Money>,
+    /// None when only the price is known.
+    pub facts: Option<Facts>,
+}
+
+/// What a store tells about a game besides its price.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Facts {
+    pub kind: Kind,
+    /// How many people reviewed it.
+    pub reviews: u32,
+    /// Made for a controller from start to end.
+    pub controller: bool,
+    /// Has a Linux version of its own.
+    pub linux: bool,
+    pub deck: Deck,
+    /// Made of sexual content. Only shown to someone who looks for it.
+    pub adult: bool,
+    /// Several people can play on one screen.
+    pub couch: bool,
+    /// Unix seconds.
+    pub released: Option<u64>,
+    /// Steam's numbers for the words players describe it with, most fitting first.
+    pub tags: Vec<u32>,
+    /// The series, as the store names it.
+    pub series: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    #[default]
+    Game,
+    Dlc,
+    /// Soundtracks, videos, programs and hardware.
+    Other,
+}
+
+/// Valve's own test of a game on the Steam Deck.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Deck {
+    #[default]
+    Unknown,
+    Unsupported,
+    Playable,
+    Verified,
 }
 
 /// `~/.onlauncher`, the same place on every system. Tests get a folder of their own instead, so they can never

@@ -79,6 +79,8 @@ pub struct Stage {
     pub fade: f32,
     /// How much of everything on the window has made way for something on top of it, from 0 to 1.
     pub covered: f32,
+    /// How far everything on the window has sunk back below the quick menu, from 0 to 1.
+    pub sunk: f32,
     /// How much of a screen with a row of cards at the bottom is here, from 0 to 1.
     pub row: f32,
     pub panes: [Pane; PANES],
@@ -128,6 +130,7 @@ impl Default for Stage {
             list: Vec2::new(-1e6, 1e6),
             fade: 60.0,
             covered: 0.0,
+            sunk: 0.0,
             row: 0.0,
             panes: default(),
             other: None,

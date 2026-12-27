@@ -1,4 +1,5 @@
 //! What is on sale. The selected deal fills the window with its art, and the others travel past in a row below.
+mod price;
 mod row;
 mod words;
 
@@ -19,10 +20,19 @@ const BOTTOM: f32 = INSET + 62.0;
 const PATIENCE: f32 = 0.6;
 const GIVE_UP: f32 = 3.0;
 
+/// Draws the deals, before the page that opens on top of them.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+struct Deals;
+
 pub fn plugin(app: &mut bevy::app::App) {
-    app.init_resource::<Layout>().add_systems(
+    app.add_plugins(price::plugin).init_resource::<Layout>().add_systems(
         Update,
-        (measure, row::update, words::update, stage).chain().in_set(Draw).after(super::switch).run_if(ready),
+        (measure, row::update, words::update, stage)
+            .chain()
+            .in_set(Deals)
+            .in_set(Draw)
+            .after(super::switch)
+            .run_if(ready),
     );
 }
 

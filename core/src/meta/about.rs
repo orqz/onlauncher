@@ -2,6 +2,7 @@
 //! languages, its add-ons, and what else in the library is like it. All of it from Steam's public store.
 use super::sharp::BROWSE;
 use super::*;
+use crate::Deck;
 use std::collections::HashSet;
 
 const PLAYERS_AGE: Duration = Duration::from_secs(5 * 60);
@@ -11,16 +12,6 @@ const BATCH: usize = 50;
 const MOST_EXTRAS: usize = 40;
 const EXTRA_PICTURES: usize = 12;
 const SIMILAR: usize = 8;
-
-/// Valve's own test results.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Deck {
-    #[default]
-    Unknown,
-    Unsupported,
-    Playable,
-    Verified,
-}
 
 /// How well a game runs on Linux.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

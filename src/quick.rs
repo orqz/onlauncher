@@ -1,5 +1,4 @@
 //! The quick menu: music, volume, friends and turning the PC off, over any screen. No drawing here.
-#![allow(dead_code)]
 use crate::{
     friends::Group,
     sound::Cue,
@@ -8,13 +7,11 @@ use crate::{
 };
 use bevy::prelude::*;
 use onlauncher_core::{
-    desk::{Charge, Desk, Output, Power, Press, Song, Speakers, desk},
+    desk::{Charge, Desk, Output, Picture, Power, Press, Song, Speakers, desk, sleeve},
     pad::Place,
 };
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-/// The menu can be opened once there is something to see.
-pub const DRAWN: bool = cfg!(test);
 /// Friends that fit.
 const FRIENDS: usize = 3;
 /// How long a row is held until the PC turns off.
@@ -34,6 +31,8 @@ pub struct Facts {
 pub enum News {
     /// The number tells an answer from before a change from one after it.
     Facts(u32, Facts),
+    /// The picture of a song, if it could be had.
+    Sleeve(Picture, Option<PathBuf>),
     /// Something was changed, or why it was not.
     Done(Result<(), String>),
 }
@@ -97,6 +96,8 @@ pub struct Quick {
     asking: bool,
     round: u32,
     looked: f32,
+    /// The picture that was asked for last, and where it is once it is there.
+    sleeve: Option<(Picture, Option<PathBuf>)>,
     /// The row that is being held, and how full it is from 0 to 1.
     pub filling: Option<(End, f32)>,
     /// The PC was told to do this, so the screen goes dark.
@@ -116,6 +117,7 @@ impl Default for Quick {
             asking: false,
             round: 0,
             looked: f32::INFINITY,
+            sleeve: None,
             filling: None,
             ending: None,
         }
@@ -241,6 +243,26 @@ impl App {
         self.cue = Some(if back { Cue::Back } else { Cue::Open });
     }
 
+    /// A pointer went down on something that has to be held.
+    pub fn hold_quick(&mut self, end: End) {
+        if self.quick.page == Page::Power && self.quick.ending.is_none() {
+            (self.quick.spot, self.quick.filling) = (Spot::End(end), Some((end, 0.0)));
+            self.touch();
+        }
+    }
+
+    /// The slider was moved with the mouse.
+    pub fn slide_volume(&mut self, percent: u32) {
+        self.quick.spot = Spot::Volume;
+        self.set_volume(percent);
+    }
+
+    /// The picture of the song that is on.
+    pub fn sleeve(&self) -> Option<&PathBuf> {
+        let wanted = self.quick.facts.song.as_ref()?.picture.as_ref()?;
+        self.quick.sleeve.as_ref().filter(|(picture, _)| picture == wanted)?.1.as_ref()
+    }
+
     fn press_quick(&mut self, spot: Spot, worker: &Worker) {
         self.cue = Some(Cue::Choose);
         match spot {
@@ -311,7 +333,7 @@ impl App {
         self.set_volume(next);
     }
 
-    pub fn set_volume(&mut self, percent: u32) {
+    fn set_volume(&mut self, percent: u32) {
         let Some(speakers) = &mut self.quick.facts.speakers else { return };
         if std::mem::replace(&mut speakers.percent, percent) != percent {
             // Only the last of many steps matters.
@@ -345,6 +367,12 @@ impl App {
                 self.quick.asking = false;
                 if round == self.quick.round && facts != self.quick.facts {
                     self.quick.facts = facts;
+                    self.touch();
+                }
+            }
+            News::Sleeve(picture, path) => {
+                if let Some((_, known)) = self.quick.sleeve.as_mut().filter(|(wanted, _)| *wanted == picture) {
+                    *known = path;
                     self.touch();
                 }
             }
@@ -395,6 +423,15 @@ pub fn tend(
         let (order, desk, facts) = (quick.orders.remove(0), quick.desk.clone(), quick.facts.clone());
         quick.busy = true;
         worker.run(move || Msg::Quick(News::Done(obey(&*desk, order, &facts))));
+    }
+    let picture = quick.facts.song.as_ref().and_then(|song| song.picture.as_ref());
+    if let Some(picture) = picture.filter(|picture| quick.sleeve.as_ref().is_none_or(|(asked, _)| asked != *picture)) {
+        let picture = picture.clone();
+        quick.sleeve = Some((picture.clone(), None));
+        worker.run(move || {
+            let path = sleeve(&picture);
+            Msg::Quick(News::Sleeve(picture, path))
+        });
     }
     quick.looked += dt;
     let idle = !quick.busy && !quick.asking && quick.orders.is_empty();

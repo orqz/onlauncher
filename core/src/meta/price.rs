@@ -241,6 +241,7 @@ fn parse_picks(picks: &Value, prices: &Value) -> Vec<(Deal, Vec<String>)> {
         .filter_map(|item| {
             let id = steam_id(item)?;
             let mut deal = parse_price(id, &text(&item["title"]), &prices[id.to_string()])?;
+            deal.url = deals::link(item).unwrap_or(deal.url);
             deal.metacritic = score(&item["metacriticScore"]);
             deal.steam_positive = score(&item["steamRatingPercent"]);
             // A sale in the United States is not always one elsewhere.
@@ -309,7 +310,9 @@ fn merge_offers(steam: Result<Option<Deal>, String>, abroad: Result<Vec<Deal>, S
         Err(error) => return Err(error),
     };
     let picture = abroad.first().and_then(|deal| deal.image.clone());
-    let local = local.map(|deal| Deal { image: picture, ..deal });
+    // CheapShark asks that people reach the stores it compares through its own links.
+    let link = abroad.iter().find(|deal| deal.store == "Steam").map(|deal| deal.url.clone());
+    let local = local.map(|deal| Deal { image: picture, url: link.unwrap_or(deal.url), ..deal });
     let abroad = abroad
         .into_iter()
         .filter(|deal| !(answered && deal.store == "Steam"))

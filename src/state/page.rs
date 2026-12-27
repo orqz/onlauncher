@@ -178,6 +178,7 @@ impl App {
             }
             Action::Favourite => self.toggle_favourite(),
             Action::Shelf => self.cycle_shelf(),
+            Action::Trailer if self.strip == Strip::Offers => self.open_own_prices(worker),
             Action::Trailer => self.trailer(),
             Action::Accept => {
                 match self.buttons().get(self.focus).filter(|_| self.strip == Strip::Buttons) {
@@ -212,13 +213,15 @@ impl App {
             },
             Strip::Offers => {
                 let Some(game) = self.game() else { return };
-                let link = match self.below(game).get(self.focus) {
-                    Some(Below::Beat) => self.beat(game).map(|beat| beat.link.clone()),
-                    Some(Below::Offer(index)) => self.offers(game).get(*index).map(|offer| offer.url.clone()),
-                    None => None,
-                };
-                if let Some(link) = link {
-                    self.open_url(&link);
+                match self.below(game).get(self.focus) {
+                    Some(Below::Beat) => {
+                        if let Some(link) = self.beat(game).map(|beat| beat.link.clone()) {
+                            self.open_url(&link);
+                        }
+                    }
+                    // All shops stand there, this one too.
+                    Some(Below::Offer(_)) => self.open_own_prices(worker),
+                    None => {}
                 }
             }
             Strip::Yours => {}
@@ -363,5 +366,16 @@ mod tests {
         assert!(app.toast.is_none());
         go(&mut app, &[Action::Accept]);
         assert_eq!(app.page.nudge, 2);
+    }
+
+    #[test]
+    fn a_price_opens_all_prices() {
+        let mut app = page(0, 2);
+        go(&mut app, &[Action::Down, Action::Right]);
+        assert!(app.shop.sheet.is_none());
+        go(&mut app, &[Action::Accept]);
+        assert!(app.shop.sheet.as_ref().is_some_and(|sheet| sheet.title == app.game().unwrap().title));
+        go(&mut app, &[Action::Back]);
+        assert!(app.shop.sheet.is_none() && app.page_open);
     }
 }

@@ -2,6 +2,7 @@
 //!
 //! A piece never sets its own `UiTransform` or colour. It has a `Pose` and a `Paint`, and `paint.rs` puts those
 //! together with the fades and movements of everything around it.
+pub mod board;
 mod exit;
 mod flow;
 mod icons;
@@ -29,6 +30,7 @@ pub struct Animate;
 
 pub fn plugin(app: &mut bevy::app::App) {
     app.configure_sets(Update, Animate.after(crate::views::Draw)).add_plugins((
+        board::plugin,
         exit::plugin,
         flow::plugin,
         icons::plugin,

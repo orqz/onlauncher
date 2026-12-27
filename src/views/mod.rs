@@ -5,7 +5,8 @@ mod games;
 mod home;
 pub mod launch;
 mod page;
-mod parts;
+pub mod parts;
+mod quick;
 mod settings;
 mod shell;
 mod writing;
@@ -33,18 +34,21 @@ pub enum Screen {
     Page,
     Search,
     Deals,
+    /// Everything about the price of one game.
+    Price,
     Add,
     Settings,
     You,
 }
 
 impl Screen {
-    pub const ALL: [Screen; 8] = [
+    pub const ALL: [Screen; 9] = [
         Screen::Library,
         Screen::Front,
         Screen::Page,
         Screen::Search,
         Screen::Deals,
+        Screen::Price,
         Screen::Add,
         Screen::Settings,
         Screen::You,
@@ -52,6 +56,7 @@ impl Screen {
 
     pub fn of(app: &App) -> Self {
         match app.tab {
+            _ if app.shop.sheet.is_some() => Screen::Price,
             Tab::Library | Tab::Search | Tab::You if app.page_open => Screen::Page,
             Tab::Library => Screen::Library,
             Tab::Search => Screen::Search,
@@ -68,7 +73,7 @@ impl Screen {
             Screen::You => -1,
             Screen::Library | Screen::Front | Screen::Page => 0,
             Screen::Search => 1,
-            Screen::Deals => 2,
+            Screen::Deals | Screen::Price => 2,
             Screen::Add => 3,
             Screen::Settings => 4,
         }
@@ -118,7 +123,7 @@ pub fn plugin(app: &mut bevy::app::App) {
         settings::plugin,
         parts::plugin,
     ))
-    .add_plugins((shell::plugin, launch::plugin, writing::plugin, you::plugin))
+    .add_plugins((shell::plugin, launch::plugin, writing::plugin, quick::plugin, you::plugin))
     .add_systems(Startup, setup)
     .add_systems(Update, (switch, power_on).in_set(Draw));
 }
@@ -171,6 +176,10 @@ fn switch(
             _ if still.0 || on => Vec2::ZERO,
             // The home screen makes way for the game that opens on top of it.
             (Screen::Library, Screen::Page) => Vec2::new(460.0, 0.0),
+            // It opens on top of them.
+            (Screen::Page | Screen::Front | Screen::Library, Screen::Price) | (Screen::Price, Screen::Page) => {
+                Vec2::ZERO
+            }
             // Here the covers do all the moving.
             (Screen::Library | Screen::Front, Screen::Search) | (Screen::Search, Screen::Library | Screen::Page) => {
                 Vec2::ZERO
@@ -200,6 +209,10 @@ fn switch(
         let at = slide.place();
         if pose.at != at {
             pose.at = at;
+        }
+        let scale = Vec2::splat(if still.0 { 1.0 } else { 1.0 - 0.015 * stage.sunk });
+        if pose.scale != scale {
+            pose.scale = scale;
         }
         fade.set_if_neq(Fade(if flying { 1.0 } else { slide.seen() } * (1.0 - stage.covered)));
     }

@@ -61,7 +61,7 @@ fn setup(mut commands: Commands) {
         Exit::towards(0, Vec2::new(0.0, -200.0)),
         GlobalZIndex(20),
     ));
-    commands.spawn((Toasts, filling(), Pickable::IGNORE, GlobalZIndex(12)));
+    commands.spawn((Toasts, filling(), Pickable::IGNORE, GlobalZIndex(45)));
 }
 
 /// The logo starts large in the middle and goes to its corner while the window opens.

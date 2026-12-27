@@ -184,7 +184,7 @@ pub fn update(
 
     let failed = matches!(app.deals, Some(Err(_)));
     let words = match deal {
-        Some(deal) => format!("Open {}", deal.store),
+        Some(_) => "See prices".into(),
         None if failed => "Try again".into(),
         None => String::new(),
     };
@@ -193,7 +193,7 @@ pub fn update(
         let ring = Outline { width: px(3), offset: px(5), color: Color::NONE };
         let node = Node { width: Val::Auto, ..above(BUTTON, 86.0) };
         let root = commands.spawn((node, Pickable::IGNORE, ChildOf(screen))).id();
-        let icon = if failed { Icon::Deals } else { Icon::Out };
+        let icon = if failed { Icon::Again } else { Icon::Deals };
         let part = (main_button(&words, icon), ring, Click(Action::Accept), Flow::arrive(0, Vec2::ZERO), ChildOf(root));
         let part = commands.spawn(part).id();
         memory.button.group = Some(Group { about: words, root, parts: vec![part] });

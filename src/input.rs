@@ -431,6 +431,9 @@ pub fn read(
         Screen::Page if app.trailer.is_some() || app.listing() => None,
         Screen::Page if app.viewing => Some((Action::Left, Action::Right)),
         Screen::Page => Some((Action::Up, Action::Down)),
+        Screen::Price if app.trailer.is_some() => None,
+        // Not up and down, which would stop at the buttons.
+        Screen::Price => Some((Action::PageStep(-1), Action::PageStep(1))),
         Screen::Deals => Some((Action::Left, Action::Right)),
         Screen::You if app.you.is_shelf() => Some((Action::Left, Action::Right)),
         Screen::You => Some((Action::Up, Action::Down)),

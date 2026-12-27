@@ -1,8 +1,8 @@
 //! Ratings, art and deals from public web services, cached on disk.
 //!
-//! Only game titles, Steam app ids, the country prices are for (sent to Steam
-//! alone) and the user's own Twitch keys (sent to Twitch and IGDB alone) ever
-//! leave the machine.
+//! Only game titles, Steam app ids, the country prices are for (sent to Steam,
+//! Epic and IsThereAnyDeal), the user's Steam id (sent to Steam alone) and the
+//! user's own keys (each sent only to the service it is for) ever leave the machine.
 use crate::model::*;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -14,14 +14,16 @@ use std::{fs, thread};
 
 mod about;
 mod beat;
+pub mod deals;
 mod links;
 mod listing;
 mod news;
+mod polite;
 mod price;
 mod sharp;
 mod store;
 pub mod trailer;
-pub use about::{About, Deck, Extra, Language, Need, Runs, Similar, about, extras, players_online, similar};
+pub use about::{About, Extra, Language, Need, Runs, Similar, about, extras, players_online, similar};
 pub use beat::{BEAT_SETUP, BeatTimes, beat_link, beat_ready, beat_times, check_beat};
 pub use links::{Link, links};
 pub(crate) use listing::{Listing, listing};
@@ -115,29 +117,48 @@ fn with_images(found: Vec<(Deal, Vec<String>)>) -> Vec<Deal> {
 /// Current offers for one game in the United States, cheapest first; see
 /// [`offers_in`] for other countries. Blocking.
 pub fn deals_for(title: &str) -> Result<Vec<Deal>, String> {
-    if match_key(title).is_empty() {
-        return Ok(Vec::new());
-    }
-    let url = format!("{CHEAPSHARK}/api/1.0/games?title={}&limit=60", encode(title));
-    let name = format!("deals-search-{:016x}.json", hash(title));
-    let games = cached_json(&name, HOUR, &url, Value::is_array)?;
-    let titles: Vec<String> = list(&games).iter().map(|g| text(&g["external"])).collect();
-    let Some(&index) = matching(title, &titles, false).first() else {
-        return Ok(Vec::new());
-    };
-    let Some(id) = number(&games[index]["gameID"]).map(|id| id as u64) else {
-        return Ok(Vec::new());
-    };
-
-    let url = format!("{CHEAPSHARK}/api/1.0/games?id={id}");
-    let name = format!("deals-game-{id}.json");
-    let offers = cached_json(&name, HOUR, &url, |v| v["deals"].is_array())?;
+    let Some(offers) = compared(title, None)? else { return Ok(Vec::new()) };
     let mut deals = parse_offers(&offers, &stores()?);
     let image = download_all(&[deal_art(&offers["info"])]).pop().flatten();
     for deal in &mut deals {
         deal.image = image.clone();
     }
     Ok(deals)
+}
+
+/// What CheapShark knows about the prices of one game. None if it does not know the game for sure.
+fn compared(title: &str, appid: Option<u32>) -> Result<Option<Value>, String> {
+    let id = match appid.map(shark_id_of).transpose()?.flatten() {
+        Some(id) => id,
+        None => match shark_id(title)? {
+            Some(id) => id,
+            None => return Ok(None),
+        },
+    };
+    let url = format!("{CHEAPSHARK}/api/1.0/games?id={id}");
+    let name = format!("deals-game-{id}.json");
+    let mut offers = cached_json(&name, HOUR, &url, |v| v["deals"].is_array())?;
+    offers["seen"] = saved_at(&name).into();
+    Ok(Some(offers))
+}
+
+/// CheapShark's own number for a Steam game. Stores rename games, so this is surer than the title.
+fn shark_id_of(appid: u32) -> Result<Option<u64>, String> {
+    let url = format!("{CHEAPSHARK}/api/1.0/games?steamAppID={appid}");
+    let games = cached_json(&format!("deals-app-{appid}.json"), WEEK, &url, Value::is_array)?;
+    Ok(number(&games[0]["gameID"]).map(|id| id as u64))
+}
+
+fn shark_id(title: &str) -> Result<Option<u64>, String> {
+    if match_key(title).is_empty() {
+        return Ok(None);
+    }
+    let url = format!("{CHEAPSHARK}/api/1.0/games?title={}&limit=60", encode(title));
+    let name = format!("deals-search-{:016x}.json", hash(title));
+    let games = cached_json(&name, HOUR, &url, Value::is_array)?;
+    let titles: Vec<String> = list(&games).iter().map(|g| text(&g["external"])).collect();
+    let index = matching(title, &titles, false).first().copied();
+    Ok(index.and_then(|index| number(&games[index]["gameID"])).map(|id| id as u64))
 }
 
 // ---- Steam ----
@@ -295,6 +316,7 @@ fn parse_stores(raw: &Value) -> HashMap<String, String> {
         .iter()
         .filter(|s| number(&s["isActive"]) == Some(1.0))
         .map(|s| (text(&s["storeID"]), text(&s["storeName"])))
+        .filter(|(_, name)| deals::Seller::is_official(name))
         .collect()
 }
 
@@ -322,6 +344,7 @@ fn parse_offers(raw: &Value, stores: &HashMap<String, String>) -> Vec<Deal> {
     let mut deals: Vec<Deal> = list(&raw["deals"])
         .iter()
         .filter_map(|item| parse_deal(item, &title, "price", "retailPrice", stores))
+        .map(|deal| Deal { seen: raw["seen"].as_u64(), ..deal })
         .collect();
     deals.sort_by(|a, b| a.price.total_cmp(&b.price));
     deals
@@ -334,12 +357,6 @@ fn parse_deal(
     normal_price: &str,
     stores: &HashMap<String, String>,
 ) -> Option<Deal> {
-    // Ids arrive percent-encoded; anything else has no place in a link.
-    let id = item["dealID"].as_str()?;
-    let safe = |b: u8| b.is_ascii_alphanumeric() || b"%-_.~".contains(&b);
-    if id.is_empty() || !id.bytes().all(safe) {
-        return None;
-    }
     Some(Deal {
         title: title.to_owned(),
         store: stores.get(&text(&item["storeID"]))?.clone(),
@@ -350,7 +367,7 @@ fn parse_deal(
         metacritic: score(&item["metacriticScore"]),
         steam_positive: score(&item["steamRatingPercent"]),
         steam_appid: price::steam_id(item),
-        url: format!("{CHEAPSHARK}/redirect?dealID={id}"),
+        url: deals::link(item)?,
         ..Deal::default()
     })
 }
@@ -598,7 +615,7 @@ pub(crate) fn prune(dir: &Path, limit: u64) {
 
 /// [`cached`] for a plain web address.
 fn cached_json(name: &str, max_age: Duration, url: &str, usable: impl Fn(&Value) -> bool) -> Result<Value, String> {
-    cached(name, max_age, || fetch(url, JSON_LIMIT), usable)
+    cached(name, max_age, || polite::fetch(url, JSON_LIMIT), usable)
 }
 
 /// Serves `name` from the cache while fresh, else refreshes it with `load`.
@@ -627,6 +644,12 @@ fn cached(
         Ok(value)
     });
     refreshed.or_else(|error| read().ok_or(error))
+}
+
+/// When a cached answer came in, in Unix seconds.
+fn saved_at(name: &str) -> Option<u64> {
+    let time = fs::metadata(cache_dir().join(name)).and_then(|about| about.modified()).ok()?;
+    Some(time.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs())
 }
 
 /// [`cached_json`] for a large text, which takes longer than other answers.

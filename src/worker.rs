@@ -46,6 +46,7 @@ pub enum Msg {
     Folder(PathBuf, Option<Vec<Entry>>),
     Settings(News),
     Quick(crate::quick::News),
+    Shop(crate::state::prices::News),
     /// Where the letters are on the keyboard of this PC.
     Layout(onlauncher_core::letters::Layout),
     /// A game, and what is needed to follow it.

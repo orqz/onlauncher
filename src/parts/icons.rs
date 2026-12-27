@@ -51,6 +51,19 @@ pub enum Icon {
     Menu,
     /// Tries something again.
     Again,
+    Heart,
+    HeartFilled,
+    Bell,
+    Info,
+    Chart,
+    Speaker,
+    Muted,
+    Headphones,
+    Moon,
+    Dice,
+    SkipBack,
+    SkipOn,
+    Battery,
 }
 
 /// The icon to draw, and how large in layout units.
@@ -92,6 +105,21 @@ fn v(x: f32, y: f32) -> Vec2 {
 /// Icons are 30 units wide, with lines of 2.8 and round ends.
 const STROKE: f32 = 2.8;
 const SIZE: f32 = 30.0;
+const HEART: [(f32, f32); 13] = [
+    (15.0, 25.0),
+    (6.2, 16.6),
+    (4.5, 12.8),
+    (5.4, 9.0),
+    (8.6, 6.8),
+    (12.2, 7.2),
+    (15.0, 10.2),
+    (17.8, 7.2),
+    (21.4, 6.8),
+    (24.6, 9.0),
+    (25.5, 12.8),
+    (23.8, 16.6),
+    (15.0, 25.0),
+];
 const STAR: [(f32, f32); 11] = [
     (15.0, 4.0),
     (18.4, 11.0),
@@ -205,6 +233,100 @@ const CHAIN_DOWN: [(f32, f32); 23] = [
     (15.0, 22.0),
 ];
 
+// Made of arcs too.
+const SPEAKER: [(f32, f32); 7] =
+    [(4.5, 12.0), (8.5, 12.0), (14.5, 7.0), (14.5, 23.0), (8.5, 18.0), (4.5, 18.0), (4.5, 12.0)];
+const MOON: [(f32, f32); 37] = [
+    (24.99, 17.0),
+    (24.52, 18.86),
+    (23.72, 20.61),
+    (22.62, 22.19),
+    (21.24, 23.53),
+    (19.64, 24.6),
+    (17.88, 25.36),
+    (16.0, 25.79),
+    (14.08, 25.87),
+    (12.17, 25.59),
+    (10.35, 24.97),
+    (8.67, 24.03),
+    (7.2, 22.8),
+    (5.97, 21.33),
+    (5.03, 19.65),
+    (4.41, 17.83),
+    (4.13, 15.92),
+    (4.21, 14.0),
+    (4.64, 12.12),
+    (5.4, 10.36),
+    (6.47, 8.76),
+    (7.81, 7.38),
+    (9.39, 6.3),
+    (11.14, 5.48),
+    (13.0, 5.01),
+    (12.04, 6.77),
+    (11.5, 8.7),
+    (11.44, 10.71),
+    (11.84, 12.68),
+    (12.68, 14.5),
+    (13.93, 16.07),
+    (15.5, 17.32),
+    (17.32, 18.16),
+    (19.29, 18.56),
+    (21.3, 18.5),
+    (23.23, 17.96),
+    (24.99, 17.0),
+];
+const SOUND_NEAR: [(f32, f32); 9] = [
+    (20.22, 11.65),
+    (20.76, 12.39),
+    (21.17, 13.21),
+    (21.42, 14.09),
+    (21.5, 15.0),
+    (21.42, 15.91),
+    (21.17, 16.79),
+    (20.76, 17.61),
+    (20.22, 18.35),
+];
+const SOUND_FAR: [(f32, f32); 13] = [
+    (23.29, 8.21),
+    (24.12, 9.16),
+    (24.81, 10.2),
+    (25.37, 11.33),
+    (25.77, 12.52),
+    (26.02, 13.75),
+    (26.1, 15.0),
+    (26.02, 16.25),
+    (25.77, 17.48),
+    (25.37, 18.67),
+    (24.81, 19.8),
+    (24.12, 20.84),
+    (23.29, 21.79),
+];
+const BAND: [(f32, f32); 23] = [
+    (5.0, 20.0),
+    (5.0, 16.0),
+    (5.12, 14.44),
+    (5.49, 12.91),
+    (6.09, 11.46),
+    (6.91, 10.12),
+    (7.93, 8.93),
+    (9.12, 7.91),
+    (10.46, 7.09),
+    (11.91, 6.49),
+    (13.44, 6.12),
+    (15.0, 6.0),
+    (16.56, 6.12),
+    (18.09, 6.49),
+    (19.54, 7.09),
+    (20.88, 7.91),
+    (22.07, 8.93),
+    (23.09, 10.12),
+    (23.91, 11.46),
+    (24.51, 12.91),
+    (24.88, 14.44),
+    (25.0, 16.0),
+    (25.0, 20.0),
+];
+
 impl Icon {
     fn shapes(self) -> &'static [Shape] {
         use Shape::*;
@@ -241,6 +363,27 @@ impl Icon {
             ],
             Icon::Minus => &[Lines(&[(6.0, 15.0), (24.0, 15.0)])],
             Icon::Close => &[Lines(&[(8.0, 8.0), (22.0, 22.0)]), Lines(&[(22.0, 8.0), (8.0, 22.0)])],
+            Icon::Heart => &[Lines(&HEART)],
+            Icon::HeartFilled => &[Filled(&HEART)],
+            Icon::Bell => &[
+                Lines(&[
+                    (6.5, 21.0),
+                    (23.5, 21.0),
+                    (21.2, 17.6),
+                    (21.2, 12.6),
+                    (19.4, 8.6),
+                    (15.0, 6.6),
+                    (10.6, 8.6),
+                    (8.8, 12.6),
+                    (8.8, 17.6),
+                    (6.5, 21.0),
+                ]),
+                Lines(&[(13.2, 25.2), (16.8, 25.2)]),
+            ],
+            Icon::Info => {
+                &[Circle(15.0, 15.0, 10.5), Lines(&[(15.0, 14.5), (15.0, 20.0)]), Lines(&[(15.0, 10.0), (15.0, 10.2)])]
+            }
+            Icon::Chart => &[Lines(&[(5.0, 9.0), (12.0, 9.0), (12.0, 20.0), (19.0, 20.0), (19.0, 14.0), (25.0, 14.0)])],
             Icon::Star => &[Lines(&STAR)],
             Icon::StarFilled => &[Filled(&STAR)],
             Icon::Out => &[Lines(&[(8.6, 21.4), (21.4, 8.6)]), Lines(&[(11.5, 8.6), (21.4, 8.6), (21.4, 18.5)])],
@@ -263,6 +406,30 @@ impl Icon {
                 Lines(&[(6.0, 21.5), (24.0, 21.5)]),
             ],
             Icon::Again => &[Lines(&RING), Lines(&[(22.2, 12.9), (21.0, 7.5), (26.4, 7.3)])],
+            Icon::Speaker => &[Lines(&SPEAKER), Lines(&SOUND_NEAR), Lines(&SOUND_FAR)],
+            Icon::Muted => {
+                &[Lines(&SPEAKER), Lines(&[(19.5, 12.0), (25.5, 18.0)]), Lines(&[(25.5, 12.0), (19.5, 18.0)])]
+            }
+            Icon::Headphones => &[Lines(&BAND), Box(5.0, 18.0, 4.0, 7.0, 1.6), Box(21.0, 18.0, 4.0, 7.0, 1.6)],
+            Icon::Moon => &[Lines(&MOON)],
+            Icon::Dice => &[
+                Box(5.0, 5.0, 20.0, 20.0, 5.0),
+                Circle(11.0, 11.0, 0.5),
+                Circle(19.0, 19.0, 0.5),
+                Circle(15.0, 15.0, 0.5),
+            ],
+            Icon::SkipBack => {
+                &[Filled(&[(22.5, 8.0), (12.5, 15.0), (22.5, 22.0), (22.5, 8.0)]), Lines(&[(8.0, 8.5), (8.0, 21.5)])]
+            }
+            Icon::SkipOn => {
+                &[Filled(&[(7.5, 8.0), (17.5, 15.0), (7.5, 22.0), (7.5, 8.0)]), Lines(&[(22.0, 8.5), (22.0, 21.5)])]
+            }
+            Icon::Battery => &[
+                Box(3.5, 9.0, 20.0, 12.0, 3.5),
+                Lines(&[(27.0, 13.5), (27.0, 16.5)]),
+                Lines(&[(8.5, 14.0), (8.5, 16.0)]),
+                Lines(&[(13.0, 14.0), (13.0, 16.0)]),
+            ],
             Icon::Play => &[Filled(&[(10.5, 6.5), (24.0, 15.0), (10.5, 23.5), (10.5, 6.5)])],
             Icon::Pause => &[Lines(&[(10.5, 8.0), (10.5, 22.0)]), Lines(&[(19.5, 8.0), (19.5, 22.0)])],
             Icon::Shelf => &[
@@ -361,9 +528,53 @@ mod tests {
     fn icons_have_ink_and_stay_inside() {
         use Icon::*;
         for icon in [
-            Home, Search, Deals, Add, Settings, Star, StarFilled, Play, Pause, Shelf, Trailer, Check, Alert, Previous,
-            Next, Out, Folder, Up, Program, Disc, Controller, Minus, Close, Download, Erase, Power, Pulse, Link, Again,
-            Ring, Square, Triangle, View, Menu,
+            Home,
+            Search,
+            Deals,
+            Add,
+            Settings,
+            Star,
+            StarFilled,
+            Play,
+            Pause,
+            Shelf,
+            Trailer,
+            Check,
+            Alert,
+            Previous,
+            Next,
+            Out,
+            Folder,
+            Up,
+            Program,
+            Disc,
+            Controller,
+            Minus,
+            Close,
+            Download,
+            Erase,
+            Power,
+            Pulse,
+            Link,
+            Again,
+            Heart,
+            HeartFilled,
+            Bell,
+            Info,
+            Chart,
+            Ring,
+            Square,
+            Triangle,
+            View,
+            Menu,
+            Speaker,
+            Muted,
+            Headphones,
+            Moon,
+            Dice,
+            SkipBack,
+            SkipOn,
+            Battery,
         ] {
             let size = 40;
             let ink = pixels(icon, size);

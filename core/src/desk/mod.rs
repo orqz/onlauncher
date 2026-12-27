@@ -13,7 +13,7 @@ mod run;
 mod volume;
 
 pub use battery::Charge;
-pub use music::{Press, Song};
+pub use music::{Picture, Press, Song, sleeve};
 pub use pretend::Pretend;
 pub use volume::{Output, Speakers};
 

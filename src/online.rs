@@ -197,6 +197,15 @@ pub fn update(
         app.sharp.insert(id, found);
         app.touch();
     }
+    if let Some(sheet) = &app.shop.sheet {
+        let Some(id) = sheet.appid.filter(|_| sheet.game.is_none()) else { return };
+        let key = meta::app_key(id);
+        if focused && !app.sharp.contains_key(&key) && online.sharp_for.as_ref() != Some(&key) {
+            sharpener.near_apps(&[id]);
+            online.sharp_for = Some(key);
+        }
+        return;
+    }
     if app.tab == Tab::Deals {
         let Some(deal) = app.sale().get(app.deal) else { return };
         let Some(key) = deal.steam_appid.map(meta::app_key) else { return };

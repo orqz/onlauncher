@@ -121,6 +121,7 @@ fn main() {
                 settings::tend,
                 quick::tend,
                 writing::tend,
+                state::prices::tend,
                 online::update,
                 rumble::follow,
             )
