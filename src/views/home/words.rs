@@ -1,4 +1,5 @@
 //! Fits titles of any length into the room there is.
+use crate::words;
 
 /// Rough width of a character for a font size of 1. Fonts differ, so it leans wide.
 fn width(c: char) -> f32 {
@@ -36,7 +37,15 @@ fn lines(text: &str, room: f32) -> Option<usize> {
 
 /// Picks the largest size at which the title fits, and shortens it when none does.
 /// Every size comes with the number of lines it may take.
+/// It is measured in the language of the user.
 pub fn fit(title: &str, room: f32, sizes: &[(f32, usize)]) -> (String, f32) {
+    let said = words::say(title);
+    let (text, size) = fitted(&said, room, sizes);
+    // What was made shorter must not be looked up again.
+    (if text == said { title.to_owned() } else { words::name(&text) }, size)
+}
+
+fn fitted(title: &str, room: f32, sizes: &[(f32, usize)]) -> (String, f32) {
     let fits = |text: &str, (size, max): (f32, usize)| lines(text, room / size).is_some_and(|n| n <= max);
     if let Some(&(size, _)) = sizes.iter().find(|&&size| fits(title, size)) {
         return (title.into(), size);
@@ -64,6 +73,7 @@ mod tests {
         let sizes = [(40.0, 5), (20.0, 3)];
         assert_eq!(fit("Tetris", 212.0, &sizes), ("Tetris".into(), 40.0));
         let (text, size) = fit(&"Long words again ".repeat(20), 212.0, &sizes);
+        let text = words::say(&text);
         assert!(size == 20.0 && text.ends_with('…') && text.chars().count() < 80);
         assert!(fit(&"x".repeat(500), 212.0, &sizes).0.chars().count() < 80);
     }

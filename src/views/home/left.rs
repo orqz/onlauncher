@@ -346,8 +346,8 @@ fn spawn(
             part
         }
         None => {
-            let name = game.map_or(about, |game| &game.title);
-            let (name, size) = fit(name, width, &[(84.0, 2), (66.0, 2), (52.0, 3)]);
+            let name = game.map_or(about.to_owned(), |game| crate::words::name(&game.title));
+            let (name, size) = fit(&name, width, &[(84.0, 2), (66.0, 2), (52.0, 3)]);
             let words = (text(name, size, 800, Color::NONE), LineHeight::RelativeToFont(1.04), Paint(theme::WHITE));
             let room = Node { max_width: px(width), ..default() };
             let block = (block(Val::Auto), arrive(1), Pickable::IGNORE, ChildOf(root));

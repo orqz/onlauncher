@@ -335,7 +335,7 @@ fn cover(commands: &mut Commands, top: Entity, app: &App, at: usize, scale: f32)
     );
     let root = commands.spawn((card, Pickable::IGNORE, ChildOf(top))).id();
     if app.cover(game).is_none() {
-        let (words, letters) = home::fit(&game.title, size.x - 28.0, &[(22.0, 4), (18.0, 6)]);
+        let (words, letters) = home::fit(&crate::words::name(&game.title), size.x - 28.0, &[(22.0, 4), (18.0, 6)]);
         let node = Node {
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,

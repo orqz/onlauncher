@@ -1,5 +1,6 @@
 //! What the panel is made of. Everything starts out unseen; `mod.rs` moves and shows it.
 use super::places::{ART, CARD, CELL, FACE, HEAD, Heading, Kind, ROW, Spot, TROUBLE, WIDTH, WORDS};
+use crate::words::name;
 use crate::{
     friends::{Friend, Group},
     parts::{self, Covered, Fade, Fit, Line, Paint, Pose, Press, at, filling, label, picture, pill, plate},
@@ -161,7 +162,7 @@ pub fn around(commands: &mut Commands, parts: &Parts, friend: &Friend, spot: &Sp
             let left = spot.face.x - spot.area.min.x + FACE + 16.0;
             let node = at(0.0, 0.0, spot.area.width(), ROW);
             let top = commands.spawn((node, Pose::default(), Fade(0.0), Pickable::IGNORE, ChildOf(parts.top))).id();
-            words(commands, top, at(left, 0.0, 170.0, ROW), (&friend.name, 23.0), (title, 19.0), false);
+            words(commands, top, at(left, 0.0, 170.0, ROW), (&name(&friend.name), 23.0), (&name(title), 19.0), false);
             let round = Node { border_radius: BorderRadius::all(px(10)), ..at(left + 186.0, 14.0, 44.0, 54.0) };
             let cover = friend.playing.as_ref().and_then(|playing| playing.cover.clone());
             commands.spawn((picture(cover, 128, Fit::Cover(44.0 / 54.0), round), ChildOf(top)));
@@ -173,7 +174,8 @@ pub fn around(commands: &mut Commands, parts: &Parts, friend: &Friend, spot: &Sp
                 (node, BackgroundColor(Color::NONE), Paint(CARD_FILL), Pose::default(), Fade(0.0), Pickable::IGNORE);
             let back = commands.spawn((fill, ChildOf(parts.back))).id();
             let column = || at(12.0 + ART.x + 26.0, 0.0, 324.0, CARD.y);
-            let (light, top) = sides(commands, parts, CARD, column(), (&friend.name, 28.0), (title, 22.0));
+            let (light, top) =
+                sides(commands, parts, CARD, column(), (&name(&friend.name), 28.0), (&name(title), 22.0));
             let node = Node {
                 border_radius: BorderRadius::all(px(18)),
                 overflow: Overflow::clip(),
@@ -201,7 +203,8 @@ pub fn around(commands: &mut Commands, parts: &Parts, friend: &Friend, spot: &Sp
         }
         Kind::Cell => {
             let column = at(8.0 + FACE + 16.0, 0.0, CELL.x - 8.0 - FACE - 16.0 - 24.0, CELL.y);
-            let (light, top) = sides(commands, parts, CELL, column, (&friend.name, 23.0), (friend.status.word(), 19.0));
+            let (light, top) =
+                sides(commands, parts, CELL, column, (&name(&friend.name), 23.0), (friend.status.word(), 19.0));
             Some(Around { back: None, light: Some(light), top, art: None })
         }
     }

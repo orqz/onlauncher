@@ -3,6 +3,7 @@
 //! Layers from back to front: glass, light words, the plate, then pictures with dark words that show only on the
 //! plate. The last one is a curtain that lets cards fade out before they reach the menu.
 use super::{BOTTOM, LEFT, Layout, Screen, saving};
+use crate::words::count;
 use crate::{
     backdrop::{Glass, INSET},
     input::Click,
@@ -369,7 +370,7 @@ fn card(commands: &mut Commands, glass: &Glass, parts: &Parts, deal: &Deal, labe
             if deal.image.is_some() {
                 return;
             }
-            let (name, size) = fit(&deal.title, PICTURE.x - 44.0, &[(34.0, 2), (26.0, 3)]);
+            let (name, size) = fit(&crate::words::name(&deal.title), PICTURE.x - 44.0, &[(34.0, 2), (26.0, 3)]);
             frame.spawn((text(name, size, 700, Color::NONE), LineHeight::RelativeToFont(1.1), Paint(theme::WHITE)));
         })
         .id();
@@ -405,7 +406,7 @@ fn prices(card: &mut ChildSpawnerCommands, deal: &Deal, about: &Label, dark: boo
     let (ink, green) = if dark { (theme::DARK, theme::DARK) } else { (theme::WHITE, GREEN) };
     let (now, before) = (money(deal.price, &deal.currency), money(deal.normal_price, &deal.currency));
     card.spawn((node, Pickable::IGNORE)).with_children(|line| {
-        let room = now.chars().count() + before.chars().count() < 19;
+        let room = count(&now) + count(&before) < 19;
         if !about.note.is_empty() {
             line.spawn(label(about.price.clone().unwrap_or(now), 28.0, 700, ink));
             line.spawn((Node { flex_grow: 1.0, ..default() }, Pickable::IGNORE));

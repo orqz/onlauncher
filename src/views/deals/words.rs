@@ -1,6 +1,7 @@
 //! The selected deal: what is saved where, its logo, the price, and the button to its store page.
 //! Also what is said when there are no deals.
 use super::{BOTTOM, LEFT, Layout, Look, Screen, saving};
+use crate::words::say;
 use crate::{
     art::Art,
     backdrop::INSET,
@@ -381,7 +382,7 @@ fn head(
             }
         }
         Name::Title | Name::Waiting => {
-            commands.entity(part).with_child(big(deal.map_or("", |deal| &deal.title)));
+            commands.entity(part).with_child(big(&deal.map_or(String::new(), |deal| crate::words::name(&deal.title))));
         }
     }
     Group { about, root, parts }
@@ -483,7 +484,7 @@ fn meter(
         let now = counted(meter.at.at, deal.price);
         // "Free" only at the very end.
         let now = if deal.price >= 0.005 { now.max(0.01) } else { now };
-        text.set_if_neq(Text(money(now, &deal.currency)));
+        text.set_if_neq(Text(say(&money(now, &deal.currency))));
     }
 }
 

@@ -119,7 +119,7 @@ pub fn closed(people: &[Entry], friends: &Friends, side: Side) -> Plan {
     plan.height = match (here, faces) {
         (0, 0) => {
             // About as many letters fit in one line.
-            let lines = friends.problem.as_ref().map_or(1, |problem| problem.chars().count().div_ceil(27));
+            let lines = friends.problem.as_ref().map_or(1, |problem| crate::words::count(problem).div_ceil(27));
             HEAD + lines as f32 * 26.25 + 24.0
         }
         (_, 0) => below + PADDING - 10.0,

@@ -1,0 +1,287 @@
+//! Looking after the library, from the settings: what is missing or broken, backups, and lists for other programs.
+//! The choices are lists of `crate::choices`.
+use crate::{
+    choices::{Entry, Job, apart, entry},
+    parts::Icon,
+    sound::Cue,
+    state::App,
+    words,
+};
+use onlauncher_core::library::{
+    care::Broken,
+    forget,
+    keep::{self, Backup},
+    own_art::{self, Slot},
+    places,
+};
+use std::path::{Path, PathBuf};
+
+/// A longer list is no help.
+const MOST: usize = 60;
+
+/// The name of a file without its ending.
+fn name(path: &Path) -> String {
+    path.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+impl App {
+    /// Everything there is to do here.
+    pub fn offer_upkeep(&mut self) {
+        let entries = vec![
+            entry("Games without a cover", Icon::View, Job::Coverless),
+            entry("Entries that lead nowhere", Icon::Alert, Job::FindBroken),
+            apart(entry("Back up your library", Icon::Folder, Job::BackUp)),
+            entry("Go back to a backup", Icon::Again, Job::Backups),
+            apart(entry("Save a list of your games", Icon::Download, Job::WriteList)),
+            entry("Take ratings from a file", Icon::Star, Job::Tables),
+        ];
+        self.open_choices("Your library".into(), entries, vec![]);
+    }
+
+    /// The games without a cover, to give them one.
+    pub fn offer_coverless(&mut self) {
+        let bare = self.games.iter().filter(|game| self.cover(game).is_none());
+        let entries: Vec<Entry> = bare
+            .take(MOST)
+            .map(|game| entry(words::name(&game.title), Icon::View, Job::Pictures(game.id.clone(), Slot::Cover)))
+            .collect();
+        match entries.len() {
+            0 => self.say("Every game has a cover"),
+            count => self.open_choices(
+                if count == 1 { "1 game without a cover".into() } else { format!("{count} games without a cover") },
+                entries,
+                vec![],
+            ),
+        }
+    }
+
+    /// The pictures that can be used for a game.
+    pub fn offer_pictures(&mut self, id: &str, slot: Slot) {
+        let Some(game) = self.games.iter().find(|game| game.id == id) else { return };
+        let found = places::pictures(self.stock.entries.to_start(game, &self.config));
+        if found.is_empty() {
+            return self.say("Put a picture into your downloads folder first");
+        }
+        let title = format!("{} for {}", slot.label(), words::name(&game.title));
+        let entries = found
+            .into_iter()
+            .map(|path| entry(words::name(&name(&path)), Icon::View, Job::Picture(slot, path)))
+            .collect();
+        self.open_choices(title, entries, vec![id.to_owned()]);
+    }
+
+    pub fn use_picture(&mut self, id: &str, slot: Slot, picture: Option<&Path>) {
+        match own_art::set(id, slot, picture, &mut self.config) {
+            Ok(()) => {
+                self.save();
+                self.refill();
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    pub fn offer_broken(&mut self, broken: Vec<Broken>) {
+        if broken.is_empty() {
+            return self.say("Everything is where it should be");
+        }
+        let entries = broken.into_iter().take(MOST).map(|broken| {
+            let icon = if broken.forget.is_some() { Icon::Close } else { Icon::Alert };
+            entry(words::name(&broken.name), icon, Job::Broken(broken))
+        });
+        let entries = entries.collect();
+        self.open_choices("These can't be found".into(), entries, vec![]);
+    }
+
+    pub fn offer_broken_one(&mut self, broken: Broken) {
+        let mut entries = vec![];
+        if let Some(path) = broken.forget {
+            entries.push(entry("Take it off the list", Icon::Close, Job::Forget(path)));
+        } else if let Some(id) = &broken.game {
+            entries.push(entry("Hide", Icon::Close, Job::Hide(true)));
+            return self.open_choices(broken.problem, entries, vec![id.clone()]);
+        }
+        self.open_choices(broken.problem, entries, vec![]);
+    }
+
+    /// Only the entry goes, never a file.
+    pub fn forget_entry(&mut self, path: &Path) {
+        if forget(path, &mut self.config) {
+            self.save();
+            self.scan_again();
+            self.say("Taken off the list");
+        }
+    }
+
+    pub fn back_up(&mut self) {
+        match keep::back_up(&self.config) {
+            Ok(_) => {
+                self.cue = Some(Cue::Shelf);
+                self.say("Your library is backed up");
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    pub fn offer_backups(&mut self) {
+        let entries: Vec<Entry> = keep::backups()
+            .into_iter()
+            .map(|path| entry(name(&path).replace("onlauncher library ", ""), Icon::Again, Job::Restore(path, false)))
+            .collect();
+        if entries.is_empty() {
+            return self.say("There is no backup yet");
+        }
+        self.open_choices("Go back to".into(), entries, vec![]);
+    }
+
+    /// Asks first, as everything since then is replaced.
+    pub fn restore(&mut self, path: PathBuf, sure: bool) {
+        if !sure {
+            let entries = vec![
+                entry("Go back to this backup", Icon::Again, Job::Restore(path, true)),
+                apart(entry("Cancel", Icon::Close, Job::Nothing)),
+            ];
+            return self.open_choices("Changes since then are lost".into(), entries, vec![]);
+        }
+        // What is there now is kept too, so that even this can be taken back.
+        let done = Backup::read(&path).and_then(|backup| keep::back_up(&self.config).map(|_| backup));
+        match done {
+            Ok(backup) => {
+                backup.restore(&mut self.config);
+                self.save();
+                self.refill();
+                self.say("Your library is as it was then");
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    pub fn write_list(&mut self) {
+        match keep::export(&places::documents(), &self.games, &self.config) {
+            Ok(path) => {
+                self.cue = Some(Cue::Shelf);
+                let file = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                self.say(format!("{file} is in your documents"));
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    pub fn offer_tables(&mut self) {
+        let entries: Vec<Entry> = places::tables()
+            .into_iter()
+            .map(|path| entry(words::name(&name(&path)), Icon::Star, Job::Ratings(path, None)))
+            .collect();
+        if entries.is_empty() {
+            return self.say("Put a CSV file into your downloads folder first");
+        }
+        self.open_choices("Ratings from".into(), entries, vec![]);
+    }
+
+    /// Ratings of the user's own are only replaced if they say so.
+    pub fn take_ratings(&mut self, path: PathBuf, replace: Option<bool>) {
+        let ratings = match keep::read_ratings(&path, &self.games, &self.config) {
+            Ok(ratings) => ratings,
+            Err(error) => return self.fail(error),
+        };
+        let (new, different) = (ratings.new.len(), ratings.different.len());
+        if new + different == 0 {
+            return self.say("There is no new rating in it");
+        }
+        if let (None, 1..) = (replace, different) {
+            let words = if different == 1 {
+                "You rated 1 game differently".into()
+            } else {
+                format!("You rated {different} games differently")
+            };
+            let entries = vec![
+                entry("Keep mine", Icon::Star, Job::Ratings(path.clone(), Some(false))),
+                entry("Take those from the file", Icon::Again, Job::Ratings(path, Some(true))),
+            ];
+            return self.open_choices(words, entries, vec![]);
+        }
+        let count = ratings.apply(replace == Some(true), &mut self.config);
+        self.save();
+        self.sort_grid();
+        self.say(if count == 1 { "1 game is rated".into() } else { format!("{count} games are rated") });
+    }
+
+    /// The letters the games start with, while they are sorted by name.
+    pub fn offer_letters(&mut self) {
+        let letters = self.all().letters(&self.grid.shown);
+        let entries =
+            letters.into_iter().map(|(letter, place)| entry(letter, Icon::Next, Job::Letter(place))).collect();
+        self.open_choices("Go to".into(), entries, vec![]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        grid::Filter,
+        state::{Action, tests::game},
+        worker::{Msg, Worker},
+    };
+    use onlauncher_core::{Config, Rating, Shelf, Sort};
+
+    fn app() -> App {
+        let mut app = App { config: Config::default(), ..App::default() };
+        app.receive(Msg::Library(["Alpha", "Beta", "Bravo", "Coma"].iter().map(|name| game(name, 0, 0)).collect()));
+        app.act(Action::AllGames, &Worker::default());
+        app
+    }
+
+    fn press(app: &mut App, at: usize) {
+        app.act(Action::Choose(at), &Worker::default());
+    }
+
+    #[test]
+    fn going_back_asks_first_and_can_be_taken_back() {
+        let mut app = app();
+        let id = app.games[0].id.clone();
+        app.config.put_on(&id, Shelf::Playing, 5);
+        let path = keep::back_up(&app.config).unwrap();
+        app.config.put_on(&id, Shelf::Finished, 9);
+        app.restore(path, false);
+        press(&mut app, 1);
+        assert_eq!(app.config.shelves.get(&id), Some(&Shelf::Finished));
+        let path = keep::backups().pop().unwrap();
+        let before = keep::backups().len();
+        app.restore(path, false);
+        press(&mut app, 0);
+        assert_eq!(app.config.shelves.get(&id), Some(&Shelf::Playing));
+        assert_eq!(keep::backups().len(), before + 1);
+    }
+
+    #[test]
+    fn own_ratings_stay_unless_the_user_says_so() {
+        let mut app = app();
+        let (first, second) = (app.games[0].clone(), app.games[1].clone());
+        let rate = |halves| Rating::from_halves(halves);
+        app.config.rate(&first.id, rate(4));
+        let path = std::env::temp_dir().join(format!("onlauncher-ratings-{}.csv", std::process::id()));
+        std::fs::write(&path, format!("title,rating\n{},10\n{},8\n", first.title, second.title)).unwrap();
+        app.take_ratings(path.clone(), None);
+        press(&mut app, 0);
+        let rating = |app: &App, id: &str| app.config.opinions.get(id).and_then(|opinion| opinion.rating);
+        assert_eq!((rating(&app, &first.id), rating(&app, &second.id)), (rate(4), rate(8)));
+        app.take_ratings(path.clone(), None);
+        press(&mut app, 1);
+        assert_eq!(rating(&app, &first.id), rate(10));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn letters_lead_to_the_first_game_with_them() {
+        let mut app = app();
+        app.set_filter(Filter::All);
+        app.config.library.sort = Sort::Name;
+        app.sort_grid();
+        app.offer_letters();
+        let letters: Vec<_> =
+            app.choices.iter().flat_map(|choices| &choices.entries).map(|entry| entry.words.clone()).collect();
+        assert_eq!(letters, ["A", "B", "C"]);
+        press(&mut app, 2);
+        assert_eq!(app.game().map(|game| game.title.as_str()), Some("Coma"));
+    }
+}

@@ -99,7 +99,8 @@ pub fn update(
                     _ = commands.spawn((picture(Some(logo), 800, Fit::Within(LOGO), Node::default()), ChildOf(around)))
                 }
                 None => {
-                    let (words, size) = home::fit(&game.title, 900.0, &[(84.0, 1), (66.0, 2), (52.0, 3)]);
+                    let (words, size) =
+                        home::fit(&crate::words::name(&game.title), 900.0, &[(84.0, 1), (66.0, 2), (52.0, 3)]);
                     commands.spawn((theme::text(words, size, 800, Color::NONE), Paint(theme::WHITE), ChildOf(around)));
                 }
             }
@@ -146,7 +147,8 @@ pub fn update(
                     );
                     let card = commands.spawn((card, ring(), Click(Action::Ask(2 + index)), ChildOf(around))).id();
                     if app.cover(other).is_none() {
-                        let (words, size) = home::fit(&other.title, OTHER.x - 28.0, &[(22.0, 4), (18.0, 6)]);
+                        let (words, size) =
+                            home::fit(&crate::words::name(&other.title), OTHER.x - 28.0, &[(22.0, 4), (18.0, 6)]);
                         let node = Node {
                             align_items: AlignItems::Center,
                             justify_content: JustifyContent::Center,

@@ -36,7 +36,9 @@ mod state;
 mod stock;
 mod theme;
 mod trailer;
+mod upkeep;
 mod views;
+mod words;
 mod worker;
 mod writing;
 mod you;
@@ -65,6 +67,9 @@ fn main() {
     }));
     // A game last started from here may be started from its store next.
     let _ = onlauncher_core::overlay::forget();
+    let config = onlauncher_core::Config::load();
+    onlauncher_core::overlay::tidy(&config);
+    onlauncher_core::typing::tidy(false);
     let mut app = App::new();
     let mut plugins = DefaultPlugins
         .set(WindowPlugin {
@@ -75,7 +80,7 @@ fn main() {
                 // Never tears, not even when a frame is late.
                 present_mode: PresentMode::Fifo,
                 resolution: (1600, 900).into(),
-                mode: screen::first(onlauncher_core::Config::load().comfort.windowed),
+                mode: screen::first(config.comfort.windowed),
                 ..default()
             }),
             // Closing the window to make room for a game is not the end; `aside` tells the two apart.
@@ -147,6 +152,7 @@ fn main() {
     #[cfg(any(debug_assertions, feature = "measure"))]
     app.add_plugins((shots::plugin, frames::plugin));
     app.run();
+    onlauncher_core::typing::tidy(true);
 }
 
 fn quit(app: Res<state::App>, mut exit: MessageWriter<AppExit>) {
@@ -169,6 +175,7 @@ fn scale(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale
 
 /// Opens the screen that the user starts with, and welcomes those who are new.
 fn begin(mut app: ResMut<state::App>, worker: Res<Worker>) {
+    words::speak(app.config.comfort.language);
     let tab = match app.config.comfort.start {
         onlauncher_core::Start::Home => return welcome(&mut app),
         onlauncher_core::Start::Games => state::Tab::Search,

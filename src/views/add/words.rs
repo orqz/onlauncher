@@ -2,6 +2,7 @@
 use crate::{
     parts::Icon,
     state::{App, Choice, Known, Question, Row, home},
+    words,
 };
 use onlauncher_core::{
     emulators,
@@ -19,6 +20,11 @@ pub fn label(path: &Path) -> String {
         None if path == Path::new("/") => "This computer".into(),
         None => path.display().to_string(),
     }
+}
+
+/// Names of folders are never translated, but ours for the two special ones are.
+fn shown(label: String) -> String {
+    if matches!(&*label, "Home" | "This computer") { label } else { words::name(&label) }
 }
 
 /// The same without the file type, for the large title.
@@ -44,7 +50,7 @@ fn trail(path: &Path) -> String {
             names.push("…".into());
             break;
         }
-        names.push(shorten(&label(folder), 22));
+        names.push(shown(shorten(&label(folder), 22)));
         if folder == home {
             break;
         }
@@ -106,7 +112,7 @@ pub fn item(app: &App, index: usize) -> Option<Item> {
     };
     let added = app.known(&entry.path) != Known::No;
     let tag = if added { Some("Added".into()) } else { found };
-    Some(Item { icon, name: label(&entry.path), tag })
+    Some(Item { icon, name: shown(label(&entry.path)), tag })
 }
 
 fn games(look: &Peek) -> String {
@@ -146,7 +152,7 @@ pub fn page(app: &App, slow: bool) -> Page {
         };
         return Page {
             about: format!("{title} {}", path.display()),
-            within: shorten(&label(path), 40),
+            within: shown(shorten(&label(path), 40)),
             title: title.into(),
             facts: say(sentence),
         };
@@ -167,7 +173,7 @@ pub fn page(app: &App, slow: bool) -> Page {
     Page {
         about: path.display().to_string(),
         within: path.parent().map(trail).unwrap_or_default(),
-        title: title(path, folder),
+        title: shown(title(path, folder)),
         facts,
     }
 }
@@ -233,12 +239,12 @@ mod tests {
 
     #[test]
     fn paths_read_like_places() {
-        assert_eq!(trail(&home().join("Games/Old")), "Home › Games › Old");
+        assert_eq!(words::say(&trail(&home().join("Games/Old"))), "Home › Games › Old");
         assert_eq!(label(&home()), "Home");
         #[cfg(unix)]
         {
-            assert_eq!(trail(Path::new("/mnt/disk")), "This computer › mnt › disk");
-            assert_eq!(trail(Path::new("/a/b/c/d/e/f")), "… › d › e › f");
+            assert_eq!(words::say(&trail(Path::new("/mnt/disk"))), "This computer › mnt › disk");
+            assert_eq!(words::say(&trail(Path::new("/a/b/c/d/e/f"))), "… › d › e › f");
         }
     }
 

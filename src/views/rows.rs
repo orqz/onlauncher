@@ -280,7 +280,7 @@ fn layer(
                 ..default()
             };
             line.spawn((words, Pickable::IGNORE)).with_children(|words| {
-                words.spawn(label(row.words.as_str(), 27.0, 600, ink));
+                words.spawn((label(row.words.as_str(), 27.0, 600, ink), super::parts::Cut::new(row.words.as_str())));
                 if !row.note.is_empty() {
                     words.spawn(label(row.note.as_str(), 19.0, 500, QUIET[side]));
                 }

@@ -216,7 +216,7 @@ fn spawn(commands: &mut Commands, root: Entity, shown: &Shown) -> Parts {
 
     let term = shown.search.as_deref().map(|term| {
         let short: String = term.chars().take(18).collect();
-        if short.len() < term.len() { format!("{}…", short.trim_end()) } else { short }
+        crate::words::name(&if short.len() < term.len() { format!("{}…", short.trim_end()) } else { short })
     });
     let mut button = |words: &str, picture: Icon, press, outlined: bool, count: usize, round: bool| {
         let node = Node {

@@ -116,7 +116,21 @@ pub fn apply(config: &Config) -> io::Result<()> {
 
 /// Shows or hides the numbers in the game that runs, if it was started with them. The settings stay as they are.
 pub fn show(config: &Config, shown: bool) -> io::Result<()> {
+    // So that `tidy` knows, also after a crash.
+    std::fs::create_dir_all(folder())?;
+    std::fs::write(changed(), "")?;
     write_settings(&Overlay { on: shown, ..config.overlay.clone() })
+}
+
+/// Undoes [`show`]. For when the game is over, and for the start of the app.
+pub fn tidy(config: &Config) {
+    if std::fs::remove_file(changed()).is_ok() {
+        let _ = write_settings(&Overlay { on: true, ..config.overlay.clone() });
+    }
+}
+
+fn changed() -> PathBuf {
+    folder().join("changed")
 }
 
 /// Whether the numbers in the game are visible, as far as the settings say.

@@ -17,6 +17,7 @@ use super::{
     Focus, Motion, Nodes,
     place::{BOTTOM, Room},
 };
+use crate::words::say;
 use crate::{
     motion::{Feel, Still},
     parts::{Covered, Fade, Flow, Picture, Pose, Press},
@@ -131,10 +132,11 @@ impl Parts<'_, '_> {
     }
 
     fn write(&mut self, node: Entity, words: &str) {
+        let words = say(words);
         if let Ok(mut text) = self.texts.get_mut(node)
             && text.0 != words
         {
-            text.0 = words.into();
+            text.0 = words;
         }
     }
 

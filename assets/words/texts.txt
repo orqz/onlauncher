@@ -1,0 +1,790 @@
+# Every text of onlauncher: English | Dutch | German | French | Spanish | Greek
+# {n} is a number or an amount of money, {w} is words that are in this list too or a date, {} is a name and stays as it is.
+# Not checked by native speakers yet. Corrections are welcome.
+
+# Screens and settings
+All games | Alle games | Alle Spiele | Tous les jeux | Todos los juegos | Όλα τα παιχνίδια
+Deals | Aanbiedingen | Angebote | Promos | Ofertas | Προσφορές
+Home | Start | Start | Accueil | Inicio | Αρχική
+General | Algemeen | Allgemein | Général | General | Γενικά
+Comfort | Comfort | Komfort | Confort | Comodidad | Άνεση
+Controller | Controller | Controller | Manette | Mando | Χειριστήριο
+Screen | Scherm | Bildschirm | Écran | Pantalla | Οθόνη
+Overlay | Overlay | Overlay | Overlay | Overlay | Overlay
+Connections | Koppelingen | Verbindungen | Connexions | Conexiones | Συνδέσεις
+Prices | Prijzen | Preise | Prix | Precios | Τιμές
+Language | Taal | Sprache | Langue | Idioma | Γλώσσα
+{w}, from this computer | {w}, van deze pc | {w}, von diesem PC | {w}, selon ce PC | {w}, según este PC | {w}, από τον υπολογιστή
+{}, from this computer | {}, van deze pc | {}, von diesem PC | {}, selon ce PC | {}, según este PC | {}, από τον υπολογιστή
+Not checked by native speakers yet | Vertaling niet nagekeken | Übersetzung ungeprüft | Traduction non relue | Traducción sin revisar | Μετάφραση χωρίς έλεγχο
+Error reports | Foutrapporten | Fehlerberichte | Rapports d'erreur | Informes de errores | Αναφορές σφαλμάτων
+Made only when onlauncher crashes, and never sent. In {} | Alleen als onlauncher crasht, en nooit verstuurd. In {} | Nur wenn onlauncher abstürzt, nie verschickt. In {} | Seulement si onlauncher plante, jamais envoyés. Dans {} | Solo si onlauncher falla, y nunca se envían. En {} | Μόνο αν κρασάρει το onlauncher, δεν στέλνονται ποτέ. Στο {}
+Start with the PC | Starten met de pc | Mit dem PC starten | Démarrer avec le PC | Iniciar con el PC | Εκκίνηση με τον υπολογιστή
+Start command | Startopdracht | Startbefehl | Commande de démarrage | Comando de inicio | Εντολή εκκίνησης
+Sounds | Geluiden | Töne | Sons | Sonidos | Ήχοι
+Volume | Volume | Lautstärke | Volume | Volumen | Ένταση
+Reduce motion | Minder beweging | Weniger Bewegung | Réduire les animations | Menos movimiento | Λιγότερη κίνηση
+Country for prices | Land voor prijzen | Land für Preise | Pays pour les prix | País para los precios | Χώρα για τις τιμές
+Key sites | Keysites | Key-Shops | Sites de clés | Webs de claves | Ιστότοποι κλειδιών
+Close onlauncher | onlauncher sluiten | onlauncher schließen | Fermer onlauncher | Cerrar onlauncher | Κλείσιμο του onlauncher
+Swap confirm and back | Kiezen en terug omwisselen | Bestätigen und Zurück tauschen | Inverser valider et retour | Cambiar aceptar y volver | Αλλαγή επιλογής και πίσω
+Rumble | Trillen | Vibration | Vibrations | Vibración | Δόνηση
+Clock | Klok | Uhr | Heure | Reloj | Ρολόι
+Buttons | Knoppen | Tasten | Boutons | Botones | Κουμπιά
+Controller test | Controllertest | Controller testen | Test de la manette | Probar el mando | Δοκιμή χειριστηρίου
+Kid lock | Kinderslot | Kindersicherung | Verrou enfant | Bloqueo infantil | Παιδικό κλείδωμα
+Sound of the menus | Geluid van de menu's | Klang der Menüs | Son des menus | Sonido de los menús | Ήχος των μενού
+All keys | Alle toetsen | Alle Tasten | Toutes les touches | Todas las teclas | Όλα τα πλήκτρα
+Text size | Tekstgrootte | Textgröße | Taille du texte | Tamaño del texto | Μέγεθος κειμένου
+High contrast | Hoog contrast | Hoher Kontrast | Contraste élevé | Alto contraste | Υψηλή αντίθεση
+Screen saver | Schermbeveiliging | Bildschirmschoner | Écran de veille | Salvapantallas | Προφύλαξη οθόνης
+Darker at night | 's Avonds donkerder | Abends dunkler | Plus sombre le soir | Más oscuro de noche | Πιο σκούρο το βράδυ
+Open with the controller | Openen met de controller | Mit dem Controller öffnen | Ouvrir avec la manette | Abrir con el mando | Άνοιγμα με το χειριστήριο
+Start with | Beginnen met | Beginnen mit | Commencer par | Empezar en | Έναρξη με
+In a window | In een venster | Im Fenster | Dans une fenêtre | En una ventana | Σε παράθυρο
+Monitor | Monitor | Monitor | Moniteur | Monitor | Οθόνη
+Main monitor | Hoofdmonitor | Hauptmonitor | Moniteur principal | Monitor principal | Κύρια οθόνη
+Frame limit | Framelimiet | Bildratenlimit | Limite d'images | Límite de fotogramas | Όριο καρέ
+Light mode | Lichte modus | Sparmodus | Mode léger | Modo ligero | Ελαφριά λειτουργία
+Show in games | Tonen in games | In Spielen zeigen | Afficher en jeu | Mostrar en juegos | Εμφάνιση στα παιχνίδια
+Style | Stijl | Stil | Style | Estilo | Στυλ
+Corner | Hoek | Ecke | Coin | Esquina | Γωνία
+Size | Grootte | Größe | Taille | Tamaño | Μέγεθος
+Numbers | Cijfers | Werte | Chiffres | Datos | Αριθμοί
+Steam friends | Steam-vrienden | Steam-Freunde | Amis Steam | Amigos de Steam | Φίλοι στο Steam
+How long to beat | Speelduur | Spieldauer | Durée des jeux | Duración de los juegos | Διάρκεια παιχνιδιών
+Key site prices | Prijzen van keysites | Preise der Key-Shops | Prix des sites de clés | Precios de webs de claves | Τιμές ιστότοπων κλειδιών
+More stores | Meer winkels | Mehr Shops | Plus de boutiques | Más tiendas | Περισσότερα καταστήματα
+Discord status | Discord-status | Discord-Status | Statut Discord | Estado de Discord | Κατάσταση στο Discord
+Store games | Games uit winkels | Spiele aus Shops | Jeux des boutiques | Juegos de tiendas | Παιχνίδια καταστημάτων
+Console games | Consolegames | Konsolenspiele | Jeux de console | Juegos de consola | Παιχνίδια κονσόλας
+Only this game | Alleen deze game | Nur dieses Spiel | Ce jeu seulement | Solo este juego | Μόνο αυτό το παιχνίδι
+Private games | Privégames | Private Spiele | Jeux privés | Juegos privados | Ιδιωτικά παιχνίδια
+While no game runs | Als er geen game draait | Wenn kein Spiel läuft | Quand aucun jeu ne tourne | Cuando no hay juego abierto | Όταν δεν τρέχει παιχνίδι
+Everything | Alles | Alles | Tout | Todo | Όλα
+Only the title | Alleen de titel | Nur der Titel | Le titre seulement | Solo el título | Μόνο ο τίτλος
+Nothing | Niets | Nichts | Rien | Nada | Τίποτα
+Like the others | Zoals de andere | Wie die anderen | Comme les autres | Como los demás | Όπως τα άλλα
+“a game” | “een game” | „ein Spiel“ | « un jeu » | «un juego» | «ένα παιχνίδι»
+a game | een game | ein Spiel | un jeu | un juego | ένα παιχνίδι
+Automatic | Automatisch | Automatisch | Automatique | Automático | Αυτόματα
+Copy | Kopiëren | Kopieren | Copier | Copiar | Αντιγραφή
+Change | Wijzigen | Ändern | Changer | Cambiar | Αλλαγή
+Try | Proberen | Testen | Essayer | Probar | Δοκιμή
+Lock | Vergrendelen | Sperren | Verrouiller | Bloquear | Κλείδωμα
+Usual | Gewoon | Normal | Habituel | Normal | Συνηθισμένος
+Deep | Laag | Tief | Grave | Grave | Βαθύς
+Bright | Helder | Hell | Aigu | Agudo | Οξύς
+Show | Tonen | Zeigen | Afficher | Mostrar | Εμφάνιση
+Normal | Normaal | Normal | Normale | Normal | Κανονικό
+Large | Groot | Groß | Grande | Grande | Μεγάλο
+Largest | Grootst | Am größten | Très grande | Muy grande | Πολύ μεγάλο
+Never | Nooit | Nie | Jamais | Nunca | Ποτέ
+After {n} minutes | Na {n} minuten | Nach {n} Minuten | Après {n} minutes | Tras {n} minutos | Μετά από {n} λεπτά
+As the screen | Zoals het scherm | Wie der Bildschirm | Comme l'écran | Como la pantalla | Όπως η οθόνη
+{n} a second | {n} per seconde | {n} pro Sekunde | {n} par seconde | {n} por segundo | {n} το δευτερόλεπτο
+One line | Eén regel | Eine Zeile | Une ligne | Una línea | Μία σειρά
+Detailed | Details | Details | Détaillé | Detallado | Αναλυτικά
+Remove | Verwijderen | Entfernen | Retirer | Quitar | Αφαίρεση
+Connect | Koppelen | Verbinden | Connecter | Conectar | Σύνδεση
+Checking | Controleren | Wird geprüft | Vérification | Comprobando | Έλεγχος
+Connected | Gekoppeld | Verbunden | Connecté | Conectado | Συνδεδεμένο
+Not connected | Niet gekoppeld | Nicht verbunden | Non connecté | Sin conectar | Μη συνδεδεμένο
+Not checked | Niet gecontroleerd | Nicht geprüft | Non vérifié | Sin comprobar | Δεν ελέγχθηκε
+Frame time | Frametijd | Bildzeit | Tps image | T. imagen | Χρόνος
+1% low | 1% laag | 1 % tief | 1 % bas | 1 % bajo | 1% χαμ.
+Video memory | Videogeheugen | Grafikspeicher | Mémoire vidéo | Mem. de vídeo | Μνήμη GPU
+Session | Sessie | Sitzung | Session | Sesión | Διάρκεια
+Time | Tijd | Uhrzeit | Heure | Hora | Ώρα
+
+# Small words in the settings
+Another copy of onlauncher starts at the moment | Nu start er een andere kopie van onlauncher | Zurzeit startet eine andere Kopie von onlauncher | Une autre copie d'onlauncher démarre pour l'instant | Ahora se inicia otra copia de onlauncher | Προς το παρόν ξεκινά άλλο αντίγραφο του onlauncher
+Add it to your desktop's own startup settings | Zet hem bij de opstartinstellingen van je desktop | Füge ihn in den Autostart deines Desktops ein | À ajouter aux programmes au démarrage de votre bureau | Añádelo a los programas de inicio de tu escritorio | Πρόσθεσέ την στις ρυθμίσεις εκκίνησης του συστήματος
+Short fades instead of travel | Kort vervagen in plaats van bewegen | Kurzes Blenden statt Bewegung | De courts fondus à la place | Fundidos cortos en su lugar | Σύντομο σβήσιμο αντί για κίνηση
+Resellers, always apart from official stores | Doorverkopers, altijd los van officiële winkels | Wiederverkäufer, immer getrennt von offiziellen Shops | Des revendeurs, toujours à part des boutiques officielles | Revendedores, siempre aparte de las tiendas oficiales | Μεταπωλητές, πάντα χωριστά από τα επίσημα καταστήματα
+The two buttons change places on every controller | De twee knoppen ruilen op elke controller van plaats | Die beiden Tasten tauschen auf jedem Controller | Les deux boutons s'échangent sur chaque manette | Los dos botones se intercambian en todos los mandos | Τα δύο κουμπιά αλλάζουν θέση σε κάθε χειριστήριο
+A short tap when a game starts or something is wrong | Een tikje als een game start of er iets mis is | Ein kurzer Tipp, wenn ein Spiel startet oder etwas fehlt | Un petit coup quand un jeu démarre ou en cas d'erreur | Un toque al iniciar un juego o si algo va mal | Ένα χτύπημα όταν ξεκινά παιχνίδι ή κάτι πάει στραβά
+Only favourites play. The PC itself stays open | Alleen favorieten starten. De pc zelf blijft open | Nur Favoriten starten. Der PC selbst bleibt offen | Seuls les favoris se lancent. Le PC reste ouvert | Solo se juegan favoritos. El PC sigue abierto | Παίζουν μόνο τα αγαπημένα. Ο υπολογιστής μένει ανοιχτός
+Shows every button and stick you use | Laat elke knop en stick zien die je gebruikt | Zeigt jede Taste und jeden Stick, den du benutzt | Montre chaque bouton et stick utilisé | Muestra cada botón y stick que usas | Δείχνει κάθε κουμπί και μοχλό που χρησιμοποιείς
+F1 shows this everywhere | F1 toont dit overal | F1 zeigt das überall | F1 l'affiche partout | F1 lo muestra en cualquier parte | Το F1 τα δείχνει παντού
+Give every button the job you like | Geef elke knop de taak die je wilt | Gib jeder Taste die Aufgabe, die du willst | Donnez à chaque bouton le rôle voulu | Dale a cada botón la función que quieras | Δώσε σε κάθε κουμπί όποια δουλειά θέλεις
+A helper on this PC already does this | Een hulpprogramma op deze pc doet dit al | Ein Helfer auf diesem PC macht das schon | Un assistant sur ce PC le fait déjà | Un ayudante de este PC ya lo hace | Το κάνει ήδη ένα βοηθητικό πρόγραμμα
+Hold shoulders, triggers and PS or Xbox button | Houd schouderknoppen, triggers en PS- of Xbox-knop vast | Schultertasten, Trigger und PS- oder Xbox-Taste halten | Maintenir gâchettes hautes, basses et bouton PS ou Xbox | Mantén los cuatro gatillos y el botón PS o Xbox | Κράτα τα τέσσερα πίσω κουμπιά και το PS ή Xbox
+Grey words and thin lines stand out more | Grijze woorden en dunne lijnen vallen meer op | Graue Wörter und dünne Linien fallen mehr auf | Les mots gris et les lignes fines ressortent mieux | Las palabras grises y líneas finas resaltan más | Τα γκρι κείμενα και οι λεπτές γραμμές ξεχωρίζουν
+Art of your games with the time | Beelden van je games met de tijd | Bilder deiner Spiele mit der Uhrzeit | Des images de vos jeux avec l'heure | Imágenes de tus juegos con la hora | Εικόνες από τα παιχνίδια σου με την ώρα
+Darker art from 10 in the evening to 7 | Donkerdere beelden van 22 tot 7 uur | Dunklere Bilder von 22 bis 7 Uhr | Images plus sombres de 22 h à 7 h | Imágenes más oscuras de 22 a 7 h | Πιο σκούρες εικόνες από τις 22 ως τις 7
+What you see first | Wat je als eerste ziet | Was du zuerst siehst | Ce que vous voyez en premier | Lo primero que ves | Αυτό που βλέπεις πρώτα
+F11 does the same until you quit | F11 doet hetzelfde tot je afsluit | F11 macht das Gleiche, bis du beendest | F11 fait pareil jusqu'à la fermeture | F11 hace lo mismo hasta que salgas | Το F11 κάνει το ίδιο μέχρι να κλείσεις
+Not connected at the moment | Nu niet aangesloten | Zurzeit nicht angeschlossen | Pas branché pour l'instant | No está conectado ahora | Δεν είναι συνδεδεμένη τώρα
+Fewer frames use less power | Lager spaart stroom | Weniger spart Strom | Moins = économies | Menos consume menos | Λιγότερα, λιγότερο ρεύμα
+Simpler art and at most 60 frames, for a slow PC | Simpeler beeld en hooguit 60 frames, voor een trage pc | Einfachere Bilder und höchstens 60 FPS, für langsame PCs | Images simples et 60 images/s au plus, pour un PC lent | Imágenes simples y 60 fps como mucho, para PC lentos | Απλούστερες εικόνες και ως 60 καρέ, για αργό υπολογιστή
+{} hides it | {} verbergt het | {} blendet es aus | {} le masque | {} lo oculta | Το {} το κρύβει
+The corners on the right always have the list | Rechts staat altijd de lijst | Rechts steht immer die Liste | À droite, c'est toujours la liste | A la derecha siempre sale la lista | Δεξιά φαίνεται πάντα η λίστα
+Needs a game restart | Pas na een herstart van de game | Erst nach Neustart des Spiels | Après redémarrage du jeu | Hay que reiniciar el juego | Θέλει επανεκκίνηση του παιχνιδιού
+See who is online and what they play | Zie wie er online is en wat ze spelen | Sieh, wer online ist und was gespielt wird | Voyez qui est en ligne et à quoi | Mira quién está en línea y a qué juega | Δες ποιος είναι συνδεδεμένος και τι παίζει
+Times from IGDB | Tijden van IGDB | Zeiten von IGDB | Durées d'IGDB | Tiempos de IGDB | Χρόνοι από το IGDB
+Needs your own free IGDB key | Heeft je eigen gratis IGDB-sleutel nodig | Braucht deinen eigenen kostenlosen IGDB-Schlüssel | Demande votre clé IGDB gratuite | Necesita tu clave gratuita de IGDB | Θέλει το δικό σου δωρεάν κλειδί IGDB
+Only used while key sites are on | Alleen als keysites aan staan | Nur, wenn Key-Shops an sind | Seulement si les sites de clés sont activés | Solo si las webs de claves están activas | Μόνο όταν είναι ανοιχτοί οι ιστότοποι κλειδιών
+The best price on key sites, from GG.deals | De beste prijs op keysites, van GG.deals | Der beste Preis in Key-Shops, von GG.deals | Le meilleur prix des sites de clés, par GG.deals | El mejor precio en webs de claves, de GG.deals | Η καλύτερη τιμή κλειδιού, από το GG.deals
+More stores in your currency, from IsThereAnyDeal | Meer winkels in je eigen munt, van IsThereAnyDeal | Mehr Shops in deiner Währung, von IsThereAnyDeal | Plus de boutiques dans votre devise, par IsThereAnyDeal | Más tiendas en tu moneda, de IsThereAnyDeal | Κι άλλα καταστήματα στο νόμισμά σου, από το IsThereAnyDeal
+Friends see what you play | Vrienden zien wat je speelt | Freunde sehen, was du spielst | Vos amis voient à quoi vous jouez | Tus amigos ven a qué juegas | Οι φίλοι βλέπουν τι παίζεις
+Unknown ones without a title | Onbekende zonder titel | Unbekannte ohne Titel | Les inconnus sans titre | Los desconocidos, sin título | Τα άγνωστα χωρίς τίτλο
+Hidden, adult and own programs | Verborgen, 18+ en eigen programma's | Versteckte, ab 18 und eigene Programme | Masqués, adultes et programmes ajoutés | Ocultos, para adultos y programas propios | Κρυφά, ενηλίκων και δικά σου προγράμματα
+Says that you are browsing games | Zegt dat je games bekijkt | Sagt, dass du in Spielen stöberst | Dit que vous parcourez vos jeux | Dice que estás mirando juegos | Λέει ότι ψάχνεις παιχνίδια
+Friends don't see that you play | Vrienden zien niet dat je speelt | Freunde sehen nicht, dass du spielst | Vos amis ne voient pas que vous jouez | Tus amigos no ven que juegas | Οι φίλοι δεν βλέπουν ότι παίζεις
+While you play {} | Terwijl je {} speelt | Während du {} spielst | Pendant que vous jouez à {} | Mientras juegas a {} | Όσο παίζεις {}
+Browsing games | Bekijkt games | Stöbert in Spielen | Parcourt ses jeux | Mirando juegos | Ψάχνει παιχνίδια
+View on Steam | Bekijken op Steam | Auf Steam ansehen | Voir sur Steam | Ver en Steam | Προβολή στο Steam
+Games show it from their next start. Never in games with anti-cheat. | Te zien vanaf de volgende start. Nooit in games met anti-cheat. | Zu sehen ab dem nächsten Start. Nie in Spielen mit Anti-Cheat. | Visible au prochain lancement. Jamais dans les jeux avec anti-triche. | Se ve desde el próximo inicio. Nunca en juegos con antitrampas. | Φαίνεται από την επόμενη εκκίνηση. Ποτέ σε παιχνίδια με anti-cheat.
+From the next start. Never with anti-cheat. | Vanaf de volgende start. Nooit met anti-cheat. | Ab dem nächsten Start. Nie mit Anti-Cheat. | Au prochain lancement. Jamais avec anti-triche. | Desde el próximo inicio. Nunca con antitrampas. | Από την επόμενη εκκίνηση. Ποτέ με anti-cheat.
+
+# Keys to other services
+{w}, step {n} of {n} | {w}, stap {n} van {n} | {w}, Schritt {n} von {n} | {w}, étape {n} sur {n} | {w}, paso {n} de {n} | {w}, βήμα {n} από {n}
+Paste | Plakken | Einfügen | Coller | Pegar | Επικόλληση
+Type or paste it here | Typ of plak het hier | Hier tippen oder einfügen | Saisissez ou collez ici | Escríbelo o pégalo aquí | Γράψ' το ή κάνε επικόλληση εδώ
+Type or paste it first | Typ of plak het eerst | Erst tippen oder einfügen | Saisissez-le ou collez-le d'abord | Primero escríbelo o pégalo | Πρώτα γράψ' το ή κάνε επικόλληση
+There is nothing to paste. Copy it first. | Er is niets om te plakken. Kopieer het eerst. | Es gibt nichts einzufügen. Kopiere es zuerst. | Rien à coller. Copiez-le d'abord. | No hay nada que pegar. Cópialo primero. | Δεν υπάρχει κάτι για επικόλληση. Αντίγραψέ το πρώτα.
+Steam Web API key | Steam Web API-sleutel | Steam-Web-API-Schlüssel | Clé Steam Web API | Clave de Steam Web API | Κλειδί Steam Web API
+Steam gives it to you for free. Any name will do where it asks for a domain. | Je krijgt hem gratis van Steam. Vul bij het domein gewoon een naam in. | Steam gibt ihn dir kostenlos. Als Domain reicht irgendein Name. | Steam la donne gratuitement. Pour le domaine, n'importe quel nom convient. | Steam te la da gratis. Donde pide un dominio vale cualquier nombre. | Το δίνει δωρεάν το Steam. Εκεί που ζητά domain, βάλε όποιο όνομα θέλεις.
+Get the key | Sleutel ophalen | Schlüssel holen | Obtenir la clé | Obtener la clave | Πάρε το κλειδί
+Your Steam profile | Je Steam-profiel | Dein Steam-Profil | Votre profil Steam | Tu perfil de Steam | Το προφίλ σου στο Steam
+The address of your profile page or your Steam ID. Your friends list has to be public. | Het adres van je profielpagina of je Steam-ID. Je vriendenlijst moet openbaar zijn. | Die Adresse deiner Profilseite oder deine Steam-ID. Deine Freundesliste muss öffentlich sein. | L'adresse de votre page de profil ou votre identifiant Steam. Votre liste d'amis doit être publique. | La dirección de tu perfil o tu ID de Steam. Tu lista de amigos tiene que ser pública. | Η διεύθυνση του προφίλ σου ή το Steam ID. Η λίστα φίλων πρέπει να είναι δημόσια.
+Open my profile | Mijn profiel openen | Mein Profil öffnen | Ouvrir mon profil | Abrir mi perfil | Άνοιξε το προφίλ μου
+Twitch client ID | Twitch client-ID | Twitch-Client-ID | Client ID Twitch | Client ID de Twitch | Twitch client ID
+Times come from IGDB, which belongs to Twitch. Register an application there, of the type Confidential, with http://localhost as its address. | De tijden komen van IGDB, van Twitch. Registreer daar een applicatie van het type Confidential, met http://localhost als adres. | Die Zeiten kommen von IGDB, das zu Twitch gehört. Registriere dort eine Anwendung vom Typ Confidential mit http://localhost als Adresse. | Les durées viennent d'IGDB, qui appartient à Twitch. Enregistrez-y une application de type Confidential, avec http://localhost comme adresse. | Los tiempos vienen de IGDB, que es de Twitch. Registra allí una aplicación de tipo Confidential con http://localhost como dirección. | Οι χρόνοι έρχονται από το IGDB, που ανήκει στο Twitch. Δήλωσε εκεί μια εφαρμογή τύπου Confidential με διεύθυνση http://localhost.
+Get the ID | ID ophalen | ID holen | Obtenir l'ID | Obtener el ID | Πάρε το ID
+Twitch client secret | Twitch client secret | Twitch-Client-Secret | Client secret Twitch | Client secret de Twitch | Twitch client secret
+On the same page, choose Manage and then New Secret. | Kies op dezelfde pagina Manage en dan New Secret. | Wähle auf derselben Seite Manage und dann New Secret. | Sur la même page, choisissez Manage puis New Secret. | En la misma página, elige Manage y luego New Secret. | Στην ίδια σελίδα διάλεξε Manage και μετά New Secret.
+Get the secret | Secret ophalen | Secret holen | Obtenir le secret | Obtener el secret | Πάρε το secret
+GG.deals key | GG.deals-sleutel | GG.deals-Schlüssel | Clé GG.deals | Clave de GG.deals | Κλειδί GG.deals
+Free with an account there. It adds the best price on key sites, next to the one from official stores. | Gratis met een account daar. Je ziet dan ook de beste prijs op keysites, naast die van officiële winkels. | Kostenlos mit einem Konto dort. Zeigt den besten Preis in Key-Shops neben dem der offiziellen Shops. | Gratuite avec un compte. Elle ajoute le meilleur prix des sites de clés, à côté de celui des boutiques officielles. | Gratis con una cuenta allí. Añade el mejor precio de las webs de claves, junto al de las tiendas oficiales. | Δωρεάν με λογαριασμό εκεί. Δείχνει και την καλύτερη τιμή κλειδιού, δίπλα σε αυτήν των επίσημων καταστημάτων.
+IsThereAnyDeal key | IsThereAnyDeal-sleutel | IsThereAnyDeal-Schlüssel | Clé IsThereAnyDeal | Clave de IsThereAnyDeal | Κλειδί IsThereAnyDeal
+Free with an account there: register an app and copy its API key. It adds more stores in your own currency, and the lowest price ever. | Gratis met een account daar: registreer een app en kopieer de API-sleutel. Je krijgt meer winkels in je eigen munt en de laagste prijs ooit. | Kostenlos mit einem Konto dort: App registrieren und API-Schlüssel kopieren. Bringt mehr Shops in deiner Währung und den tiefsten Preis aller Zeiten. | Gratuite avec un compte : enregistrez une app et copiez sa clé API. Elle ajoute des boutiques dans votre devise et le prix le plus bas de tous les temps. | Gratis con una cuenta allí: registra una app y copia su clave API. Añade más tiendas en tu moneda y el precio más bajo de siempre. | Δωρεάν με λογαριασμό εκεί: δήλωσε μια εφαρμογή και αντίγραψε το κλειδί API. Προσθέτει καταστήματα στο νόμισμά σου και τη χαμηλότερη τιμή όλων των εποχών.
+Hyprland does not seem to run startup entries by itself. If so, add a command. | Hyprland lijkt opstartprogramma's niet zelf te starten. Voeg dan een opdracht toe. | Hyprland startet Autostart-Einträge offenbar nicht selbst. Füge dann einen Befehl hinzu. | Hyprland ne semble pas lancer lui-même les programmes au démarrage. Ajoutez alors une commande. | Parece que Hyprland no ejecuta los programas de inicio. En ese caso, añade un comando. | Το Hyprland μάλλον δεν τρέχει μόνο του τις εκκινήσεις. Τότε πρόσθεσε μια εντολή.
+{} does not seem to run startup entries by itself | {} lijkt opstartprogramma's niet zelf te starten | {} startet Autostart-Einträge offenbar nicht selbst | {} ne semble pas lancer les programmes au démarrage | Parece que {} no ejecuta los programas de inicio | Το {} μάλλον δεν τρέχει μόνο του τις εκκινήσεις
+Discord is not open right now | Discord is nu niet open | Discord ist gerade nicht offen | Discord n'est pas ouvert | Discord no está abierto ahora | Το Discord δεν είναι ανοιχτό τώρα
+Twitch does not know this client ID and secret. | Twitch kent deze client-ID en secret niet. | Twitch kennt diese Client-ID und dieses Secret nicht. | Twitch ne connaît pas ce client ID et ce secret. | Twitch no reconoce este client ID y secret. | Το Twitch δεν γνωρίζει αυτό το client ID και secret.
+Twitch could not be reached. You may be offline. | Twitch is niet bereikbaar. Misschien ben je offline. | Twitch ist nicht erreichbar. Vielleicht bist du offline. | Twitch est injoignable. Vous êtes peut-être hors ligne. | No se pudo contactar con Twitch. Quizá no tengas conexión. | Δεν υπάρχει σύνδεση με το Twitch. Ίσως είσαι εκτός σύνδεσης.
+The overlay settings could not be written: {} | De overlay-instellingen konden niet worden opgeslagen: {} | Die Overlay-Einstellungen konnten nicht gespeichert werden: {} | Impossible d'enregistrer les réglages de l'overlay : {} | No se pudieron guardar los ajustes del overlay: {} | Οι ρυθμίσεις του overlay δεν αποθηκεύτηκαν: {}
+Copied | Gekopieerd | Kopiert | Copié | Copiado | Αντιγράφηκε
+It could not be copied | Kopiëren lukte niet | Kopieren ging nicht | La copie a échoué | No se pudo copiar | Δεν αντιγράφηκε
+
+# Pages of keys, first start and lock
+Keys | Toetsen | Tasten | Touches | Teclas | Πλήκτρα
+Arrows | Pijltjes | Pfeile | Flèches | Flechas | Βέλη
+Enter | Enter | Enter | Entrée | Intro | Enter
+Esc | Esc | Esc | Échap | Esc | Esc
+Space | Spatie | Leertaste | Espace | Espacio | Κενό
+Move | Bewegen | Bewegen | Se déplacer | Moverse | Κίνηση
+Choose | Kiezen | Auswählen | Choisir | Elegir | Επιλογή
+Go back | Terug | Zurück | Retour | Volver | Πίσω
+Play the game | De game spelen | Spiel starten | Lancer le jeu | Jugar | Παίξε το παιχνίδι
+Options of the game | Opties van de game | Optionen des Spiels | Options du jeu | Opciones del juego | Επιλογές παιχνιδιού
+Next shelf | Volgende plank | Nächstes Regal | Étagère suivante | Siguiente estante | Επόμενο ράφι
+Shelves and collections | Planken en collecties | Regale und Sammlungen | Étagères et collections | Estantes y colecciones | Ράφια και συλλογές
+Favourite | Favoriet | Favorit | Favori | Favorito | Αγαπημένο
+Trailer, or the third choice | Trailer, of de derde keuze | Trailer oder die dritte Wahl | Bande-annonce, ou le troisième choix | Tráiler, o la tercera opción | Τρέιλερ ή η τρίτη επιλογή
+Previous and next screen | Vorig en volgend scherm | Voriger und nächster Bildschirm | Écran précédent et suivant | Pantalla anterior y siguiente | Προηγούμενη και επόμενη οθόνη
+Jump, or change the filter | Springen, of het filter wijzigen | Springen oder Filter wechseln | Sauter, ou changer le filtre | Saltar, o cambiar el filtro | Άλμα ή αλλαγή φίλτρου
+Search | Zoeken | Suche | Recherche | Buscar | Αναζήτηση
+Pick a game for me | Kies een game voor me | Such mir ein Spiel aus | Choisir un jeu pour moi | Elige un juego por mí | Διάλεξέ μου ένα παιχνίδι
+Quick menu | Snelmenu | Schnellmenü | Menu rapide | Menú rápido | Γρήγορο μενού
+Window or full screen | Venster of volledig scherm | Fenster oder Vollbild | Fenêtre ou plein écran | Ventana o pantalla completa | Παράθυρο ή πλήρης οθόνη
+Alt F4 | Alt F4 | Alt F4 | Alt F4 | Alt F4 | Alt F4
+Quit | Afsluiten | Beenden | Quitter | Salir | Έξοδος
+Play, hold for options | Spelen, ingedrukt: opties | Spielen, halten für Optionen | Jouer, maintenir : options | Jugar, mantener: opciones | Παίξε, κράτα για επιλογές
+Filter, hold for the quick menu | Filter, ingedrukt: snelmenu | Filter, halten fürs Schnellmenü | Filtre, maintenir : menu | Filtro, mantener: menú rápido | Φίλτρο, κράτα για γρήγορο μενού
+Next shelf, hold for all | Volgende plank, ingedrukt: alle | Nächstes Regal, halten für alle | Étagère, maintenir : toutes | Otro estante, mantener: todos | Επόμενο ράφι, κράτα για όλα
+Trailer or favourite | Trailer of favoriet | Trailer oder Favorit | Trailer ou favori | Tráiler o favorito | Τρέιλερ ή αγαπημένο
+Previous screen | Vorig scherm | Voriger Bildschirm | Écran précédent | Pantalla anterior | Προηγούμενη οθόνη
+Next screen | Volgend scherm | Nächster Bildschirm | Écran suivant | Pantalla siguiente | Επόμενη οθόνη
+Jump back | Terugspringen | Zurückspringen | Sauter en arrière | Saltar atrás | Άλμα πίσω
+Jump on | Verderspringen | Weiterspringen | Sauter en avant | Saltar adelante | Άλμα μπροστά
+Button on the left | Linkerknop | Linke Taste | Bouton de gauche | Botón izquierdo | Αριστερό κουμπί
+Button on top | Bovenste knop | Obere Taste | Bouton du haut | Botón superior | Πάνω κουμπί
+Left shoulder | Linkerschouder | Linke Schulter | Gâchette haute gauche | Superior izquierdo | Αριστερό πάνω
+Right shoulder | Rechterschouder | Rechte Schulter | Gâchette haute droite | Superior derecho | Δεξί πάνω
+Left trigger | Linkertrigger | Linker Trigger | Gâchette gauche | Gatillo izquierdo | Αριστερή σκανδάλη
+Right trigger | Rechtertrigger | Rechter Trigger | Gâchette droite | Gatillo derecho | Δεξιά σκανδάλη
+Let's go | Aan de slag | Los geht's | C'est parti | Vamos | Πάμε
+Next | Verder | Weiter | Suivant | Siguiente | Επόμενο
+Start | Beginnen | Loslegen | Commencer | Empezar | Έναρξη
+Settings, Controller gives them other jobs | Bij Instellingen, Controller geef je ze andere taken | Unter Einstellungen, Controller lassen sie sich ändern | Réglages, Manette permet de les changer | Se cambian en Ajustes, Mando | Αλλάζουν στις Ρυθμίσεις, Χειριστήριο
+Choose a job, then press the button for it | Kies een taak en druk op de knop ervoor | Wähle eine Aufgabe, dann drück die Taste dafür | Choisissez un rôle, puis appuyez sur le bouton | Elige una función y pulsa su botón | Διάλεξε δουλειά και πάτα το κουμπί της
+Press a button | Druk op een knop | Drück eine Taste | Appuyez sur un bouton | Pulsa un botón | Πάτα ένα κουμπί
+As it was | Zoals het was | Wie vorher | Comme avant | Como estaba | Όπως ήταν
+Not the right buttons | Dat zijn niet de juiste knoppen | Das sind nicht die richtigen Tasten | Ce ne sont pas les bons boutons | No son los botones correctos | Δεν είναι τα σωστά κουμπιά
+Choose four. Locks only onlauncher | Kies er vier. Vergrendelt alleen onlauncher | Wähle vier. Sperrt nur onlauncher | Choisissez-en quatre. Verrouille onlauncher seulement | Elige cuatro. Solo bloquea onlauncher | Διάλεξε τέσσερα. Κλειδώνει μόνο το onlauncher
+Press the four buttons of the lock | Druk op de vier knoppen van het slot | Drück die vier Tasten der Sperre | Appuyez sur les quatre boutons du verrou | Pulsa los cuatro botones del bloqueo | Πάτα τα τέσσερα κουμπιά του κλειδώματος
+Locked. Favourites can be played | Vergrendeld. Favorieten kun je spelen | Gesperrt. Favoriten gehen weiter | Verrouillé. Les favoris restent jouables | Bloqueado. Se puede jugar a los favoritos | Κλειδώθηκε. Τα αγαπημένα παίζουν
+Unlocked | Ontgrendeld | Entsperrt | Déverrouillé | Desbloqueado | Ξεκλείδωσε
+Welcome | Welkom | Willkommen | Bienvenue | Te damos la bienvenida | Καλώς ήρθες
+All your games in one place | Al je games op één plek | Alle deine Spiele an einem Ort | Tous vos jeux au même endroit | Todos tus juegos en un solo sitio | Όλα τα παιχνίδια σου σε ένα μέρος
+All your games in one place. One is here already | Al je games op één plek. Er staat er al één | Alle deine Spiele an einem Ort. Eins ist schon da | Tous vos jeux au même endroit. Un est déjà là | Todos tus juegos en un solo sitio. Ya hay uno | Όλα τα παιχνίδια σου σε ένα μέρος. Ένα είναι ήδη εδώ
+All your games in one place. {n} are here already | Al je games op één plek. Er staan er al {n} | Alle deine Spiele an einem Ort. {n} sind schon da | Tous vos jeux au même endroit. {n} sont déjà là | Todos tus juegos en un solo sitio. Ya hay {n} | Όλα τα παιχνίδια σου σε ένα μέρος. Ήδη {n} είναι εδώ
+Finding your way | De weg vinden | So findest du dich zurecht | S'y retrouver | Cómo moverse | Πώς κινείσαι
+These four are all you need | Meer dan deze vier heb je niet nodig | Mehr als diese vier brauchst du nicht | Ces quatre-là suffisent | Con estos cuatro basta | Αυτά τα τέσσερα αρκούν
+Make it yours | Maak het van jou | Mach es zu deinem | À votre goût | Hazlo tuyo | Κάν' το δικό σου
+Settings has all of this and more | Dit en meer staat bij Instellingen | Das und mehr steht in den Einstellungen | Tout cela et plus dans les réglages | Todo esto y más está en Ajustes | Όλα αυτά και άλλα είναι στις Ρυθμίσεις
+Hold | Houd | Halte | Maintenir | Mantén | Κράτα
+to leave | ingedrukt om te stoppen | zum Verlassen | pour quitter | para salir | για έξοδο
+Done | Klaar | Fertig | OK | Listo | Έτοιμο
+Cancel | Annuleren | Abbrechen | Annuler | Cancelar | Άκυρο
+
+# Quick menu and the menu over a game
+Sound to | Geluid naar | Ton über | Son vers | Sonido en | Ήχος σε
+Headphones | Koptelefoon | Kopfhörer | Casque | Auriculares | Ακουστικά
+Speakers | Luidsprekers | Lautsprecher | Haut-parleurs | Altavoces | Ηχεία
+Pick for me | Kies voor mij | Zufall | Au hasard | Elige por mí | Διάλεξε εσύ
+Sleep | Slaapstand | Ruhezustand | Veille | Suspender | Αναστολή
+Turn off | Uitzetten | Ausschalten | Éteindre | Apagar | Κλείσιμο
+Restart | Opnieuw starten | Neu starten | Redémarrer | Reiniciar | Επανεκκίνηση
+Hold to restart | Vasthouden om te herstarten | Halten zum Neustarten | Maintenir pour redémarrer | Mantén para reiniciar | Κράτα για επανεκκίνηση
+Hold to turn off | Vasthouden om uit te zetten | Halten zum Ausschalten | Maintenir pour éteindre | Mantén para apagar | Κράτα για κλείσιμο
+See you later | Tot later | Bis später | À plus tard | Hasta luego | Τα λέμε
+{} is still open | {} staat nog open | {} ist noch offen | {} est encore ouvert | {} sigue abierto | Το {} είναι ακόμα ανοιχτό
+No network | Geen netwerk | Kein Netzwerk | Pas de réseau | Sin red | Χωρίς δίκτυο
+The sound of this PC can't be reached | Het geluid van deze pc is niet bereikbaar | Der Ton dieses PCs ist nicht erreichbar | Le son de ce PC est inaccessible | No se puede acceder al sonido de este PC | Δεν υπάρχει πρόσβαση στον ήχο του υπολογιστή
+The player is gone | De muziekspeler is weg | Der Player ist weg | Le lecteur a disparu | El reproductor ya no está | Το πρόγραμμα μουσικής έκλεισε
+Controller disconnected | Controller losgekoppeld | Controller getrennt | Manette déconnectée | Mando desconectado | Το χειριστήριο αποσυνδέθηκε
+Your controller is nearly empty | Je controller is bijna leeg | Dein Controller ist fast leer | Votre manette est presque vide | Tu mando está casi sin batería | Το χειριστήριο έχει σχεδόν αδειάσει
+Keep playing | Verder spelen | Weiterspielen | Continuer à jouer | Seguir jugando | Συνέχισε
+Close the game | Game sluiten | Spiel schließen | Fermer le jeu | Cerrar el juego | Κλείσε το παιχνίδι
+Close the game? | Game sluiten? | Spiel schließen? | Fermer le jeu ? | ¿Cerrar el juego? | Να κλείσει το παιχνίδι;
+{}: what is not saved is lost | {}: wat niet is opgeslagen, ben je kwijt | {}: Nicht Gespeichertes geht verloren | {} : ce qui n'est pas sauvegardé sera perdu | {}: se pierde lo que no hayas guardado | {}: ό,τι δεν αποθηκεύτηκε θα χαθεί
+Back to the game | Terug naar de game | Zurück zum Spiel | Retour au jeu | Volver al juego | Πίσω στο παιχνίδι
+It gets a moment to save | Hij krijgt even om op te slaan | Es hat kurz Zeit zum Speichern | Il a un instant pour sauvegarder | Tiene un momento para guardar | Έχει λίγο χρόνο να αποθηκεύσει
+Closing | Sluiten | Wird geschlossen | Fermeture | Cerrando | Κλείνει
+Hold to force it to close | Vasthouden om geforceerd te sluiten | Halten, um es zu erzwingen | Maintenir pour forcer la fermeture | Mantén para forzar el cierre | Κράτα για αναγκαστικό κλείσιμο
+Record | Opnemen | Aufnehmen | Enregistrer | Grabar | Εγγραφή
+Stop  {n} | Stop  {n} | Stopp  {n} | Arrêter  {n} | Parar  {n} | Τέλος  {n}
+Microphone on | Microfoon aan | Mikrofon an | Micro activé | Micrófono sí | Μικρόφωνο ναι
+Microphone off | Microfoon uit | Mikrofon aus | Micro coupé | Micrófono no | Μικρόφωνο όχι
+Screenshot | Screenshot | Screenshot | Capture | Captura | Στιγμιότυπο
+Screenshot saved | Screenshot opgeslagen | Screenshot gespeichert | Capture enregistrée | Captura guardada | Το στιγμιότυπο αποθηκεύτηκε
+Recording saved | Opname opgeslagen | Aufnahme gespeichert | Enregistrement sauvegardé | Grabación guardada | Η εγγραφή αποθηκεύτηκε
+{} for {n} | {}, al {n} | {} seit {n} | {} depuis {n} | {} desde hace {n} | {} εδώ και {n}
+You have been playing for {w}. | Je speelt al {w}. | Du spielst seit {w}. | Vous jouez depuis {w}. | Llevas jugando {w}. | Παίζεις εδώ και {w}.
+{w} already. Time for a short break? | Al {w}. Tijd voor een korte pauze? | Schon {w}. Zeit für eine kurze Pause? | Déjà {w}. Une petite pause ? | Ya van {w}. ¿Un pequeño descanso? | Ήδη {w}. Ώρα για ένα διάλειμμα;
+1 minute | 1 minuut | 1 Minute | 1 minute | 1 minuto | 1 λεπτό
+{n} minutes | {n} minuten | {n} Minuten | {n} minutes | {n} minutos | {n} λεπτά
+1 hour | 1 uur | 1 Stunde | 1 heure | 1 hora | 1 ώρα
+{n} hours | {n} uur | {n} Stunden | {n} heures | {n} horas | {n} ώρες
+{w} and {w} | {w} en {w} | {w} und {w} | {w} et {w} | {w} y {w} | {w} και {w}
+
+# Friends
+Friends | Vrienden | Freunde | Amis | Amigos | Φίλοι
+Online | Online | Online | En ligne | En línea | Σε σύνδεση
+Away | Afwezig | Abwesend | Absent | Ausente | Λείπει
+Busy | Bezet | Beschäftigt | Occupé | Ocupado | Απασχολημένος
+Offline | Offline | Offline | Hors ligne | Desconectado | Εκτός σύνδεσης
+{n} online | {n} online | {n} online | {n} en ligne | {n} en línea | {n} συνδεδεμένοι
+{n} playing | {n} spelen | {n} spielen | {n} en jeu | {n} jugando | {n} παίζουν
+Playing now | Speelt nu | Spielt gerade | En train de jouer | Jugando ahora | Παίζει τώρα
+{} is playing | {} speelt dit | {} spielt gerade | {} y joue | {} está jugando | Παίζει: {}
+is playing | speelt dit | spielt gerade | y joue | está jugando | παίζει
+{n} friends playing | {n} vrienden spelen dit | {n} Freunde spielen | {n} amis y jouent | {n} amigos jugando | Παίζουν {n} φίλοι
+See who is playing | Zie wie er speelt | Sieh, wer spielt | Voir qui joue | Mira quién juega | Δες ποιος παίζει
+Bring your Steam friends here. | Haal je Steam-vrienden hierheen. | Hol deine Steam-Freunde hierher. | Retrouvez ici vos amis Steam. | Trae aquí a tus amigos de Steam. | Φέρε εδώ τους φίλους σου από το Steam.
+Nobody is online | Niemand is online | Niemand ist online | Personne en ligne | No hay nadie en línea | Κανείς συνδεδεμένος
+Player | Speler | Spieler | Joueur | Jugador | Παίκτης
+
+# Games
+Play | Spelen | Spielen | Jouer | Jugar | Παίξε
+Install | Installeren | Installieren | Installer | Instalar | Εγκατάσταση
+Trailer | Trailer | Trailer | Trailer | Tráiler | Τρέιλερ
+Add to favourites | Aan favorieten toevoegen | Zu Favoriten hinzufügen | Ajouter aux favoris | Añadir a favoritos | Στα αγαπημένα
+In your favourites | In je favorieten | In deinen Favoriten | Dans vos favoris | En tus favoritos | Στα αγαπημένα σου
+Last played | Laatst gespeeld | Zuletzt gespielt | Dernier joué | Último jugado | Πιο πρόσφατο
+Most played | Meest gespeeld | Meistgespielt | Le plus joué | Más jugado | Πιο παιγμένο
+New | Nieuw | Neu | Nouveau | Nuevo | Νέο
+1 game | 1 game | 1 Spiel | 1 jeu | 1 juego | 1 παιχνίδι
+{n} games | {n} games | {n} Spiele | {n} jeux | {n} juegos | {n} παιχνίδια
+{n}+ games | {n}+ games | {n}+ Spiele | {n}+ jeux | {n}+ juegos | {n}+ παιχνίδια
+game | game | Spiel | jeu | juego | παιχνίδι
+games | games | Spiele | jeux | juegos | παιχνίδια
+consoles | consoles | Konsolen | consoles | consolas | κονσόλες
+Game | Game | Spiel | Jeu | Juego | Παιχνίδι
+Games | Games | Spiele | Jeux | Juegos | Παιχνίδια
+{n} h | {n} u | {n} h | {n} h | {n} h | {n} ώ.
+{n} min | {n} min | {n} Min. | {n} min | {n} min | {n} λ.
+{n} h {n} | {n} u {n} | {n} h {n} | {n} h {n} | {n} h {n} | {n} ώ. {n}
+h | u | h | h | h | ώ
+m | m | m | m | m | λ
+played | gespeeld | gespielt | de jeu | jugados | παιχνιδιού
+{n} h played | {n} u gespeeld | {n} Std. gespielt | {n} h de jeu | {n} h jugadas | {n} ώ. παιχνιδιού
+Not played | Nog niet | Noch nicht | Pas encore | Todavía | Δεν παίχτηκε
+yet | gespeeld | gespielt | joué | sin jugar | ακόμα
+Not played yet | Nog niet gespeeld | Noch nicht gespielt | Pas encore joué | Todavía sin jugar | Δεν παίχτηκε ακόμα
+on Steam | op Steam | auf Steam | sur Steam | en Steam | στο Steam
+{n} on Steam | {n} op Steam | {n} auf Steam | {n} sur Steam | {n} en Steam | {n} στο Steam
+main story, {} | hoofdverhaal, {} | Hauptstory, {} | histoire principale, {} | historia, {} | κύρια ιστορία, {}
+Main story | Hoofdverhaal | Hauptstory | Histoire | Historia | Κύρια ιστορία
+Main + extras | Verhaal + extra's | Story + Extras | Histoire + extras | Historia + extras | Ιστορία + έξτρα
+from {} | van {} | von {} | par {} | de {} | από {}
+See the hours on | Bekijk de uren op | Spielzeit ansehen auf | Voir les durées sur | Mira las horas en | Δες τις ώρες στο
+Best prices | Beste prijzen | Beste Preise | Meilleurs prix | Mejores precios | Καλύτερες τιμές
+To play this | Om dit te spelen | Um das zu spielen | Pour y jouer | Para jugar | Για να παίξεις
+{n} missing | {n} ontbreekt | {n} fehlt | {n} manquant | Falta {n} | Λείπει {n}
+{n} to check | {n} te controleren | {n} zu prüfen | {n} à vérifier | {n} por revisar | {n} για έλεγχο
+Ready | Klaar | Bereit | Prêt | Listo | Έτοιμο
+Full controller support | Volledige controllerondersteuning | Volle Controller-Unterstützung | Manette entièrement prise en charge | Compatible con mando | Πλήρης υποστήριξη χειριστηρίου
+Partial controller support | Deels met controller | Teilweise mit Controller | Manette partiellement prise en charge | Compatible en parte con mando | Μερική υποστήριξη χειριστηρίου
+Coming soon | Binnenkort | Demnächst | Bientôt | Próximamente | Έρχεται σύντομα
+Your games will show up here | Hier verschijnen je games | Hier erscheinen deine Spiele | Vos jeux apparaîtront ici | Aquí aparecerán tus juegos | Εδώ θα εμφανιστούν τα παιχνίδια σου
+Install a game, or add one from the menu on the left. | Installeer een game, of voeg er een toe via het menu links. | Installiere ein Spiel oder füge links im Menü eins hinzu. | Installez un jeu, ou ajoutez-en un depuis le menu à gauche. | Instala un juego o añade uno desde el menú de la izquierda. | Εγκατέστησε ένα παιχνίδι ή πρόσθεσε ένα από το μενού αριστερά.
+Opening {} to install {} | {} opent om {} te installeren | {} öffnet sich, um {} zu installieren | Ouverture de {} pour installer {} | Abriendo {} para instalar {} | Ανοίγει το {} για εγκατάσταση του {}
+Show the Steam games you own | Toon de Steam-games die je hebt | Deine Steam-Spiele zeigen | Afficher vos jeux Steam | Mostrar tus juegos de Steam | Δείξε τα παιχνίδια σου στο Steam
+Steam needs a look | Kijk even naar Steam | Steam braucht einen Blick | Steam demande votre attention | Revisa Steam | Το Steam θέλει μια ματιά
+Still starting {} | {} start nog | {} startet noch | {} démarre encore | {} aún se está iniciando | Το {} ξεκινά ακόμα
+{} is still running | {} draait nog | {} läuft noch | {} tourne encore | {} sigue en marcha | Το {} τρέχει ακόμα
+Still waiting for {}. Its store may be updating it or asking something | Nog aan het wachten op {}. De winkel werkt het misschien bij of vraagt iets | Warte noch auf {}. Vielleicht wird es aktualisiert oder der Shop fragt etwas | Toujours en attente de {}. Sa boutique le met peut-être à jour ou pose une question | Aún esperando a {}. Puede que su tienda lo actualice o pregunte algo | Ακόμα περιμένουμε το {}. Ίσως ενημερώνεται ή κάτι ρωτά το κατάστημα
+Steam wants to know something before {} can start | Steam wil iets weten voordat {} kan starten | Steam fragt etwas, bevor {} starten kann | Steam pose une question avant de lancer {} | Steam pregunta algo antes de iniciar {} | Το Steam ρωτά κάτι πριν ξεκινήσει το {}
+{} closed right after it started | {} sloot meteen na het starten | {} hat sich gleich nach dem Start beendet | {} s'est fermé juste après son lancement | {} se cerró nada más empezar | Το {} έκλεισε μόλις ξεκίνησε
+{} did not start | {} startte niet | {} ist nicht gestartet | {} n'a pas démarré | {} no se inició | Το {} δεν ξεκίνησε
+Started {}. onlauncher can't tell when it closes, so it stays open | {} is gestart. onlauncher kan niet zien wanneer het sluit en blijft dus open | {} gestartet. onlauncher merkt nicht, wann es endet, und bleibt offen | {} est lancé. onlauncher ne peut pas savoir quand il se ferme et reste ouvert | {} iniciado. onlauncher no sabe cuándo se cierra y sigue abierto | Το {} ξεκίνησε. Το onlauncher δεν ξέρει πότε κλείνει και μένει ανοιχτό
+The game could not be started | De game kon niet starten | Das Spiel konnte nicht gestartet werden | Le jeu n'a pas pu être lancé | No se pudo iniciar el juego | Το παιχνίδι δεν ξεκίνησε
+Press again to quit | Druk nog eens om af te sluiten | Zum Beenden noch einmal drücken | Appuyez encore pour quitter | Pulsa otra vez para salir | Πάτα ξανά για έξοδο
+Opened in your browser | Geopend in je browser | In deinem Browser geöffnet | Ouvert dans votre navigateur | Abierto en tu navegador | Άνοιξε στον browser σου
+Couldn't save your settings: {} | Je instellingen konden niet worden opgeslagen: {} | Deine Einstellungen konnten nicht gespeichert werden: {} | Impossible d'enregistrer vos réglages : {} | No se pudieron guardar tus ajustes: {} | Οι ρυθμίσεις δεν αποθηκεύτηκαν: {}
+Something went wrong. Try again. | Er ging iets mis. Probeer het opnieuw. | Etwas ist schiefgegangen. Versuch es noch einmal. | Un problème est survenu. Réessayez. | Algo salió mal. Inténtalo de nuevo. | Κάτι πήγε στραβά. Δοκίμασε ξανά.
+Something went wrong. | Er ging iets mis. | Etwas ist schiefgegangen. | Un problème est survenu. | Algo salió mal. | Κάτι πήγε στραβά.
+No trailer found for this game | Geen trailer gevonden voor deze game | Kein Trailer für dieses Spiel gefunden | Aucune bande-annonce pour ce jeu | No hay tráiler de este juego | Δεν βρέθηκε τρέιλερ για αυτό το παιχνίδι
+The trailer can't be played: {} | De trailer kan niet worden afgespeeld: {} | Der Trailer lässt sich nicht abspielen: {} | Impossible de lire la bande-annonce : {} | No se puede reproducir el tráiler: {} | Το τρέιλερ δεν παίζει: {}
+This trailer can't be played here | Deze trailer kan hier niet worden afgespeeld | Dieser Trailer lässt sich hier nicht abspielen | Cette bande-annonce ne peut pas être lue ici | Este tráiler no se puede ver aquí | Αυτό το τρέιλερ δεν παίζει εδώ
+Loading the trailer… | Trailer laden… | Trailer wird geladen… | Chargement de la bande-annonce… | Cargando el tráiler… | Φόρτωση τρέιλερ…
+Open in browser | Openen in browser | Im Browser öffnen | Ouvrir dans le navigateur | Abrir en el navegador | Άνοιγμα στον browser
+
+# Shelves, collections and options of a game
+Choose a game first | Kies eerst een game | Wähle erst ein Spiel | Choisissez d'abord un jeu | Elige primero un juego | Διάλεξε πρώτα παιχνίδι
+No shelf | Geen plank | Kein Regal | Aucune étagère | Sin estante | Χωρίς ράφι
+On no shelf | Op geen plank | In keinem Regal | Sur aucune étagère | En ningún estante | Σε κανένα ράφι
+Backlog | Nog te spelen | Noch zu spielen | À jouer | Pendientes | Για μετά
+Playing | Bezig | Dabei | En cours | Jugando | Παίζω τώρα
+Finished | Uitgespeeld | Durchgespielt | Terminés | Terminados | Τελειωμένα
+New collection | Nieuwe collectie | Neue Sammlung | Nouvelle collection | Nueva colección | Νέα συλλογή
+Hide | Verbergen | Verstecken | Masquer | Ocultar | Απόκρυψη
+Show it again | Weer tonen | Wieder zeigen | Afficher à nouveau | Volver a mostrar | Εμφάνιση ξανά
+Choose several | Meerdere kiezen | Mehrere auswählen | En choisir plusieurs | Elegir varios | Επιλογή πολλών
+More about this game | Meer over deze game | Mehr zu diesem Spiel | Plus sur ce jeu | Más sobre este juego | Περισσότερα για το παιχνίδι
+Play from {w} | Spelen via {w} | Über {w} spielen | Jouer via {w} | Jugar desde {w} | Παίξε από: {w}
+Play from {} | Spelen via {} | Über {} spielen | Jouer via {} | Jugar desde {} | Παίξε από: {}
+Show them as separate games | Als losse games tonen | Als einzelne Spiele zeigen | Les afficher séparément | Mostrar como juegos separados | Εμφάνιση ως ξεχωριστά παιχνίδια
+Rename | Naam wijzigen | Umbenennen | Renommer | Cambiar nombre | Μετονομασία
+Open its folder | Map openen | Ordner öffnen | Ouvrir son dossier | Abrir su carpeta | Άνοιγμα φακέλου
+Take back your own cover | Eigen omslag weghalen | Eigenes Cover entfernen | Retirer votre jaquette | Quitar tu carátula | Αφαίρεση δικού σου εξωφύλλου
+Take back your own background | Eigen achtergrond weghalen | Eigenen Hintergrund entfernen | Retirer votre fond | Quitar tu fondo | Αφαίρεση δικού σου φόντου
+Take back your own logo | Eigen logo weghalen | Eigenes Logo entfernen | Retirer votre logo | Quitar tu logo | Αφαίρεση δικού σου λογότυπου
+Uninstall with {} | Verwijderen met {} | Mit {} deinstallieren | Désinstaller avec {} | Desinstalar con {} | Απεγκατάσταση με {}
+{} opens. Remove it there | {} opent. Verwijder het daar | {} öffnet sich. Entferne es dort | {} s'ouvre. Désinstallez-le là | Se abre {}. Quítalo allí | Ανοίγει το {}. Αφαίρεσέ το εκεί
+Choose the games | Games kiezen | Spiele auswählen | Choisir les jeux | Elegir los juegos | Διάλεξε τα παιχνίδια
+Let it fill itself | Vanzelf laten vullen | Von selbst füllen lassen | La remplir automatiquement | Que se llene sola | Να γεμίζει μόνη της
+Change what it is filled with | Wijzigen waarmee hij vult | Ändern, womit sie sich füllt | Changer ce qui la remplit | Cambiar con qué se llena | Άλλαξε με τι γεμίζει
+Move forward | Naar voren | Nach vorne | Avancer | Mover adelante | Πιο μπροστά
+Move back | Naar achteren | Nach hinten | Reculer | Mover atrás | Πιο πίσω
+Delete the collection | Collectie verwijderen | Sammlung löschen | Supprimer la collection | Borrar la colección | Διαγραφή συλλογής
+My collection | Mijn collectie | Meine Sammlung | Ma collection | Mi colección | Η συλλογή μου
+Added to {} | Toegevoegd aan {} | Zu {} hinzugefügt | Ajouté à {} | Añadido a {} | Προστέθηκε στο {}
+Hidden. Find it again with Filter in All games | Verborgen. Je vindt het terug met Filter in Alle games | Versteckt. Mit Filter in Alle Spiele findest du es wieder | Masqué. Retrouvez-le avec Filtre dans Tous les jeux | Oculto. Encuéntralo con Filtro en Todos los juegos | Κρύφτηκε. Βρες το με το Φίλτρο στο Όλα τα παιχνίδια
+Name of the collection | Naam van de collectie | Name der Sammlung | Nom de la collection | Nombre de la colección | Όνομα συλλογής
+Another collection has that name | Een andere collectie heet al zo | So heißt schon eine andere Sammlung | Une autre collection porte ce nom | Otra colección ya se llama así | Υπάρχει ήδη συλλογή με αυτό το όνομα
+Name of the game | Naam van de game | Name des Spiels | Nom du jeu | Nombre del juego | Όνομα παιχνιδιού
+{} is deleted | {} is verwijderd | {} ist gelöscht | {} est supprimée | {} se ha borrado | Το {} διαγράφηκε
+Undo | Ongedaan maken | Rückgängig | Annuler | Deshacer | Αναίρεση
+
+# All games and its filter
+All | Alle | Alle | Tous | Todos | Όλα
+Installed | Geïnstalleerd | Installiert | Installés | Instalados | Εγκατεστημένα
+Not installed | Niet geïnstalleerd | Nicht installiert | Non installés | Sin instalar | Μη εγκατεστημένα
+Collections | Collecties | Sammlungen | Collections | Colecciones | Συλλογές
+Favourites | Favorieten | Favoriten | Favoris | Favoritos | Αγαπημένα
+Filter | Filter | Filter | Filtre | Filtro | Φίλτρο
+Chosen | Gekozen | Ausgewählt | Choisi | Elegido | Επιλεγμένο
+Genre | Genre | Genre | Genre | Género | Είδος
+Length up to | Speelduur tot | Spieldauer bis | Durée jusqu'à | Duración hasta | Διάρκεια έως
+With controller | Met controller | Mit Controller | À la manette | Con mando | Με χειριστήριο
+Play together | Samen spelen | Zusammen spielen | Jouer ensemble | Jugar juntos | Παιχνίδι με παρέα
+Never played | Nooit gespeeld | Nie gespielt | Jamais joué | Sin jugar | Δεν παίχτηκε ποτέ
+Drive | Schijf | Laufwerk | Disque | Disco | Δίσκος
+Main drive | Hoofdschijf | Hauptlaufwerk | Disque principal | Disco principal | Κύριος δίσκος
+Network | Netwerk | Netzwerk | Réseau | Red | Δίκτυο
+Console | Console | Konsole | Console | Consola | Κονσόλα
+Unknown console | Onbekende console | Unbekannte Konsole | Console inconnue | Consola desconocida | Άγνωστη κονσόλα
+Hidden games | Verborgen games | Versteckte Spiele | Jeux masqués | Juegos ocultos | Κρυφά παιχνίδια
+Sort by | Sorteren op | Sortieren nach | Trier par | Ordenar por | Ταξινόμηση
+Keep | Bewaren | Behalten | Garder | Guardar | Κράτησέ το
+Save as a collection | Als collectie bewaren | Als Sammlung speichern | Enregistrer comme collection | Guardar como colección | Αποθήκευση ως συλλογή
+Clear | Wissen | Leeren | Effacer | Borrar | Καθαρισμός
+Clear the filters | Filters wissen | Filter löschen | Effacer les filtres | Quitar los filtros | Καθαρισμός φίλτρων
+Any | Alles | Alle | Tous | Cualquiera | Όλα
+any | alles | alle | toutes | cualquiera | όλα
+{w} + {n} | {w} + {n} | {w} + {n} | {w} + {n} | {w} + {n} | {w} + {n}
+Same screen | Zelfde scherm | Am selben Bildschirm | Même écran | Misma pantalla | Ίδια οθόνη
+With friends | Met vrienden | Mit Freunden | Avec des amis | Con amigos | Με φίλους
+Co-op | Co-op | Koop | Coop | Cooperativo | Co-op
+{w}, reversed | {w}, omgekeerd | {w}, umgekehrt | {w}, inversé | {w}, al revés | {w}, ανάποδα
+Reversed | Omgekeerd | Umgekehrt | Inversé | Al revés | Ανάποδα
+No game fits | Geen game past | Kein Spiel passt | Aucun jeu ne convient | Ningún juego encaja | Κανένα δεν ταιριάζει
+{w} of games, {w} free | {w} aan games, {w} vrij | {w} Spiele, {w} frei | {w} de jeux, {w} libres | {w} de juegos, {w} libres | {w} παιχνίδια, {w} ελεύθερα
+Up to {n} h | Tot {n} u | Bis {n} Std. | Jusqu'à {n} h | Hasta {n} h | Έως {n} ώ.
+For you | Voor jou | Für dich | Pour vous | Para ti | Για σένα
+Name | Naam | Name | Nom | Nombre | Όνομα
+Your rating | Jouw score | Deine Wertung | Votre note | Tu nota | Η βαθμολογία σου
+Length | Speelduur | Spieldauer | Durée | Duración | Διάρκεια
+Release | Uitgave | Erscheinen | Sortie | Lanzamiento | Κυκλοφορία
+Added | Toegevoegd | Hinzugefügt | Ajout | Añadido | Προσθήκη
+Almost finished | Bijna uit | Fast durch | Presque fini | Casi terminado | Σχεδόν τελειωμένο
+{n} of unknown length | {n} met onbekende speelduur | {n} mit unbekannter Dauer | {n} de durée inconnue | {n} de duración desconocida | {n} άγνωστης διάρκειας
+Looking for your games | Je games worden gezocht | Deine Spiele werden gesucht | Recherche de vos jeux | Buscando tus juegos | Ψάχνουμε τα παιχνίδια σου
+Add your first game | Voeg je eerste game toe | Füge dein erstes Spiel hinzu | Ajoutez votre premier jeu | Añade tu primer juego | Πρόσθεσε το πρώτο σου παιχνίδι
+Add games | Games toevoegen | Spiele hinzufügen | Ajouter des jeux | Añadir juegos | Πρόσθεσε παιχνίδια
+No game called {} | Geen game met de naam {} | Kein Spiel namens {} | Aucun jeu nommé {} | Ningún juego llamado {} | Κανένα παιχνίδι με όνομα {}
+Nothing here yet | Hier is nog niets | Hier ist noch nichts | Rien ici pour l'instant | Aquí no hay nada todavía | Τίποτα εδώ ακόμα
+Under 1 MB | Minder dan 1 MB | Unter 1 MB | Moins de 1 Mo | Menos de 1 MB | Κάτω από 1 MB
+Action | Actie | Action | Action | Acción | Δράση
+Adventure | Avontuur | Abenteuer | Aventure | Aventura | Περιπέτεια
+Strategy | Strategie | Strategie | Stratégie | Estrategia | Στρατηγική
+Casual | Casual | Gelegenheit | Occasionnel | Casual | Χαλαρά
+Racing | Racen | Rennspiel | Course | Carreras | Αγώνες
+Sports | Sport | Sport | Sport | Deportes | Σπορ
+Simulation | Simulatie | Simulation | Simulation | Simulación | Προσομοίωση
+Free To Play | Gratis te spelen | Kostenlos spielbar | Gratuit | Gratuito | Δωρεάν
+Massively Multiplayer | Massive multiplayer | Massen-Mehrspieler | Massivement multijoueur | Multijugador masivo | Μαζικό multiplayer
+Early Access | Early access | Early Access | Accès anticipé | Acceso anticipado | Πρώιμη πρόσβαση
+{w}, {w} | {w}, {w} | {w}, {w} | {w}, {w} | {w}, {w} | {w}, {w}
+{w}, {w}, {w} | {w}, {w}, {w} | {w}, {w}, {w} | {w}, {w}, {w} | {w}, {w}, {w} | {w}, {w}, {w}
+
+# Picking a game
+Pick a game | Kies een game | Spiel aussuchen | Choisir un jeu | Elegir un juego | Διάλεξε παιχνίδι
+I have | Ik heb | Ich habe | J'ai | Tengo | Έχω
+to play | om te spelen, | zum Spielen, | pour jouer, | para jugar, | να παίξω
+and want | en wil | und will | et je veux | y quiero | και θέλω
+half an hour | een halfuur | eine halbe Stunde | une demi-heure | media hora | μισή ώρα
+an hour | een uur | eine Stunde | une heure | una hora | μία ώρα
+an evening | een avond | einen Abend | une soirée | una tarde | ένα βράδυ
+all weekend | een heel weekend | das ganze Wochenende | tout le week-end | todo el finde | όλο το Σαββατοκύριακο
+Half an hour | Een halfuur | Eine halbe Stunde | Une demi-heure | Media hora | Μισή ώρα
+An hour | Een uur | Eine Stunde | Une heure | Una hora | Μία ώρα
+An evening | Een avond | Einen Abend | Une soirée | Una tarde | Ένα βράδυ
+All weekend | Een heel weekend | Das ganze Wochenende | Tout le week-end | Todo el finde | Όλο το Σαββατοκύριακο
+alone | alleen | allein | en solo | sin compañía | χωρίς παρέα
+with friends | met vrienden | mit Freunden | avec des amis | con amigos | με φίλους
+on the couch | op de bank | auf dem Sofa | sur le canapé | en el sofá | στον καναπέ
+something new | iets nieuws | etwas Neues | du nouveau | algo nuevo | κάτι νέο
+to go on | verdergaan | weiterspielen | continuer | continuar | να συνεχίσω
+an old favourite | een oude favoriet | einen alten Favoriten | un vieux favori | un viejo favorito | κάτι παλιό και αγαπημένο
+anything | maakt niet uit | irgendwas | n'importe quoi | lo que sea | οτιδήποτε
+nothing fits | niets past | nichts passt | rien ne convient | nada encaja | τίποτα δεν ταιριάζει
+only one fits | er past er maar één | nur eins passt | un seul convient | solo encaja uno | ταιριάζει μόνο ένα
+out of {n} | uit {n} | aus {n} | parmi {n} | de {n} | από {n}
+Another one | Een andere | Ein anderes | Un autre | Otro | Κάποιο άλλο
+Or one of these | Of een van deze | Oder eins von diesen | Ou l'un de ceux-ci | O uno de estos | Ή ένα από αυτά
+Added {w} | {w} toegevoegd | Hinzugefügt: {w} | Ajouté {w} | Añadido {w} | Προστέθηκε {w}
+Less than an hour left | Nog minder dan een uur | Noch weniger als eine Stunde | Moins d'une heure restante | Queda menos de una hora | Μένει λιγότερο από μία ώρα
+About {n} h left | Nog ongeveer {n} u | Noch etwa {n} Std. | Encore {n} h environ | Quedan unas {n} h | Μένουν περίπου {n} ώ.
+Last played {w} | Laatst gespeeld: {w} | Zuletzt gespielt: {w} | Dernière partie : {w} | Última partida: {w} | Τελευταία φορά: {w}
+Done in {n} min | Uit in {n} min | In {n} Min. durch | Fini en {n} min | Se acaba en {n} min | Τελειώνει σε {n} λ.
+Done in {n} h | Uit in {n} u | In {n} Std. durch | Fini en {n} h | Se acaba en {n} h | Τελειώνει σε {n} ώ.
+You usually play {n} min | Je speelt meestal {n} min | Du spielst meist {n} Min. | Vous jouez souvent {n} min | Sueles jugar {n} min | Συνήθως παίζεις {n} λ.
+You never started it. | Je bent er nooit aan begonnen. | Du hast es nie angefangen. | Vous ne l'avez jamais commencé. | Nunca lo empezaste. | Δεν το ξεκίνησες ποτέ.
+You were nearly done: less than an hour left. | Je had het bijna uit: nog geen uur te gaan. | Du warst fast durch: weniger als eine Stunde fehlt. | Vous aviez presque fini : moins d'une heure. | Casi lo tenías: queda menos de una hora. | Κόντευες να το τελειώσεις: μένει λιγότερο από μία ώρα.
+You were nearly done: about {n} h left. | Je had het bijna uit: nog ongeveer {n} u. | Du warst fast durch: etwa {n} Std. fehlen. | Vous aviez presque fini : encore {n} h environ. | Casi lo tenías: quedan unas {n} h. | Κόντευες να το τελειώσεις: μένουν περίπου {n} ώ.
+You played it {w}. | Je speelde het {w}. | Du hast es {w} gespielt. | Vous y avez joué {w}. | Jugaste {w}. | Το έπαιξες {w}.
+The story takes less than an hour. | Het verhaal duurt nog geen uur. | Die Story dauert keine Stunde. | L'histoire dure moins d'une heure. | La historia dura menos de una hora. | Η ιστορία κρατά λιγότερο από μία ώρα.
+The story takes about {n} h. | Het verhaal duurt ongeveer {n} u. | Die Story dauert etwa {n} Std. | L'histoire dure environ {n} h. | La historia dura unas {n} h. | Η ιστορία κρατά περίπου {n} ώ.
+
+# Days
+today | vandaag | heute | aujourd'hui | hoy | σήμερα
+yesterday | gisteren | gestern | hier | ayer | χθες
+Today | Vandaag | Heute | Aujourd'hui | Hoy | Σήμερα
+Yesterday | Gisteren | Gestern | Hier | Ayer | Χθες
+just now | net | gerade eben | à l'instant | ahora mismo | μόλις τώρα
+{n} minutes ago | {n} minuten geleden | vor {n} Minuten | il y a {n} minutes | hace {n} minutos | πριν από {n} λεπτά
+1 hour ago | 1 uur geleden | vor 1 Stunde | il y a 1 heure | hace 1 hora | πριν από 1 ώρα
+{n} hours ago | {n} uur geleden | vor {n} Stunden | il y a {n} heures | hace {n} horas | πριν από {n} ώρες
+1 day ago | 1 dag geleden | vor 1 Tag | il y a 1 jour | hace 1 día | πριν από 1 μέρα
+{n} days ago | {n} dagen geleden | vor {n} Tagen | il y a {n} jours | hace {n} días | πριν από {n} μέρες
+{n} weeks ago | {n} weken geleden | vor {n} Wochen | il y a {n} semaines | hace {n} semanas | πριν από {n} εβδομάδες
+{n} months ago | {n} maanden geleden | vor {n} Monaten | il y a {n} mois | hace {n} meses | πριν από {n} μήνες
+a year ago | een jaar geleden | vor einem Jahr | il y a un an | hace un año | πριν από έναν χρόνο
+{n} years ago | {n} jaar geleden | vor {n} Jahren | il y a {n} ans | hace {n} años | πριν από {n} χρόνια
+Mon | ma | Mo | lun | lun | Δευ
+Tue | di | Di | mar | mar | Τρί
+Wed | wo | Mi | mer | mié | Τετ
+Thu | do | Do | jeu | jue | Πέμ
+Fri | vr | Fr | ven | vie | Παρ
+Sat | za | Sa | sam | sáb | Σάβ
+Sun | zo | So | dim | dom | Κυρ
+January | Januari | Januar | Janvier | Enero | Ιανουάριος
+February | Februari | Februar | Février | Febrero | Φεβρουάριος
+March | Maart | März | Mars | Marzo | Μάρτιος
+April | April | April | Avril | Abril | Απρίλιος
+May | Mei | Mai | Mai | Mayo | Μάιος
+June | Juni | Juni | Juin | Junio | Ιούνιος
+July | Juli | Juli | Juillet | Julio | Ιούλιος
+August | Augustus | August | Août | Agosto | Αύγουστος
+September | September | September | Septembre | Septiembre | Σεπτέμβριος
+October | Oktober | Oktober | Octobre | Octubre | Οκτώβριος
+November | November | November | Novembre | Noviembre | Νοέμβριος
+December | December | Dezember | Décembre | Diciembre | Δεκέμβριος
+Jan | jan | Jan. | janv. | ene | Ιαν
+Feb | feb | Feb. | févr. | feb | Φεβ
+Mar | mrt | März | mars | mar | Μαρ
+Apr | apr | Apr. | avr. | abr | Απρ
+Jun | jun | Juni | juin | jun | Ιουν
+Jul | jul | Juli | juil. | jul | Ιουλ
+Aug | aug | Aug. | août | ago | Αυγ
+Sep | sep | Sept. | sept. | sep | Σεπ
+Oct | okt | Okt. | oct. | oct | Οκτ
+Nov | nov | Nov. | nov. | nov | Νοε
+Dec | dec | Dez. | déc. | dic | Δεκ
+{n} January | {n} januari | {n}. Januar | {n} janvier | {n} de enero | {n} Ιανουαρίου
+{n} February | {n} februari | {n}. Februar | {n} février | {n} de febrero | {n} Φεβρουαρίου
+{n} March | {n} maart | {n}. März | {n} mars | {n} de marzo | {n} Μαρτίου
+{n} April | {n} april | {n}. April | {n} avril | {n} de abril | {n} Απριλίου
+{n} May | {n} mei | {n}. Mai | {n} mai | {n} de mayo | {n} Μαΐου
+{n} June | {n} juni | {n}. Juni | {n} juin | {n} de junio | {n} Ιουνίου
+{n} July | {n} juli | {n}. Juli | {n} juillet | {n} de julio | {n} Ιουλίου
+{n} August | {n} augustus | {n}. August | {n} août | {n} de agosto | {n} Αυγούστου
+{n} September | {n} september | {n}. September | {n} septembre | {n} de septiembre | {n} Σεπτεμβρίου
+{n} October | {n} oktober | {n}. Oktober | {n} octobre | {n} de octubre | {n} Οκτωβρίου
+{n} November | {n} november | {n}. November | {n} novembre | {n} de noviembre | {n} Νοεμβρίου
+{n} December | {n} december | {n}. Dezember | {n} décembre | {n} de diciembre | {n} Δεκεμβρίου
+{n} Jan | {n} jan | {n}. Jan. | {n} janv. | {n} ene | {n} Ιαν
+{n} Feb | {n} feb | {n}. Feb. | {n} févr. | {n} feb | {n} Φεβ
+{n} Mar | {n} mrt | {n}. März | {n} mars | {n} mar | {n} Μαρ
+{n} Apr | {n} apr | {n}. Apr. | {n} avr. | {n} abr | {n} Απρ
+{n} Jun | {n} jun | {n}. Juni | {n} juin | {n} jun | {n} Ιουν
+{n} Jul | {n} jul | {n}. Juli | {n} juil. | {n} jul | {n} Ιουλ
+{n} Aug | {n} aug | {n}. Aug. | {n} août | {n} ago | {n} Αυγ
+{n} Sep | {n} sep | {n}. Sept. | {n} sept. | {n} sep | {n} Σεπ
+{n} Oct | {n} okt | {n}. Okt. | {n} oct. | {n} oct | {n} Οκτ
+{n} Nov | {n} nov | {n}. Nov. | {n} nov. | {n} nov | {n} Νοε
+{n} Dec | {n} dec | {n}. Dez. | {n} déc. | {n} dic | {n} Δεκ
+
+# You
+Week | Week | Woche | Semaine | Semana | Εβδομάδα
+Month | Maand | Monat | Mois | Mes | Μήνας
+Year | Jaar | Jahr | Année | Año | Έτος
+{} is not in your library any more | {} staat niet meer in je bibliotheek | {} ist nicht mehr in deiner Bibliothek | {} n'est plus dans votre bibliothèque | {} ya no está en tu biblioteca | Το {} δεν είναι πια στη βιβλιοθήκη σου
+Played today | Vandaag gespeeld | Heute gespielt | Joué aujourd'hui | Jugado hoy | Παίχτηκε σήμερα
+Earlier | Eerder | Früher | Avant | Antes | Παλιότερα
+You are not playing anything yet | Je bent nog nergens mee bezig | Du spielst noch nichts | Vous ne jouez encore à rien | Aún no estás jugando a nada | Δεν παίζεις τίποτα ακόμα
+Your backlog is empty | Er ligt niets te wachten | Es wartet nichts auf dich | Rien ne vous attend | No tienes nada pendiente | Δεν έχεις τίποτα για μετά
+Nothing finished yet | Nog niets uitgespeeld | Noch nichts durchgespielt | Rien de terminé pour l'instant | Aún no has terminado nada | Τίποτα τελειωμένο ακόμα
+Since today | Sinds vandaag | Seit heute | Depuis aujourd'hui | Desde hoy | Από σήμερα
+Since {w} | Sinds {w} | Seit {w} | Depuis le {w} | Desde el {w} | Από {w}
+This week | Deze week | Diese Woche | Cette semaine | Esta semana | Αυτή την εβδομάδα
+so far | tot nu toe | bisher | jusqu'ici | hasta ahora | ως τώρα
+longest session | langste sessie | längste Sitzung | plus longue session | sesión más larga | μεγαλύτερη συνεδρία
+1 day | 1 dag | 1 Tag | 1 jour | 1 día | 1 μέρα
+{n} days | {n} dagen | {n} Tage | {n} jours | {n} días | {n} μέρες
+on Steam before this | daarvoor op Steam | davor auf Steam | sur Steam avant cela | antes en Steam | στο Steam πριν από αυτό
+as last week | als vorige week | wie letzte Woche | que la semaine dernière | que la semana pasada | όσο την περασμένη εβδομάδα
+as in {w} | als in {w} | wie im {w} | qu'en {w} | que en {w} | όσο και πριν ({w})
+as in {n} | als in {n} | wie {n} | qu'en {n} | que en {n} | όσο το {n}
+About as much | Ongeveer evenveel | Etwa so viel | À peu près autant | Más o menos lo mismo | Περίπου το ίδιο
+{n} h more | {n} u meer | {n} Std. mehr | {n} h de plus | {n} h más | {n} ώ. περισσότερες
+{n} h less | {n} u minder | {n} Std. weniger | {n} h de moins | {n} h menos | {n} ώ. λιγότερες
+than last week | dan vorige week | als letzte Woche | que la semaine dernière | que la semana pasada | από την περασμένη εβδομάδα
+than {w} | dan in {w} | als im {w} | qu'en {w} | que en {w} | από πριν ({w})
+than {n} | dan in {n} | als {n} | qu'en {n} | que en {n} | από το {n}
+Play something and it shows up here | Speel iets en het verschijnt hier | Spiel etwas, dann erscheint es hier | Jouez, et cela apparaîtra ici | Juega a algo y aparecerá aquí | Παίξε κάτι και θα φανεί εδώ
+Other games | Andere games | Andere Spiele | Autres jeux | Otros juegos | Άλλα παιχνίδια
+
+# Achievements, rating and notes
+Achievements | Prestaties | Erfolge | Succès | Logros | Επιτεύγματα
+See what you\nunlocked | Zie wat je hebt\nvrijgespeeld | Sieh, was du\nfreigeschaltet hast | Voyez ce que vous\navez débloqué | Mira lo que has\ndesbloqueado | Δες τι έχεις\nξεκλειδώσει
+Needs your free Steam key. | Heeft je gratis Steam-sleutel nodig. | Braucht deinen kostenlosen Steam-Schlüssel. | Demande votre clé Steam gratuite. | Necesita tu clave gratuita de Steam. | Θέλει το δωρεάν κλειδί σου για το Steam.
+Check your\nSteam key | Controleer je\nSteam-sleutel | Prüfe deinen\nSteam-Schlüssel | Vérifiez votre\nclé Steam | Revisa tu\nclave de Steam | Έλεγξε το κλειδί\nτου Steam
+Open settings | Instellingen openen | Einstellungen öffnen | Ouvrir les réglages | Abrir ajustes | Άνοιγμα ρυθμίσεων
+Your Steam game\ndetails are private | Je gamedetails op\nSteam zijn privé | Deine Steam-Spieldetails\nsind privat | Vos détails de jeu\nSteam sont privés | Tus datos de juego en\nSteam son privados | Τα στοιχεία σου στο\nSteam είναι ιδιωτικά
+In Steam, open your profile, then Edit Profile and Privacy Settings, and set Game details to Public. | Open in Steam je profiel, dan Profiel bewerken en Privacy-instellingen, en zet Speldetails op Openbaar. | Öffne in Steam dein Profil, dann Profil bearbeiten und Privatsphäre, und stelle Spieldetails auf Öffentlich. | Dans Steam, ouvrez votre profil, puis Modifier le profil et Confidentialité, et rendez publics les détails du jeu. | En Steam, abre tu perfil, luego Editar perfil y Privacidad, y pon los detalles de los juegos en Público. | Στο Steam άνοιξε το προφίλ σου, μετά Επεξεργασία προφίλ και Απόρρητο, και κάνε δημόσια τα στοιχεία παιχνιδιών.
+Could not\nload them | Laden is\nniet gelukt | Laden hat nicht\ngeklappt | Chargement\nimpossible | No se pudieron\ncargar | Η φόρτωση\nδεν πέτυχε
+Try again | Opnieuw | Noch einmal | Réessayer | Reintentar | Ξανά
+{n} have it | {n} heeft het | {n} haben es | {n} l'ont | Lo tiene el {n} | Το έχει το {n}
+Latest | Nieuwste | Neuester | Dernier | Último | Πιο πρόσφατο
+Rarest | Zeldzaamste | Seltenster | Plus rare | Más raro | Πιο σπάνιο
+Secret | Geheim | Geheim | Secret | Secreto | Κρυφό
+of {n} | van {n} | von {n} | sur {n} | de {n} | από {n}
+All {n} | Alle {n} | Alle {n} | Tous les {n} | Los {n} | Και τα {n}
+% of players who have it | % van de spelers heeft het | % der Spieler haben es | % des joueurs l'ont | % de jugadores que lo tienen | % των παικτών που το έχουν
+Locked | Nog niet behaald | Gesperrt | Verrouillé | Bloqueado | Κλειδωμένο
+Hidden | Verborgen | Versteckt | Caché | Oculto | Κρυφό
+Not rated yet | Nog geen score | Noch keine Wertung | Pas encore noté | Sin nota todavía | Χωρίς βαθμό ακόμα
+Rate it | Geef een score | Bewerten | Noter | Poner nota | Βαθμολόγησε
+Add a note | Notitie toevoegen | Notiz hinzufügen | Ajouter une note | Añadir una nota | Πρόσθεσε σημείωση
+Your note | Jouw notitie | Deine Notiz | Votre note perso | Tu apunte | Η σημείωσή σου
+Played | Gespeeld | Gespielt | Parties | Jugado | Παίχτηκε
+Not played since {w} | Niet gespeeld sinds {w} | Nicht gespielt seit {w} | Pas joué depuis : {w} | Sin jugar desde: {w} | Δεν παίχτηκε από {w}
+{w} in 1 session | {w} in 1 sessie | {w} in 1 Sitzung | {w} en 1 session | {w} en 1 sesión | {w} σε 1 συνεδρία
+{w} in {n} sessions | {w} in {n} sessies | {w} in {n} Sitzungen | {w} en {n} sessions | {w} en {n} sesiones | {w} σε {n} συνεδρίες
+
+# Prices
+Free | Gratis | Kostenlos | Gratuit | Gratis | Δωρεάν
+Looking for deals | Aanbiedingen zoeken | Suche nach Angeboten | Recherche de promos | Buscando ofertas | Ψάχνουμε προσφορές
+Can't reach the stores | De winkels zijn niet bereikbaar | Die Shops sind nicht erreichbar | Boutiques injoignables | No se puede acceder a las tiendas | Δεν υπάρχει σύνδεση με τα καταστήματα
+No deals right now | Nu geen aanbiedingen | Gerade keine Angebote | Aucune promo pour l'instant | Ahora no hay ofertas | Καμία προσφορά τώρα
+New ones turn up every day. | Elke dag komen er nieuwe bij. | Jeden Tag kommen neue dazu. | De nouvelles arrivent chaque jour. | Cada día salen nuevas. | Κάθε μέρα βγαίνουν νέες.
+See prices | Prijzen bekijken | Preise ansehen | Voir les prix | Ver precios | Δες τιμές
+{n} on {} | {n} op {} | {n} auf {} | {n} sur {} | {n} en {} | {n} στο {}
+On {} | Op {} | Auf {} | Sur {} | En {} | Στο {}
+{}, US price | {}, Amerikaanse prijs | {}, US-Preis | {}, prix américain | {}, precio de EE. UU. | {}, τιμή ΗΠΑ
+US price | Amerikaanse prijs | US-Preis | Prix américain | Precio de EE. UU. | Τιμή ΗΠΑ
+{n} in the US | {n} in de VS | {n} in den USA | {n} aux États-Unis | {n} en EE. UU. | {n} στις ΗΠΑ
+until {w} | tot {w} | bis {w} | jusqu'au {w} | hasta el {w} | ως {w}
+In a bundle | In een bundel | In einem Bundle | Dans un pack | En un pack | Σε πακέτο
+In a bundle, until {w} | In een bundel, tot {w} | In einem Bundle, bis {w} | Dans un pack, jusqu'au {w} | En un pack, hasta el {w} | Σε πακέτο, ως {w}
+Look for the price there | Kijk daar voor de prijs | Preis dort nachsehen | Voir le prix sur place | Mira allí el precio | Δες εκεί την τιμή
+Bundles of today | Bundels van vandaag | Bundles von heute | Packs du jour | Packs de hoy | Πακέτα της ημέρας
+Lowest on key sites | Laagste op keysites | Am günstigsten in Key-Shops | Le plus bas des sites de clés | Lo más bajo en webs de claves | Χαμηλότερη σε ιστότοπους κλειδιών
+Key site | Keysite | Key-Shop | Site de clés | Web de claves | Ιστότοπος κλειδιών
+Official store | Officiële winkel | Offizieller Shop | Boutique officielle | Tienda oficial | Επίσημο κατάστημα
+Official key seller | Officiële keyverkoper | Offizieller Key-Händler | Vendeur de clés officiel | Vendedor oficial de claves | Επίσημος πωλητής κλειδιών
+Prices are from {w}. | Prijzen van {w}. | Stand der Preise: {w}. | Prix relevés {w}. | Precios de {w}. | Τιμές: {w}.
+US prices come from CheapShark. | Amerikaanse prijzen komen van CheapShark. | US-Preise kommen von CheapShark. | Les prix américains viennent de CheapShark. | Los precios de EE. UU. son de CheapShark. | Οι τιμές ΗΠΑ είναι από το CheapShark.
+about | ca. | etwa | env. | unos | περ.
+from | vanaf | ab | dès | desde | από
+Couldn't save your wishlist: {} | Je verlanglijst kon niet worden opgeslagen: {} | Deine Wunschliste konnte nicht gespeichert werden: {} | Impossible d'enregistrer votre liste de souhaits : {} | No se pudo guardar tu lista de deseados: {} | Η λίστα επιθυμιών δεν αποθηκεύτηκε: {}
+The wishlist is full | De verlanglijst is vol | Die Wunschliste ist voll | La liste de souhaits est pleine | La lista de deseados está llena | Η λίστα επιθυμιών γέμισε
+{} is on your wishlist | {} staat op je verlanglijst | {} ist auf deiner Wunschliste | {} est dans votre liste de souhaits | {} está en tu lista de deseados | Το {} μπήκε στη λίστα επιθυμιών
+{} is off your wishlist | {} is van je verlanglijst af | {} ist nicht mehr auf deiner Wunschliste | {} n'est plus dans votre liste de souhaits | {} ya no está en tu lista de deseados | Το {} βγήκε από τη λίστα επιθυμιών
+onlauncher tells you when it is {n} or less on Steam | onlauncher laat het weten als het op Steam {n} of minder is | onlauncher sagt Bescheid, wenn es auf Steam {n} oder weniger kostet | onlauncher vous préviendra dès {n} ou moins sur Steam | onlauncher te avisará cuando cueste {n} o menos en Steam | Το onlauncher θα σε ειδοποιήσει όταν πέσει στα {n} ή κάτω στο Steam
+No wished price any more | Geen gewenste prijs meer | Kein Wunschpreis mehr | Plus de prix souhaité | Ya no hay precio deseado | Χωρίς επιθυμητή τιμή πια
+{n} on Steam, {w} | {n} op Steam, {w} | {n} auf Steam, {w} | {n} sur Steam, {w} | {n} en Steam, {w} | {n} στο Steam, {w}
+{n} on Steam, {w} to {w} | {n} op Steam, {w} tot {w} | {n} auf Steam, {w} bis {w} | {n} sur Steam, du {w} au {w} | {n} en Steam, del {w} al {w} | {n} στο Steam, {w} ως {w}
+On sale until {w}. | In de aanbieding tot {w}. | Im Angebot bis {w}. | En promo jusqu'au {w}. | De oferta hasta el {w}. | Σε προσφορά ως {w}.
+Asking the stores… | Winkels worden gevraagd… | Shops werden gefragt… | On demande aux boutiques… | Preguntando a las tiendas… | Ρωτάμε τα καταστήματα…
+Wished price. | Gewenste prijs. | Wunschpreis. | Prix souhaité. | Precio deseado. | Επιθυμητή τιμή.
+Wished price | Gewenste prijs | Wunschpreis | Prix souhaité | Precio deseado | Επιθυμητή τιμή
+Left and right change it, up and down faster. | Links en rechts om te wijzigen, omhoog en omlaag gaat sneller. | Links und rechts ändern ihn, hoch und runter schneller. | Gauche et droite le changent, haut et bas plus vite. | Izquierda y derecha lo cambian, arriba y abajo más rápido. | Αριστερά και δεξιά την αλλάζουν, πάνω και κάτω πιο γρήγορα.
+Lowest price ever in US stores | Laagste prijs ooit in Amerikaanse winkels | Tiefster Preis aller Zeiten in US-Shops | Prix le plus bas jamais vu aux États-Unis | Precio más bajo de siempre en EE. UU. | Χαμηλότερη τιμή όλων των εποχών στις ΗΠΑ
+Lowest price ever | Laagste prijs ooit | Tiefster Preis aller Zeiten | Prix le plus bas de tous les temps | Precio más bajo de siempre | Χαμηλότερη τιμή όλων των εποχών
+Lowest price seen here | Laagste prijs die hier gezien is | Tiefster Preis, der hier zu sehen war | Prix le plus bas vu ici | Precio más bajo visto aquí | Χαμηλότερη τιμή που είδαμε
+Best in US stores, {} | Beste in Amerikaanse winkels, {} | Bester Preis in US-Shops, {} | Meilleur prix aux États-Unis, {} | Mejor precio en EE. UU., {} | Καλύτερη στις ΗΠΑ, {}
+No prices right now | Nu geen prijzen | Gerade keine Preise | Aucun prix pour l'instant | Ahora no hay precios | Χωρίς τιμές τώρα
+Not for sale right now | Nu niet te koop | Gerade nicht im Verkauf | Pas en vente actuellement | Ahora no está a la venta | Δεν πωλείται τώρα
+Open {} | {} openen | {} öffnen | Ouvrir {} | Abrir {} | Άνοιξε το {}
+On wishlist | Op verlanglijst | Auf Wunschliste | Souhaité | En deseados | Στις επιθυμίες
+Wishlist | Verlanglijst | Wunschliste | Souhaits | Deseados | Επιθυμίες
+At {n} | Bij {n} | Bei {n} | À {n} | A {n} | Στα {n}
+Prices so far | Prijsverloop | Preisverlauf | Évolution du prix | Historial | Πορεία τιμής
+About | Over | Über | Infos | Información | Σχετικά
+Buy it now. | Nu kopen. | Jetzt kaufen. | Achetez maintenant. | Cómpralo ya. | Πάρ' το τώρα.
+Good price. | Goede prijs. | Guter Preis. | Bon prix. | Buen precio. | Καλή τιμή.
+You can wait. | Je kunt wachten. | Du kannst warten. | Vous pouvez attendre. | Puedes esperar. | Μπορείς να περιμένεις.
+Better wait. | Wacht liever. | Lieber warten. | Mieux vaut attendre. | Mejor espera. | Καλύτερα περίμενε.
+Lowest ever {n}, says {} | Laagste ooit {n}, volgens {} | Tiefststand {n}, laut {} | Record à {n}, selon {} | Mínimo de siempre {n}, según {} | Χαμηλότερη όλων {n}, λέει το {}
+Lowest ever in US stores {n}, says {} | Laagste ooit in Amerikaanse winkels {n}, volgens {} | Tiefststand in US-Shops {n}, laut {} | Record aux États-Unis à {n}, selon {} | Mínimo de siempre en EE. UU. {n}, según {} | Χαμηλότερη όλων στις ΗΠΑ {n}, λέει το {}
+Lowest seen here since {w} {n} | Laagste hier gezien sinds {w}: {n} | Tiefster Preis hier seit {w}: {n} | Le plus bas vu ici depuis le {w} : {n} | Lo más bajo visto aquí desde el {w}: {n} | Χαμηλότερη που είδαμε από {w}: {n}
+It was never cheaper | Het was nooit goedkoper | Es war nie günstiger | Il n'a jamais été moins cher | Nunca estuvo más barato | Δεν ήταν ποτέ φθηνότερο
+It was never cheaper in US stores | Het was nooit goedkoper in Amerikaanse winkels | Es war in US-Shops nie günstiger | Il n'a jamais été moins cher aux États-Unis | Nunca estuvo más barato en EE. UU. | Δεν ήταν ποτέ φθηνότερο στις ΗΠΑ
+Only {n} above the lowest | Maar {n} boven de laagste prijs | Nur {n} über dem Tiefstpreis | Seulement {n} de plus que le plus bas | Solo {n} más que el mínimo | Μόνο {n} πάνω από τη χαμηλότερη
+Only {n} above the lowest in US stores | Maar {n} boven de laagste prijs in de VS | Nur {n} über dem Tiefstpreis in US-Shops | Seulement {n} de plus que le plus bas aux États-Unis | Solo {n} más que el mínimo en EE. UU. | Μόνο {n} πάνω από τη χαμηλότερη στις ΗΠΑ
+It was {n} | Het was {n} | Es war {n} | Il a été à {n} | Estuvo a {n} | Ήταν {n}
+It was {n} in {w} | Het was {n} in {w} | Es war {n} im {w} | Il a été à {n} en {w} | Estuvo a {n} en {w} | Ήταν {n} ({w})
+It was {n} in US stores | Het was {n} in Amerikaanse winkels | Es war {n} in US-Shops | Il a été à {n} aux États-Unis | Estuvo a {n} en EE. UU. | Ήταν {n} στις ΗΠΑ
+It was {n} in US stores in {w} | Het was {n} in Amerikaanse winkels in {w} | Es war {n} in US-Shops im {w} | Il a été à {n} aux États-Unis en {w} | Estuvo a {n} en EE. UU. en {w} | Ήταν {n} στις ΗΠΑ ({w})
+The {} starts on {w} | De {} begint op {w} | Der {} beginnt am {w} | Le {} commence le {w} | El {} empieza el {w} | Το {} αρχίζει στις {w}
+The {} runs until {w} | De {} loopt tot {w} | Der {} läuft bis {w} | Le {} dure jusqu'au {w} | El {} dura hasta el {w} | Το {} κρατά ως {w}
+{} starts on {w} | {} begint op {w} | {} beginnt am {w} | {} commence le {w} | {} empieza el {w} | {}: αρχίζει στις {w}
+{} runs until {w} | {} loopt tot {w} | {} läuft bis {w} | {} dure jusqu'au {w} | {} dura hasta el {w} | {}: ως {w}
+{} is {n} now | {} is nu {n} | {} kostet jetzt {n} | {} est à {n} | {} está ahora a {n} | Το {} κάνει τώρα {n}
+{} is {n} until {w} | {} is {n} tot {w} | {} kostet {n} bis {w} | {} est à {n} jusqu'au {w} | {} está a {n} hasta el {w} | Το {} κάνει {n} ως {w}
+{} is out now | {} is nu uit | {} ist jetzt da | {} est sorti | {} ya ha salido | Το {} κυκλοφόρησε
+{} is free to keep at {} | {} is nu gratis bij {} | {} gibt es kostenlos bei {} | {} est offert sur {} | {} es gratis en {} | Το {} είναι δωρεάν στο {}
+Key sites from {n}, says GG.deals | Keysites vanaf {n}, volgens GG.deals | Key-Shops ab {n}, laut GG.deals | Sites de clés dès {n}, selon GG.deals | Webs de claves desde {n}, según GG.deals | Ιστότοποι κλειδιών από {n}, λέει το GG.deals
+Keys here come from resellers. A key may only work in some regions, fees may come on top, and the shop decides about refunds. | Keys komen hier van doorverkopers. Soms werken ze maar in bepaalde regio's, er kunnen kosten bijkomen en de winkel beslist over terugbetaling. | Keys kommen hier von Wiederverkäufern. Manche gelten nur in bestimmten Regionen, Gebühren können dazukommen, und über Erstattungen entscheidet der Shop. | Ces clés viennent de revendeurs. Elles peuvent être limitées à certaines régions, des frais peuvent s'ajouter, et le site décide des remboursements. | Las claves de aquí son de revendedores. Pueden valer solo en algunas regiones, tener cargos extra, y la web decide los reembolsos. | Τα κλειδιά εδώ είναι από μεταπωλητές. Μπορεί να ισχύουν μόνο σε κάποιες περιοχές, να έχουν επιπλέον χρεώσεις, και για επιστροφές αποφασίζει ο ιστότοπος.
+"About" is worked out with the European Central Bank's rate of {w}. | "Ongeveer" is berekend met de koers van de Europese Centrale Bank van {w}. | „Etwa“ ist mit dem Kurs der Europäischen Zentralbank vom {w} berechnet. | « Environ » est calculé au taux de la Banque centrale européenne du {w}. | «Unos» se calcula con el cambio del Banco Central Europeo del {w}. | Το «περίπου» υπολογίζεται με την ισοτιμία της Ευρωπαϊκής Κεντρικής Τράπεζας ({w}).
+There is no recent exchange rate. | Er is geen recente wisselkoers. | Es gibt keinen aktuellen Wechselkurs. | Aucun taux de change récent. | No hay un tipo de cambio reciente. | Δεν υπάρχει πρόσφατη ισοτιμία.
+Ending soon | Loopt bijna af | Endet bald | Bientôt fini | Acaban pronto | Λήγουν σύντομα
+New lowest | Nieuwe laagste prijzen | Neue Tiefstpreise | Nouveaux records | Nuevos mínimos | Νέες χαμηλότερες
+Lowest since onlauncher first saw them | De laagste sinds onlauncher ze volgt | Am tiefsten, seit onlauncher sie kennt | Les plus bas depuis qu'onlauncher les suit | Lo más bajo desde que onlauncher los sigue | Οι χαμηλότερες από τότε που τις βλέπει το onlauncher
+Under {n} | Onder {n} | Unter {n} | Moins de {n} | Menos de {n} | Κάτω από {n}
+Best rated | Best beoordeeld | Am besten bewertet | Les mieux notés | Mejor valorados | Με τις καλύτερες κριτικές
+Friends play these | Vrienden spelen deze | Das spielen Freunde | Vos amis y jouent | Tus amigos los juegan | Τα παίζουν οι φίλοι σου
+On one screen | Op één scherm | An einem Bildschirm | Sur un même écran | En una pantalla | Σε μία οθόνη
+Hidden gems | Verborgen parels | Geheimtipps | Perles cachées | Joyas ocultas | Κρυμμένα διαμάντια
+More for your games | Meer voor je games | Mehr für deine Spiele | Plus pour vos jeux | Más para tus juegos | Κι άλλα για τα παιχνίδια σου
+You have all the games in it | Je hebt alle games erin al | Du hast alle Spiele darin | Vous avez déjà tous ses jeux | Ya tienes todos sus juegos | Έχεις όλα τα παιχνίδια του
+{n} less than the games one by one | {n} minder dan de games los | {n} weniger als die Spiele einzeln | {n} de moins que les jeux séparés | {n} menos que los juegos sueltos | {n} λιγότερο από τα παιχνίδια χωριστά
+The games one by one are cheaper, {n} | Los zijn de games goedkoper, {n} | Einzeln sind die Spiele günstiger, {n} | Les jeux séparés sont moins chers, {n} | Los juegos sueltos salen más baratos, {n} | Χωριστά τα παιχνίδια είναι φθηνότερα, {n}
+The games one by one are cheaper, {n}, unless you want the extras | Los zijn de games goedkoper, {n}, tenzij je de extra's wilt | Einzeln sind die Spiele günstiger, {n}, außer du willst die Extras | Les jeux séparés sont moins chers, {n}, sauf si vous voulez les extras | Los juegos sueltos salen más baratos, {n}, salvo que quieras los extras | Χωριστά τα παιχνίδια είναι φθηνότερα, {n}, εκτός αν θέλεις τα έξτρα
+Humble Bundle Store | Humble Bundle Store | Humble Bundle Store | Humble Bundle Store | Humble Bundle Store | Humble Bundle Store
+
+# Adding games
+This computer | Deze computer | Dieser Computer | Cet ordinateur | Este equipo | Αυτός ο υπολογιστής
+Downloads | Downloads | Downloads | Téléchargements | Descargas | Λήψεις
+Desktop | Bureaublad | Desktop | Bureau | Escritorio | Επιφάνεια εργασίας
+Documents | Documenten | Dokumente | Documents | Documentos | Έγγραφα
+Emulator | Emulator | Emulator | Émulateur | Emulador | Εξομοιωτής
+Emulated | Geëmuleerd | Emuliert | Émulé | Emulado | Εξομοίωση
+On this PC | Op deze pc | Auf diesem PC | Sur ce PC | En este PC | Σε αυτόν τον υπολογιστή
+Has an emulator | Heeft een emulator | Hat einen Emulator | A un émulateur | Tiene emulador | Έχει εξομοιωτή
+Up one folder | Een map omhoog | Einen Ordner höher | Dossier parent | Subir una carpeta | Ένας φάκελος πάνω
+Disc image | Schijfkopie | Disc-Abbild | Image disque | Imagen de disco | Εικόνα δίσκου
+Program | Programma | Programm | Programme | Programa | Πρόγραμμα
+Shortcut | Snelkoppeling | Verknüpfung | Raccourci | Acceso directo | Συντόμευση
+Game or emulator? | Game of emulator? | Spiel oder Emulator? | Jeu ou émulateur ? | ¿Juego o emulador? | Παιχνίδι ή εξομοιωτής;
+Emulators are set up for one console at a time. | Emulators stel je in per console. | Emulatoren richtest du je Konsole ein. | Un émulateur se règle console par console. | Los emuladores se configuran consola a consola. | Οι εξομοιωτές ρυθμίζονται ανά κονσόλα.
+Which console? | Welke console? | Welche Konsole? | Quelle console ? | ¿Qué consola? | Ποια κονσόλα;
+Its games will open with this emulator. | De games ervan openen met deze emulator. | Ihre Spiele öffnen sich mit diesem Emulator. | Ses jeux s'ouvriront avec cet émulateur. | Sus juegos se abrirán con este emulador. | Τα παιχνίδια της θα ανοίγουν με αυτόν τον εξομοιωτή.
+More than one console uses files like this. | Meer consoles gebruiken zulke bestanden. | Mehrere Konsolen nutzen solche Dateien. | Plusieurs consoles utilisent ces fichiers. | Varias consolas usan archivos así. | Πολλές κονσόλες έχουν τέτοια αρχεία.
+Opening the folder | Map openen | Ordner wird geöffnet | Ouverture du dossier | Abriendo la carpeta | Άνοιγμα φακέλου
+This folder can't be opened. | Deze map kan niet worden geopend. | Dieser Ordner lässt sich nicht öffnen. | Ce dossier ne peut pas être ouvert. | Esta carpeta no se puede abrir. | Αυτός ο φάκελος δεν ανοίγει.
+There is nothing to add in here. | Hier is niets om toe te voegen. | Hier gibt es nichts hinzuzufügen. | Rien à ajouter ici. | Aquí no hay nada que añadir. | Δεν υπάρχει κάτι για προσθήκη εδώ.
+Looking inside | Even kijken | Wird durchsucht | Analyse en cours | Mirando dentro | Ψάχνουμε μέσα
+is ready | staat klaar | ist bereit | est prêt | está listo | είναι έτοιμο
+is missing | ontbreekt | fehlt | manque | falta | λείπει
+is an emulator | is een emulator | ist ein Emulator | est un émulateur | es un emulador | είναι εξομοιωτής
+There is too much in here to look through. | Hier staat te veel om te doorzoeken. | Hier ist zu viel zum Durchsuchen. | Il y a trop de choses à parcourir ici. | Aquí hay demasiado para revisar. | Έχει πάρα πολλά για ψάξιμο εδώ.
+No games found in here. | Hier zijn geen games gevonden. | Hier wurden keine Spiele gefunden. | Aucun jeu trouvé ici. | Aquí no hay juegos. | Δεν βρέθηκαν παιχνίδια εδώ.
+A shortcut that starts a program. | Een snelkoppeling die een programma start. | Eine Verknüpfung, die ein Programm startet. | Un raccourci qui lance un programme. | Un acceso directo que abre un programa. | Συντόμευση που ξεκινά ένα πρόγραμμα.
+Add 1 game | 1 game toevoegen | 1 Spiel hinzufügen | Ajouter 1 jeu | Añadir 1 juego | Πρόσθεσε 1 παιχνίδι
+Add all {n} | Alle {n} toevoegen | Alle {n} hinzufügen | Ajouter les {n} | Añadir los {n} | Πρόσθεσε και τα {n}
+Add folder | Map toevoegen | Ordner hinzufügen | Ajouter le dossier | Añadir carpeta | Πρόσθεσε φάκελο
+Add | Toevoegen | Hinzufügen | Ajouter | Añadir | Πρόσθεσε
+In your library | In je bibliotheek | In deiner Bibliothek | Dans votre bibliothèque | En tu biblioteca | Στη βιβλιοθήκη σου
+Open | Openen | Öffnen | Ouvrir | Abrir | Άνοιγμα
+Go up | Omhoog | Nach oben | Remonter | Subir | Πάνω
+This is in your library already | Dit staat al in je bibliotheek | Das ist schon in deiner Bibliothek | C'est déjà dans votre bibliothèque | Esto ya está en tu biblioteca | Είναι ήδη στη βιβλιοθήκη σου
+Added to your library | Toegevoegd aan je bibliotheek | Zu deiner Bibliothek hinzugefügt | Ajouté à votre bibliothèque | Añadido a tu biblioteca | Προστέθηκε στη βιβλιοθήκη σου
+{} games now open with {} | Games voor {} openen nu met {} | Spiele für {} öffnen sich jetzt mit {} | Les jeux {} s'ouvrent maintenant avec {} | Los juegos de {} se abren ahora con {} | Τα παιχνίδια {} ανοίγουν τώρα με το {}
+{} is ready to use | {} is klaar voor gebruik | {} ist startklar | {} est prêt | {} está listo | Το {} είναι έτοιμο
+Removed. The files are still there. | Verwijderd. De bestanden staan er nog. | Entfernt. Die Dateien sind noch da. | Retiré. Les fichiers sont toujours là. | Quitado. Los archivos siguen ahí. | Αφαιρέθηκε. Τα αρχεία είναι ακόμα εκεί.
+{} emulator | {}-emulator | {}-Emulator | Émulateur {} | Emulador de {} | Εξομοιωτής {}
+{} core for RetroArch | {}-core voor RetroArch | {}-Core für RetroArch | Core {} pour RetroArch | Core de {} para RetroArch | Core {} για το RetroArch
+Wine or Proton | Wine of Proton | Wine oder Proton | Wine ou Proton | Wine o Proton | Wine ή Proton
+Found on this computer. | Gevonden op deze computer. | Auf diesem Computer gefunden. | Trouvé sur cet ordinateur. | Encontrado en este equipo. | Βρέθηκε στον υπολογιστή.
+Dump it from your own {} and add it in the emulator's settings. | Kopieer het van je eigen {} en voeg het toe in de instellingen van de emulator. | Lies es von deiner eigenen {} aus und füge es in den Einstellungen des Emulators hinzu. | Extrayez-le de votre propre {} et ajoutez-le dans les réglages de l'émulateur. | Extráelo de tu propia {} y añádelo en los ajustes del emulador. | Πάρ' το από το δικό σου {} και πρόσθεσέ το στις ρυθμίσεις του εξομοιωτή.
+Move this game into a folder named after its console, such as "PlayStation 2". | Zet deze game in een map met de naam van de console, zoals "PlayStation 2". | Leg dieses Spiel in einen Ordner mit dem Namen der Konsole, etwa „PlayStation 2“. | Placez ce jeu dans un dossier au nom de sa console, comme « PlayStation 2 ». | Mueve este juego a una carpeta con el nombre de su consola, como «PlayStation 2». | Βάλε το παιχνίδι σε φάκελο με το όνομα της κονσόλας, π.χ. «PlayStation 2».
+Install umu-launcher or Wine to play Windows games here. | Installeer umu-launcher of Wine om hier Windows-games te spelen. | Installiere umu-launcher oder Wine, um hier Windows-Spiele zu spielen. | Installez umu-launcher ou Wine pour jouer ici aux jeux Windows. | Instala umu-launcher o Wine para jugar aquí a juegos de Windows. | Εγκατέστησε το umu-launcher ή το Wine για παιχνίδια Windows.
+Install {}, or add it here if you already have it. | Installeer {}, of voeg het hier toe als je het al hebt. | Installiere {} oder füge es hier hinzu, wenn du es schon hast. | Installez {}, ou ajoutez-le ici si vous l'avez déjà. | Instala {}, o añádelo aquí si ya lo tienes. | Εγκατέστησε το {} ή πρόσθεσέ το εδώ αν το έχεις ήδη.
+Set up your own {} emulator for this console. | Stel zelf een {}-emulator in voor deze console. | Richte für diese Konsole einen eigenen {}-Emulator ein. | Configurez votre propre émulateur {} pour cette console. | Configura tu propio emulador de {} para esta consola. | Ρύθμισε δικό σου εξομοιωτή {} για αυτή την κονσόλα.
+In RetroArch, open the Core Downloader and get a core for {} that opens .{} files. | Open in RetroArch de Core Downloader en haal een core voor {} die .{}-bestanden opent. | Öffne in RetroArch den Core Downloader und lade einen Core für {}, der .{}-Dateien öffnet. | Dans RetroArch, ouvrez le Core Downloader et prenez un core {} qui ouvre les fichiers .{}. | En RetroArch, abre el Core Downloader y baja un core de {} que abra archivos .{}. | Στο RetroArch άνοιξε το Core Downloader και πάρε ένα core για {} που ανοίγει αρχεία .{}.
+In RetroArch, open the Core Downloader and get a core for {}. | Open in RetroArch de Core Downloader en haal een core voor {}. | Öffne in RetroArch den Core Downloader und lade einen Core für {}. | Dans RetroArch, ouvrez le Core Downloader et prenez un core {}. | En RetroArch, abre el Core Downloader y baja un core de {}. | Στο RetroArch άνοιξε το Core Downloader και πάρε ένα core για {}.
+
+# Kinds of games, and the few facts that came later
+Shooter | Shooter | Shooter | Tir | Disparos | Shooter
+Platformer | Platformer | Plattformer | Plateforme | Plataformas | Πλατφόρμας
+Metroidvania | Metroidvania | Metroidvania | Metroidvania | Metroidvania | Metroidvania
+Roguelike | Roguelike | Roguelike | Roguelike | Roguelike | Roguelike
+Souls-like | Souls-like | Souls-like | Souls-like | Souls-like | Souls-like
+Horror | Horror | Horror | Horreur | Terror | Τρόμου
+Survival | Survival | Survival | Survie | Supervivencia | Επιβίωσης
+Open world | Open wereld | Open World | Monde ouvert | Mundo abierto | Ανοιχτός κόσμος
+Story | Verhaal | Story | Histoire | Historia | Ιστορία
+City builder | Stedenbouw | Aufbauspiel | Gestion de ville | Construir ciudades | Χτίσιμο πόλης
+Deck building | Deckbuilding | Deckbau | Construction de deck | Construcción de mazos | Deck building
+Fighting | Vechtgame | Kampfspiel | Combat | Lucha | Μάχης
+Puzzle | Puzzel | Rätsel | Réflexion | Puzles | Γρίφων
+From {n} years | Vanaf {n} jaar | Ab {n} Jahren | Dès {n} ans | Desde {n} años | Από {n} ετών
+Memory | Geheugen | Arbeitsspeicher | Mémoire | Memoria | Μνήμη
+Guides | Gidsen | Guides | Guides | Guías | Οδηγοί
+Steam store | Steam-winkel | Steam-Shop | Boutique Steam | Tienda de Steam | Κατάστημα Steam
+Logo | Logo | Logo | Logo | Logo | Λογότυπο
+Steam Spring Sale | Steam-lentesale | Steam Frühlings-Sale | Soldes de printemps Steam | Rebajas de primavera de Steam | Ανοιξιάτικες εκπτώσεις Steam
+Steam Summer Sale | Steam-zomersale | Steam Sommer-Sale | Soldes d'été Steam | Rebajas de verano de Steam | Καλοκαιρινές εκπτώσεις Steam
+Steam Winter Sale | Steam-wintersale | Steam Winter-Sale | Soldes d'hiver Steam | Rebajas de invierno de Steam | Χειμερινές εκπτώσεις Steam
+You have all the games in it. | Je hebt alle games die erin zitten. | Du hast alle Spiele daraus. | Vous avez tous les jeux du pack. | Tienes todos los juegos que trae. | Έχεις όλα τα παιχνίδια του.
+You have all the games in it, unless you want the extras. | Je hebt alle games al, tenzij je de extra's wilt. | Du hast schon alle Spiele, außer du willst die Extras. | Vous avez déjà tous les jeux, sauf si vous voulez les bonus. | Ya tienes todos los juegos, salvo que quieras los extras. | Έχεις όλα τα παιχνίδια, εκτός αν θέλεις τα έξτρα.

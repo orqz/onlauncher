@@ -1,5 +1,6 @@
 //! Small pieces shared by the screens with long lists.
 use super::Draw;
+use crate::words;
 use bevy::{prelude::*, text::TextLayoutInfo};
 use onlauncher_core::Deal;
 
@@ -22,7 +23,7 @@ pub struct Cut {
 
 impl Cut {
     pub fn new(full: impl Into<String>) -> Self {
-        Self { full: full.into(), room: 0.0 }
+        Self { full: words::say(&full.into()), room: 0.0 }
     }
 
     pub fn full(&self) -> &str {

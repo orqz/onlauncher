@@ -1,0 +1,72 @@
+# Countries for prices. The same format as texts.txt.
+Argentina | Argentinië | Argentinien | Argentine | Argentina | Αργεντινή
+Australia | Australië | Australien | Australie | Australia | Αυστραλία
+Austria | Oostenrijk | Österreich | Autriche | Austria | Αυστρία
+Azerbaijan | Azerbeidzjan | Aserbaidschan | Azerbaïdjan | Azerbaiyán | Αζερμπαϊτζάν
+Belgium | België | Belgien | Belgique | Bélgica | Βέλγιο
+Brazil | Brazilië | Brasilien | Brésil | Brasil | Βραζιλία
+Bulgaria | Bulgarije | Bulgarien | Bulgarie | Bulgaria | Βουλγαρία
+Canada | Canada | Kanada | Canada | Canadá | Καναδάς
+Chile | Chili | Chile | Chili | Chile | Χιλή
+China | China | China | Chine | China | Κίνα
+Colombia | Colombia | Kolumbien | Colombie | Colombia | Κολομβία
+Costa Rica | Costa Rica | Costa Rica | Costa Rica | Costa Rica | Κόστα Ρίκα
+Croatia | Kroatië | Kroatien | Croatie | Croacia | Κροατία
+Cyprus | Cyprus | Zypern | Chypre | Chipre | Κύπρος
+Czechia | Tsjechië | Tschechien | Tchéquie | Chequia | Τσεχία
+Denmark | Denemarken | Dänemark | Danemark | Dinamarca | Δανία
+Egypt | Egypte | Ägypten | Égypte | Egipto | Αίγυπτος
+Estonia | Estland | Estland | Estonie | Estonia | Εσθονία
+Finland | Finland | Finnland | Finlande | Finlandia | Φινλανδία
+France | Frankrijk | Frankreich | France | Francia | Γαλλία
+Georgia | Georgië | Georgien | Géorgie | Georgia | Γεωργία
+Germany | Duitsland | Deutschland | Allemagne | Alemania | Γερμανία
+Greece | Griekenland | Griechenland | Grèce | Grecia | Ελλάδα
+Hong Kong | Hongkong | Hongkong | Hong Kong | Hong Kong | Χονγκ Κονγκ
+Hungary | Hongarije | Ungarn | Hongrie | Hungría | Ουγγαρία
+Iceland | IJsland | Island | Islande | Islandia | Ισλανδία
+India | India | Indien | Inde | India | Ινδία
+Indonesia | Indonesië | Indonesien | Indonésie | Indonesia | Ινδονησία
+Ireland | Ierland | Irland | Irlande | Irlanda | Ιρλανδία
+Israel | Israël | Israel | Israël | Israel | Ισραήλ
+Italy | Italië | Italien | Italie | Italia | Ιταλία
+Japan | Japan | Japan | Japon | Japón | Ιαπωνία
+Kazakhstan | Kazachstan | Kasachstan | Kazakhstan | Kazajistán | Καζακστάν
+Kuwait | Koeweit | Kuwait | Koweït | Kuwait | Κουβέιτ
+Latvia | Letland | Lettland | Lettonie | Letonia | Λετονία
+Lithuania | Litouwen | Litauen | Lituanie | Lituania | Λιθουανία
+Luxembourg | Luxemburg | Luxemburg | Luxembourg | Luxemburgo | Λουξεμβούργο
+Malaysia | Maleisië | Malaysia | Malaisie | Malasia | Μαλαισία
+Malta | Malta | Malta | Malte | Malta | Μάλτα
+Mexico | Mexico | Mexiko | Mexique | México | Μεξικό
+Morocco | Marokko | Marokko | Maroc | Marruecos | Μαρόκο
+Netherlands | Nederland | Niederlande | Pays-Bas | Países Bajos | Ολλανδία
+New Zealand | Nieuw-Zeeland | Neuseeland | Nouvelle-Zélande | Nueva Zelanda | Νέα Ζηλανδία
+Norway | Noorwegen | Norwegen | Norvège | Noruega | Νορβηγία
+Pakistan | Pakistan | Pakistan | Pakistan | Pakistán | Πακιστάν
+Peru | Peru | Peru | Pérou | Perú | Περού
+Philippines | Filipijnen | Philippinen | Philippines | Filipinas | Φιλιππίνες
+Poland | Polen | Polen | Pologne | Polonia | Πολωνία
+Portugal | Portugal | Portugal | Portugal | Portugal | Πορτογαλία
+Qatar | Qatar | Katar | Qatar | Catar | Κατάρ
+Romania | Roemenië | Rumänien | Roumanie | Rumanía | Ρουμανία
+Russia | Rusland | Russland | Russie | Rusia | Ρωσία
+Saudi Arabia | Saoedi-Arabië | Saudi-Arabien | Arabie saoudite | Arabia Saudí | Σαουδική Αραβία
+Serbia | Servië | Serbien | Serbie | Serbia | Σερβία
+Singapore | Singapore | Singapur | Singapour | Singapur | Σιγκαπούρη
+Slovakia | Slowakije | Slowakei | Slovaquie | Eslovaquia | Σλοβακία
+Slovenia | Slovenië | Slowenien | Slovénie | Eslovenia | Σλοβενία
+South Africa | Zuid-Afrika | Südafrika | Afrique du Sud | Sudáfrica | Νότια Αφρική
+South Korea | Zuid-Korea | Südkorea | Corée du Sud | Corea del Sur | Νότια Κορέα
+Spain | Spanje | Spanien | Espagne | España | Ισπανία
+Sweden | Zweden | Schweden | Suède | Suecia | Σουηδία
+Switzerland | Zwitserland | Schweiz | Suisse | Suiza | Ελβετία
+Taiwan | Taiwan | Taiwan | Taïwan | Taiwán | Ταϊβάν
+Thailand | Thailand | Thailand | Thaïlande | Tailandia | Ταϊλάνδη
+Turkey | Turkije | Türkei | Turquie | Turquía | Τουρκία
+Ukraine | Oekraïne | Ukraine | Ukraine | Ucrania | Ουκρανία
+United Arab Emirates | Verenigde Arabische Emiraten | Vereinigte Arabische Emirate | Émirats arabes unis | Emiratos Árabes Unidos | Ηνωμένα Αραβικά Εμιράτα
+United Kingdom | Verenigd Koninkrijk | Vereinigtes Königreich | Royaume-Uni | Reino Unido | Ηνωμένο Βασίλειο
+United States | Verenigde Staten | USA | États-Unis | Estados Unidos | Ηνωμένες Πολιτείες
+Uruguay | Uruguay | Uruguay | Uruguay | Uruguay | Ουρουγουάη
+Vietnam | Vietnam | Vietnam | Vietnam | Vietnam | Βιετνάμ

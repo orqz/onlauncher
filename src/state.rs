@@ -577,8 +577,10 @@ impl App {
     pub fn held(&self, place: pad::Place) -> Option<Action> {
         match place {
             _ if self.launching || self.writing.is_some() => None,
-            pad::Place::SmallLeft => (!self.quick.open && self.sheet.is_none()).then_some(Action::Quick),
-            _ if self.quick.open || self.sheet.is_some() || self.shop.sheet.is_some() => None,
+            pad::Place::SmallLeft => {
+                (!self.quick.open && self.sheet.is_none() && self.choices.is_none()).then_some(Action::Quick)
+            }
+            _ if self.quick.open || self.sheet.is_some() || self.choices.is_some() || self.shop.sheet.is_some() => None,
             // There it takes the rating back.
             pad::Place::Left if self.page_open && self.spot() == Some(Spot::Rating) => None,
             pad::Place::Left | pad::Place::Top

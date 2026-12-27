@@ -195,7 +195,7 @@ pub fn title(
         commands.entity(old).despawn();
     }
     let Some(title) = wanted else { return };
-    let (words, size) = fit(title, TITLE, &[(40.0, 1), (32.0, 1), (26.0, 2)]);
+    let (words, size) = fit(&crate::words::name(title), TITLE, &[(40.0, 1), (32.0, 1), (26.0, 2)]);
     let node = Node {
         position_type: PositionType::Absolute,
         left: px(EDGE),

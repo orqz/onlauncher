@@ -217,6 +217,10 @@ fn step(
             });
         }
         // `look:contrast`, `look:large` and `look:largest` turn those settings on.
+        "language" => {
+            app.config.comfort.language = value.to_owned().into();
+            return;
+        }
         "look" => {
             script.wait = 0.0;
             match value {

@@ -82,6 +82,8 @@ pub enum Item {
     Country,
     /// Key sites on the page of prices.
     KeySites,
+    /// Backups, broken entries and the like.
+    Upkeep,
     Quit,
     Swap,
     Rumble,
@@ -99,6 +101,9 @@ pub enum Item {
     /// The kid lock.
     Lock,
     Tone,
+    Language,
+    /// Where the files about crashes are.
+    Reports,
     Start,
     Windowed,
     Monitor,
@@ -305,6 +310,8 @@ enum Job {
     Paste,
     /// The new key may know of more games.
     Rescan,
+    /// Looks for entries that lead nowhere.
+    Broken,
     /// Finds out whether Discord is there to show anything.
     Discord,
 }
@@ -318,6 +325,7 @@ pub enum News {
     /// Why this computer can't show the overlay, if it can't.
     Overlay(Option<String>),
     Applied(Option<String>),
+    Broken(Vec<library::care::Broken>),
     /// Why nothing shows on Discord right now, if so.
     Discord(Option<String>),
     /// What friends see of a game, and the question this answers.
@@ -382,9 +390,18 @@ impl Settings {
     pub fn items(&self) -> Vec<Item> {
         match self.section {
             Section::General => {
-                let mut items = vec![Item::Autostart, Item::Sounds, Item::Volume, Item::Tone, Item::Start, Item::Quit];
+                let mut items = vec![
+                    Item::Language,
+                    Item::Autostart,
+                    Item::Sounds,
+                    Item::Volume,
+                    Item::Tone,
+                    Item::Start,
+                    Item::Upkeep,
+                    Item::Quit,
+                ];
                 if self.needs_command() {
-                    items.insert(1, Item::Command);
+                    items.insert(2, Item::Command);
                 }
                 items
             }
@@ -418,6 +435,7 @@ impl Settings {
                         items.extend([Item::Private, Item::Browsing]);
                     }
                 }
+                items.push(Item::Reports);
                 items
             }
         }
@@ -491,7 +509,8 @@ impl Settings {
                 None => "Automatic".into(),
             }),
             Item::KeySites => Control::Switch(!config.hide_key_sites),
-            Item::Quit => Control::Nothing,
+            Item::Upkeep => Control::Button("Open"),
+            Item::Quit | Item::Reports => Control::Nothing,
             Item::Swap => Control::Switch(config.comfort.swap),
             Item::Rumble => Control::Switch(config.comfort.rumble),
             Item::Clock => Control::List(match config.comfort.clock {
@@ -506,6 +525,7 @@ impl Settings {
             Item::Buttons => Control::Button("Change"),
             Item::Test => Control::Button("Try"),
             Item::Lock => Control::Button("Lock"),
+            Item::Language => Control::List(config.comfort.language.name().into()),
             Item::Tone => Control::List(match config.sound.tone {
                 Tone::Usual => "Usual".into(),
                 Tone::Deep => "Deep".into(),
@@ -597,6 +617,19 @@ impl Settings {
             Item::KeySites => fine("Resellers, always apart from official stores"),
             Item::Swap => fine("The two buttons change places on every controller"),
             Item::Rumble => fine("A short tap when a game starts or something is wrong"),
+            Item::Upkeep => fine("Covers, backups and lists"),
+            Item::Language => match config.comfort.language {
+                Language::Automatic => (
+                    format!(
+                        "{}, from this computer",
+                        Language::Automatic.or_system().unwrap_or(Language::English).name()
+                    ),
+                    false,
+                ),
+                Language::English => fine(""),
+                _ => fine("Not checked by native speakers yet"),
+            },
+            Item::Reports => fine("Made only when onlauncher crashes, and never sent. In ~/.onlauncher/reports"),
             Item::Lock => fine("Only favourites play. The PC itself stays open"),
             Item::Test => fine("Shows every button and stick you use"),
             Item::Keys => fine("F1 shows this everywhere"),
@@ -684,6 +717,7 @@ pub fn title(item: Item) -> &'static str {
         Item::Motion => "Reduce motion",
         Item::Country => "Country for prices",
         Item::KeySites => "Key sites",
+        Item::Upkeep => "Look after your library",
         Item::Quit => "Close onlauncher",
         Item::Swap => "Swap confirm and back",
         Item::Rumble => "Rumble",
@@ -691,6 +725,8 @@ pub fn title(item: Item) -> &'static str {
         Item::Buttons => "Buttons",
         Item::Test => "Controller test",
         Item::Lock => "Kid lock",
+        Item::Language => "Language",
+        Item::Reports => "Error reports",
         Item::Tone => "Sound of the menus",
         Item::Keys => "All keys",
         Item::TextSize => "Text size",
@@ -819,6 +855,14 @@ impl App {
             (Action::Accept, _) => self.press(item),
             _ => {}
         }
+    }
+
+    pub fn find_broken(&mut self) {
+        self.settings.jobs.push(Job::Broken);
+    }
+
+    pub fn scan_again(&mut self) {
+        self.settings.jobs.push(Job::Rescan);
     }
 
     pub fn show_connections(&mut self) {
@@ -983,6 +1027,7 @@ impl App {
                 self.settings.save_soon(0.0);
             }
             Item::Stores | Item::Consoles | Item::ThisGame | Item::Private => self.step_list(item, true),
+            Item::Upkeep => self.offer_upkeep(),
             Item::Quit => self.quit = true,
             Item::Show if self.settings.no_overlay.is_none() => {
                 self.config.overlay.on = !self.config.overlay.on;
@@ -1027,10 +1072,12 @@ impl App {
         }
         const SHOWINGS: [Showing; 3] = [Showing::Everything, Showing::Title, Showing::Nothing];
         let monitors: Vec<_> = [None].into_iter().chain(self.settings.monitors.iter().cloned().map(Some)).collect();
+        let languages: Vec<_> = [Language::Automatic].into_iter().chain(Language::ALL).collect();
         let comfort = &mut self.config.comfort;
         let discord = &mut self.config.discord;
         match item {
             Item::Clock => turn(&mut comfort.clock, &[Clock::Automatic, Clock::Hours24, Clock::Hours12], on),
+            Item::Language => turn(&mut comfort.language, &languages, on),
             Item::TextSize => turn(&mut comfort.text_size, &Comfort::SIZES, on),
             Item::Tone => turn(&mut self.config.sound.tone, &Tone::ALL, on),
             Item::Saver => turn(&mut comfort.screensaver, &Comfort::MINUTES, on),
@@ -1322,6 +1369,7 @@ impl App {
                 settings.answer = settings.asking.as_ref().map(|(id, ..)| (id.clone(), shown));
             }
             News::Seen(..) => {}
+            News::Broken(broken) => self.offer_broken(broken),
             News::Applied(problem) => {
                 settings.applying = false;
                 if let Some(problem) = problem {
@@ -1443,6 +1491,10 @@ pub fn tend(
                 });
             }
             Job::Rescan => app.rescan(&worker),
+            Job::Broken => {
+                let (config, installed) = (app.config.clone(), app.stock.installed.clone());
+                worker.run(move || Msg::Settings(News::Broken(library::care::broken(&installed, &config))));
+            }
             Job::Copy => {
                 let copied = autostart::command()
                     .zip(clipboard.as_mut())

@@ -285,7 +285,7 @@ fn card(commands: &mut Commands, parts: &Parts, plan: &Plan, deal: &Deal, label:
         ..at(0.0, 0.0, plan.size.x, plan.size.y)
     };
     let tint = theme::tint(&deal.title).mix(&theme::DARK, 0.45);
-    let (name, size) = fit(&deal.title, plan.size.x - 52.0, &[(34.0, 3), (26.0, 4)]);
+    let (name, size) = fit(&crate::words::name(&deal.title), plan.size.x - 52.0, &[(34.0, 3), (26.0, 4)]);
     let title = (text(name, size, 700, Color::NONE), LineHeight::RelativeToFont(1.1), Paint(theme::WHITE));
     let frame = commands
         .spawn((node, BackgroundColor(Color::NONE), Paint(tint), Pickable::IGNORE, ChildOf(top)))
@@ -374,7 +374,7 @@ fn head(app: &App, plan: Plan, count: usize, screen: Entity, width: f32, memory:
         align_items: AlignItems::Center,
         ..at(LEFT, HEAD, wide, 56.0)
     };
-    let (words, size) = fit(&title, wide * 0.5, &[(40.0, 1), (32.0, 1), (26.0, 1)]);
+    let (words, size) = fit(&crate::words::name(&title), wide * 0.5, &[(40.0, 1), (32.0, 1), (26.0, 1)]);
     let root = commands.spawn((node, Pickable::IGNORE, ChildOf(screen))).id();
     commands.entity(root).with_children(|line| {
         line.spawn(label(words, size, 800, theme::WHITE));

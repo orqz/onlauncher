@@ -8,6 +8,7 @@ pub(super) use left::{Stat, number, stats};
 pub(super) use words::fit;
 
 use super::{Draw, Screen, Slide, launch::Launch, unit};
+use crate::words::name;
 use crate::{
     backdrop::{Boot, INSET, Stage},
     friends::Friends,
@@ -174,7 +175,7 @@ pub(super) fn reason(app: &App, friends: &Friends, game: &Game) -> Option<String
         friend.playing.as_ref().is_some_and(|playing| playing.title.eq_ignore_ascii_case(game.original_title()))
     });
     match (there.next(), there.count()) {
-        (Some(friend), 0) => Some(format!("{} is playing", friend.name.chars().take(16).collect::<String>())),
+        (Some(friend), 0) => Some(format!("{} is playing", name(&friend.name.chars().take(16).collect::<String>()))),
         (Some(_), others) => Some(format!("{} friends playing", others + 1)),
         (None, _) => app.tag(game),
     }

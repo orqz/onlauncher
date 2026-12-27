@@ -1,7 +1,8 @@
 //! A short list over everything else: the shelves and collections of a game, and what can be done with a collection.
 //! Drawn by `views::choices`.
+use crate::words::name;
 use crate::{
-    grid::{Filter, Into},
+    grid::{Filter, Into, Part},
     parts::Icon,
     sound::Cue,
     state::{Action, App, Tab},
@@ -9,9 +10,13 @@ use crate::{
     writing::Blank,
 };
 use onlauncher_core::{
-    Collection, Shelf,
-    library::{care, own_art},
+    Collection, Shelf, Sort,
+    library::{
+        care::{self, Broken},
+        own_art,
+    },
 };
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mark {
@@ -39,6 +44,24 @@ pub enum Job {
     ShowFolder,
     Remove,
     OwnPicture(own_art::Slot),
+    /// Pictures to choose from for a game.
+    Pictures(String, own_art::Slot),
+    Picture(own_art::Slot, PathBuf),
+    Letters,
+    /// Goes to a place in the grid.
+    Letter(usize),
+    // For `crate::upkeep`.
+    Coverless,
+    FindBroken,
+    Broken(Broken),
+    Forget(PathBuf),
+    BackUp,
+    Backups,
+    Restore(PathBuf, bool),
+    WriteList,
+    Tables,
+    Ratings(PathBuf, Option<bool>),
+    Nothing,
     // For collections.
     ChooseGames(Option<u32>),
     FillsItself,
@@ -75,12 +98,12 @@ pub struct Removed {
 
 const UNDO: f32 = 5.0;
 
-fn entry(words: impl std::convert::Into<String>, icon: Icon, job: Job) -> Entry {
+pub fn entry(words: impl std::convert::Into<String>, icon: Icon, job: Job) -> Entry {
     Entry { words: words.into(), icon, mark: Mark::Nothing, apart: false, job }
 }
 
 /// The first of a group.
-fn apart(entry: Entry) -> Entry {
+pub fn apart(entry: Entry) -> Entry {
     Entry { apart: true, ..entry }
 }
 
@@ -93,7 +116,7 @@ fn mark(count: usize, all: usize) -> Mark {
 }
 
 impl App {
-    fn open_choices(&mut self, title: String, entries: Vec<Entry>, games: Vec<String>) {
+    pub fn open_choices(&mut self, title: String, entries: Vec<Entry>, games: Vec<String>) {
         let at = entries.iter().position(|entry| entry.mark == Mark::On).unwrap_or(0);
         self.choices = Some(Choices { title, entries, at, games });
         self.cue = Some(Cue::Open);
@@ -110,7 +133,7 @@ impl App {
         };
         let title = match (self.game(), games.len()) {
             (_, 0) => return self.say("Choose a game first"),
-            (Some(game), 1) if !several => game.title.clone(),
+            (Some(game), 1) if !several => name(&game.title),
             (_, 1) => "1 game".into(),
             (_, count) => format!("{count} games"),
         };
@@ -133,7 +156,7 @@ impl App {
             let inside = games.iter().filter(|id| collection.games.contains(id)).count();
             Entry {
                 mark: mark(inside, all),
-                ..entry(collection.name.as_str(), Icon::Folder, Job::Collection(collection.id))
+                ..entry(name(&collection.name), Icon::Folder, Job::Collection(collection.id))
             }
         }));
         entries.push(entry("New collection", Icon::Add, Job::NewCollection));
@@ -148,6 +171,13 @@ impl App {
         if !several {
             if self.tab == Tab::Search && !self.page_open {
                 entries.push(entry("Choose several", Icon::Check, Job::Several));
+            }
+            if self.tab == Tab::Search
+                && !self.page_open
+                && self.config.library.sort == Sort::Name
+                && self.grid.shown.len() > 20
+            {
+                entries.push(entry("Go to a letter", Icon::Next, Job::Letters));
             }
             entries.push(entry("More about this game", Icon::Settings, Job::More));
         }
@@ -178,13 +208,14 @@ impl App {
         if installed && care::folder(started).is_some() {
             entries.push(entry("Open its folder", Icon::Folder, Job::ShowFolder));
         }
-        // A picture next to the game or in the folder for downloads is the easiest to choose with a controller.
         let own = self.config.library.art.get(id).cloned().unwrap_or_default();
         for (slot, set) in
             [(own_art::Slot::Cover, own.cover), (own_art::Slot::Hero, own.hero), (own_art::Slot::Logo, own.logo)]
         {
+            let label = slot.label().to_lowercase();
+            entries.push(entry(format!("Choose a {label}"), Icon::View, Job::Pictures(id.to_owned(), slot)));
             if set.is_some() {
-                let words = format!("Take back your own {}", slot.label().to_lowercase());
+                let words = format!("Take back your own {}", label);
                 entries.push(entry(words, Icon::Again, Job::OwnPicture(slot)));
             }
         }
@@ -194,7 +225,7 @@ impl App {
         if let Some(entry) = entries.get_mut(first).filter(|_| first > 0) {
             entry.apart = true;
         }
-        let title = game.title.clone();
+        let title = name(&game.title);
         self.open_choices(title, entries, vec![id.to_owned()]);
     }
 
@@ -208,7 +239,7 @@ impl App {
 
     pub fn offer_changes(&mut self, tile: usize) {
         let Some(tile) = self.grid.tiles.get(tile) else { return };
-        let (id, name) = (tile.id, tile.name.clone());
+        let (id, name) = (tile.id, name(&tile.name));
         let Some(collection) = self.config.library.collection(id) else { return };
         let mut entries = vec![match collection.rule {
             Some(_) => entry("Change what it is filled with", Icon::Sift, Job::ChangeRule(id)),
@@ -315,14 +346,8 @@ impl App {
                 }
             }
             Job::OwnPicture(slot) => {
-                if let Some(game) = self.games.iter().find(|game| choices.games.contains(&game.id)).cloned() {
-                    match own_art::set(&game.id, slot, None, &mut self.config) {
-                        Ok(()) => {
-                            self.save();
-                            self.refill();
-                        }
-                        Err(error) => self.fail(error),
-                    }
+                if let Some(id) = choices.games.first() {
+                    self.use_picture(id, slot, None);
                 }
             }
             job @ (Job::ShowFolder | Job::Remove) => {
@@ -339,6 +364,28 @@ impl App {
                     Err(error) => self.fail(error),
                 }
             }
+            Job::Pictures(id, slot) => self.offer_pictures(&id, slot),
+            Job::Picture(slot, path) => {
+                if let Some(id) = choices.games.first() {
+                    self.use_picture(id, slot, Some(&path));
+                }
+            }
+            Job::Letters => self.offer_letters(),
+            Job::Letter(place) => {
+                self.grid.selected = place.min(self.grid.shown.len().saturating_sub(1));
+                self.grid.part = Part::Games;
+            }
+            Job::Coverless => self.offer_coverless(),
+            Job::FindBroken => self.find_broken(),
+            Job::Broken(broken) => self.offer_broken_one(broken),
+            Job::Forget(path) => self.forget_entry(&path),
+            Job::BackUp => self.back_up(),
+            Job::Backups => self.offer_backups(),
+            Job::Restore(path, sure) => self.restore(path, sure),
+            Job::WriteList => self.write_list(),
+            Job::Tables => self.offer_tables(),
+            Job::Ratings(path, replace) => self.take_ratings(path, replace),
+            Job::Nothing => {}
             Job::ChooseGames(id) => self.choose_games(Some(id.map_or(Into::New, Into::Known))),
             Job::FillsItself => {
                 self.set_filter(Filter::All);

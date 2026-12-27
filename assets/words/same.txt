@@ -1,0 +1,301 @@
+    id:
+  files:
+  steam:
+ (deleted)
+ (track 
+ Analog Stereo
+ Check it in the settings.
+ Digital Stereo
+ Digital Stereo (HDMI)
+ Digital Stereo (IEC958)
+ Giveaway
+ Mono
+ Pro
+ Stereo
+ in US stores
+ in {}
+ kr
+ min
+ ost
+ sdk
+ zł
+# Written by onlauncher. Changes made here are lost.
+, reversed
+, unless you want the extras
+, until {}
+1 min
+12 h played
+42 (a) b (c) S 7 40 40 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 98765 1 1
+42 (cut
+59 min
+6 December
+6 December 2026
+6.9 ms
+A game
+Accept
+Active
+Amazon Games
+Application
+Applications
+Arcade
+Atari 2600
+Atari 7800
+Atari Jaguar
+Atari Lynx
+Atari Lynx boot ROM
+Authorization
+Azahar
+Background
+Battery
+Battle.net
+Battle.net.exe
+Bearer {}
+Beta
+Both
+Cake
+Cake.gba
+Can{}
+Catalog
+Categories
+Cemu
+ClassInd {}
+ColecoVision BIOS
+Cover
+Crab
+Crab (USA) secret
+Crab Cakes
+Create
+Cube 
+DOSBox Staging
+Deutsch
+Development
+Device
+Disabled
+Discharging
+Discord refused
+Dolphin
+Dreamcast
+EA anti-cheat
+Easy Anti-Cheat
+Eneba
+English
+Epic
+Epic Games
+Epic Games Store
+Español
+European Central Bank's rate of 24 December
+Exec
+Experimental
+Famicom Disk System
+Famicom Disk System BIOS
+Fanatical
+Fen
+Figtree, 'onlauncher Greek', 'Segoe UI', 'SF Pro Display', 'Noto Sans', 'DejaVu Sans', sans-serif
+Flycast
+Four
+Français
+Friend {}
+Game Boy
+Game Boy Advance
+Game Boy Color
+Game Gear
+Game {}
+GameMode is not installed.
+Gamescope
+Gamescope is not installed.
+Hero
+HoYoverse anti-cheat
+Hotfix
+Humble Bundle
+Humble Store
+Hyperion
+Hyprland
+In RetroArch, open the Core Downloader and get a core for
+In a bundle{}
+Indie
+It was never cheaper{}.
+It was {}{}{}.
+Itch.io
+Itchio
+Kinguin
+Lamp & Quest
+Lamp &amp; Quest
+Lamp Quest
+Lamps
+LaunchApp 
+Loaded (CDKeys)
+Local
+Lowest ever{} {}, says {}
+Lutris
+Master System
+Mega CD
+Mega CD BIOS
+Mega Drive
+Mega Drive 32X
+Mesen
+Metacritic
+Metadata
+Minecraft
+Minecraft {}
+Music
+My Games
+My games
+Nederlands
+Neo Geo
+Neo Geo BIOS
+Neo Geo Pocket
+NetEase anti-cheat
+Nintendo 3DS
+Nintendo 64
+Nintendo DS
+Nintendo Entertainment System
+One
+Only {} above the lowest{}.
+Open onlauncher with a controller
+PC Engine
+PC Engine CD
+PC Engine CD system card
+Path
+Pictures
+PlayStation 2
+PlayStation 2 BIOS
+PlayStation 3
+PlayStation 3 system software
+PlayStation BIOS
+PlayStation Portable
+Playtime
+Previous
+Pro
+Programs
+Proton 
+Public
+Reboot
+Remove it in Heroic.
+RetroArch emulator
+Ricochet
+Right Shift + F12
+Roaming
+Roblox
+Rosalie's Mupen GUI
+Running
+SELECT DISTINCT ?steam ?page WHERE {}
+SELECT gameReleaseKey, type, value FROM ProductPurchaseDates
+Saturn
+Saturn BIOS
+Saved Games
+Saves
+Secret name
+Secret thing
+Secret tool
+Settings
+Software
+Something else
+Start onlauncher with the PC
+Steam
+Steam Linux Runtime
+Stopped
+String
+Super Nintendo
+Suspend
+Switch
+Switch keys and firmware
+Take back your own {}
+Terminal
+Test
+The
+The backup could not be written. Check the free space on your drive.
+The games one by one are cheaper, {}{}.
+The menu was visible {} ms after the button
+The saves were not backed up. {}
+The startup entry could not be read: {}
+The {}.
+This desktop
+Three
+Thumbnail
+Timestamp
+Too long
+Two
+Type
+Ubisoft
+Ubisoft Store
+Under {}10
+Under {}5
+Utility
+Valve
+Vanguard
+Videos
+Virtual Boy
+Wii
+Wii U
+Wine
+X11 Layout:
+Xbox
+Xbox 360
+Xbox BIOS, boot ROM and hard disk image
+Xenia
+Xorg
+Xwayland
+\n  files:\n
+a b
+a iniciar
+a rating goes from 0.5 to 5
+an 
+art book
+avvio in corso
+changed task to Completed
+changed task to Failed
+closewindow address:0x{}
+crab (USA)
+deal {} {}
+dedicated server
+disc 
+disk 
+ffmpeg can't start: {}
+ffmpeg could not read it
+ffmpeg did not start
+ffmpeg is gone
+file 
+focuswindow address:0x{}
+hl.dsp.focus({}{}{}' )
+hl.dsp.window.close({}{}{}' )
+it broke off
+it is the latest already
+it was changed to a binary file by another program
+it was over already
+lutris-wrapper: {}
+movetoworkspacesilent {},address:0x{}
+newest first
+newest first, and the one cut short is the same one
+nothing is ever taken out
+onlauncher in-game overlay
+onlauncher library
+onlauncher menu
+onlauncher {} on {}
+onlauncher {} on {}\n\n{}\n
+onlauncher: show
+original score
+reading it went wrong
+se lansează
+search "{}"; fields {}; limit 50;
+side 
+step {}, {}
+the 
+the rarest is the last
+the types differ between systems
+those close to the one in focus
+today is not over yet
+waiting for user response
+what could not be fetched waits until the page opens again
+wird gestartet
+wordt gestart
+{} after {} s
+{} audio devices are not supported
+{} in the United States
+{} is {} on {}{}{}. {}
+{} is {} your wishlist
+{} less than the games one by one.
+{} {} that opens .{} files.
+{} {}{} ago
+đang khởi động
+Ελληνικά
+γίνεται εκκίνηση

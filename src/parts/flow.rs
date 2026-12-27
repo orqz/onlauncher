@@ -151,7 +151,7 @@ fn count(time: Res<Time>, still: Res<Still>, mut numbers: Query<(&mut Count, &mu
         let now = count.at.at.round() as u32;
         if count.shown != Some(now) {
             count.shown = Some(now);
-            text.0 = format!("{now}{}", count.unit);
+            text.0 = crate::words::say(&format!("{now}{}", count.unit));
         }
     }
 }

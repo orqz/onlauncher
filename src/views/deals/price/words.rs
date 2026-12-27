@@ -1,5 +1,6 @@
 //! The left side: the logo, the price, whether to buy it now, the buttons, and what the game is about.
 use super::{BELOW, BUTTONS, HEAD, LEFT, LOWEST, Layout, PRICE, Root, Screen, TAG, VERDICT, saving};
+use crate::words::{count, say};
 use crate::{
     art::Art,
     input::Click,
@@ -111,7 +112,8 @@ pub fn update(
                 commands.spawn((picture(Some(path), 600, Fit::Within(size), node), ChildOf(part)));
             }
             None => {
-                let (words, size) = fit(&sheet.title, room.min(760.0), &[(40.0, 1), (32.0, 1), (26.0, 2)]);
+                let (words, size) =
+                    fit(&crate::words::name(&sheet.title), room.min(760.0), &[(40.0, 1), (32.0, 1), (26.0, 2)]);
                 commands.spawn((
                     text(words, size, 800, Color::NONE),
                     LineHeight::RelativeToFont(1.1),
@@ -161,7 +163,7 @@ pub fn update(
     if memory.verdict.turn(format!("{verdict:?}"), &mut flows)
         && let Some((bold, light)) = verdict
     {
-        let length = (bold.chars().count() + light.chars().count()) as f32;
+        let length = (count(&bold) + count(&light)) as f32;
         let size = [40.0, 32.0, 26.0].into_iter().find(|size| length * size * 0.5 < room).unwrap_or(26.0);
         let node = Node { align_items: AlignItems::Baseline, column_gap: px(size * 0.28), ..place(VERDICT, 54.0) };
         let part = commands.spawn((node, Flow::arrive(3, RISE), Pickable::IGNORE, ChildOf(root))).id();
@@ -225,9 +227,9 @@ pub fn update(
             let (mut words, size) = fit(&details.description, room, &[(27.0, 3)]);
             // Never stops in the middle of a word.
             if words != details.description
-                && let Some((whole, _)) = words.rsplit_once(' ')
+                && let Some((whole, _)) = say(&words).rsplit_once(' ')
             {
-                words = format!("{}…", whole.trim_end_matches([',', '.', ' ']));
+                words = crate::words::name(&format!("{}…", whole.trim_end_matches([',', '.', ' '])));
             }
             let words = (
                 text(words, size, 500, Color::NONE),
@@ -335,7 +337,7 @@ fn price(
             let now = if to.fract() == 0.0 { at.at.round() } else { (at.at * 100.0).round() / 100.0 };
             // "Free" only at the very end.
             let now = if *to >= 0.005 { now.max(0.01) } else { now.max(0.0) };
-            text.set_if_neq(Text(money(now, currency)));
+            text.set_if_neq(Text(say(&money(now, currency))));
         }
     }
 }
@@ -374,7 +376,7 @@ fn buttons(
     let all = sheet.buttons();
     // On narrow screens the last ones are only an icon.
     let wide = |button: Buy| {
-        name(button, sheet, app).chars().count().max(match button {
+        count(&name(button, sheet, app)).max(match button {
             Buy::Wish => 11,
             Buy::Target => 12,
             _ => 0,

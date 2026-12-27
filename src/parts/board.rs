@@ -31,8 +31,8 @@ const SLEEVE: f32 = 150.0;
 const CIRCLE: f32 = 84.0;
 const TOOLS: f32 = 166.0;
 /// The line of a slider, and where it starts in its row.
-const SLIDE: f32 = 270.0;
-const SLIDE_AT: f32 = 212.0;
+const SLIDE: f32 = 244.0;
+const SLIDE_AT: f32 = 238.0;
 const HANDLE: f32 = 36.0;
 const CARD: Color = Color::srgba(0.102, 0.102, 0.122, 0.985);
 /// Colours are mixed as light, so these are fainter than they look.

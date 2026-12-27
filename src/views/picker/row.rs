@@ -324,7 +324,8 @@ pub fn update(
             slot.title = wanted;
             commands.entity(slot.words).despawn_related::<Children>();
             if wanted.is_some() {
-                let (words, letters) = home::fit(&game.title, COVER.x - 60.0, &[(40.0, 3), (34.0, 4), (28.0, 6)]);
+                let (words, letters) =
+                    home::fit(&crate::words::name(&game.title), COVER.x - 60.0, &[(40.0, 3), (34.0, 4), (28.0, 6)]);
                 let words = (
                     theme::text(words, letters, 700, Color::NONE),
                     TextLayout::justify(Justify::Center),

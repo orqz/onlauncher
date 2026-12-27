@@ -553,7 +553,8 @@ fn card(
     let root = commands.spawn((shape, Fade(0.0), ChildOf(top))).id();
     if !has_cover {
         // Lies below the cover, in case one is found later.
-        let (words, size) = home::fit(&game.title, layout.card.x - 48.0, &[(30.0, 3), (25.0, 4), (22.0, 5)]);
+        let (words, size) =
+            home::fit(&crate::words::name(&game.title), layout.card.x - 48.0, &[(30.0, 3), (25.0, 4), (22.0, 5)]);
         let node = Node { align_items: AlignItems::Center, padding: px(24).all(), ..fill() };
         commands.spawn((node, Pickable::IGNORE, ChildOf(root))).with_child((
             theme::text(words, size, 700, Color::NONE),
@@ -631,7 +632,7 @@ fn words(
     if let Some(reason) = &reason {
         commands.spawn((tag(reason.as_str(), 17.0, theme::DARK, theme::OUTLINE_DARK), ChildOf(column)));
     }
-    let (title, _) = home::fit(&game.title, width, &[(23.0, 2)]);
+    let (title, _) = home::fit(&crate::words::name(&game.title), width, &[(23.0, 2)]);
     let title = (theme::text(title, 23.0, 700, Color::NONE), LineHeight::RelativeToFont(1.22), Paint(theme::DARK));
     commands.spawn((title, ChildOf(column)));
     Words { root, column, tag: reason }

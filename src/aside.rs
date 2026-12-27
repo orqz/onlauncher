@@ -305,6 +305,11 @@ fn step(
             } else {
                 window.set_minimized(true);
             }
+            // Once this window is really gone.
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(500));
+                onlauncher_core::typing::tidy(true);
+            });
             art.put_away(&mut images);
             aside.place = Place::Away(saved);
             aside.moved = now;

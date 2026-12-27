@@ -1,5 +1,6 @@
 //! At the right: what is missing before the game can start, or friends who are in it now.
 use super::{Motion, Nodes, front::Recedes, place::RIGHT};
+use crate::words::name;
 use crate::{
     friends::{Friend, Friends},
     motion::Still,
@@ -196,7 +197,7 @@ fn person(panel: &mut ChildSpawnerCommands, friend: &Friend) {
     panel.spawn((line(82.0), Pickable::IGNORE)).with_children(|line| {
         line.spawn(avatar(&friend.name, friend.avatar.clone(), theme::face(&friend.name), Some(theme::ONLINE)));
         line.spawn((words(), Pickable::IGNORE)).with_children(|words| {
-            words.spawn((label(friend.name.as_str(), 23.0, 600, theme::WHITE), Cut::new(friend.name.as_str())));
+            words.spawn((label(name(&friend.name), 23.0, 600, theme::WHITE), Cut::new(name(&friend.name))));
             words.spawn(label("Playing now", 19.0, 500, theme::MUTED));
         });
     });

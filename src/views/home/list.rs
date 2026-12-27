@@ -3,6 +3,7 @@
 //! A row is in three layers, from back to front: the glass, the light words, and the cover with the dark words. The
 //! plate lies between the last two, so it hides the light words and shows the dark ones, exactly as far as it reaches.
 use super::{Layout, Screen, Target, put, reason};
+use crate::words::name;
 use crate::{
     backdrop::{Glass, Stage},
     friends::Friends,
@@ -360,7 +361,7 @@ fn row(
         ..at(left, 0.0, layout.width - left - 20.0, CARD)
     };
     // Dark letters on white look thinner than white ones on dark.
-    let title = |color, weight| (label(game.title.as_str(), 25.0, weight, color), Cut::new(game.title.as_str()));
+    let title = |color, weight| (label(name(&game.title), 25.0, weight, color), Cut::new(name(&game.title)));
 
     let node = Node { border_radius: BorderRadius::all(px(26)), ..card() };
     let back = commands.spawn((glass.card(node), ChildOf(parts.glass))).id();

@@ -52,7 +52,7 @@ fn about_item(app: &App, item: &Item, today: Date) -> About {
         View::Finished => {
             about.halves = app.config.rating(&item.id).map_or(0, |rating| rating.halves());
             if about.halves == 0 {
-                about.lines.push(item.title.clone());
+                about.lines.push(crate::words::name(&item.title));
             }
             about.lines.extend(item.finished.map(|date| you::day(date, today)));
         }
@@ -65,7 +65,7 @@ fn about_item(app: &App, item: &Item, today: Date) -> About {
                 false => format!("Last played {}", you::day(date, today)),
             }));
         }
-        _ => about.lines.push(item.title.clone()),
+        _ => about.lines.push(crate::words::name(&item.title)),
     }
     about
 }
@@ -306,7 +306,7 @@ fn card(commands: &mut Commands, top: Entity, item: &Item, index: usize) -> Card
     let shape = (node, BackgroundColor(Color::NONE), Paint(CARD), Press::default(), Click(Action::Pick(index)));
     let root = commands.spawn((shape, Fade(0.0), ChildOf(top))).id();
     // Lies below the cover, for games without one.
-    let (title, size) = home::fit(&item.title, COVER.x - 48.0, &[(30.0, 3), (25.0, 4), (22.0, 5)]);
+    let (title, size) = home::fit(&crate::words::name(&item.title), COVER.x - 48.0, &[(30.0, 3), (25.0, 4), (22.0, 5)]);
     let node = Node { align_items: AlignItems::Center, padding: px(24).all(), ..filling() };
     commands.spawn((node, Pickable::IGNORE, ChildOf(root))).with_child((
         text(title, size, 700, Color::NONE),
@@ -444,7 +444,7 @@ pub fn about(
             commands.spawn((picture(Some(path), LOGO_PIXELS, Fit::Within(LOGO), Node::default()), ChildOf(title)));
         }
         None => {
-            let (words, size) = home::fit(&game.title, room.min(1100.0), &[(66.0, 1), (52.0, 2)]);
+            let (words, size) = home::fit(&crate::words::name(&game.title), room.min(1100.0), &[(66.0, 1), (52.0, 2)]);
             let words = (text(words, size, 800, Color::NONE), LineHeight::RelativeToFont(1.04), Paint(theme::WHITE));
             commands.spawn((words, ChildOf(title)));
         }

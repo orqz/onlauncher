@@ -63,7 +63,7 @@ enum Said {
     /// Whether Discord is open, and whether the game shows numbers, if it can.
     Around(bool, Option<bool>),
     /// The window to type in is there.
-    Visit(Result<Visit, String>),
+    Visit(Result<Box<Visit>, String>),
     /// The game was asked to close, or ended by force.
     Closing(Result<usize, String>),
     Picture(Result<std::path::PathBuf, String>),
@@ -195,7 +195,7 @@ fn tend(
             recording.stop();
         }
         if std::mem::take(&mut over.changed) {
-            let _ = overlay::apply(&app.config);
+            overlay::tidy(&app.config);
         }
     }
     let Some(game) = game.filter(|_| trip.phase == Phase::Gone) else {
@@ -298,7 +298,7 @@ fn tend(
             Said::Around(discord, numbers) => over.around = (discord, numbers),
             // The menu may have been closed meanwhile.
             Said::Visit(Ok(visit)) if over.menu.is_none() => visit.back(),
-            Said::Visit(Ok(visit)) => over.type_into(visit, &mut app),
+            Said::Visit(Ok(visit)) => over.type_into(*visit, &mut app),
             Said::Visit(Err(problem)) => {
                 over.say(problem);
                 over.close_menu();
@@ -482,7 +482,7 @@ impl Over {
                 app.config.comfort.microphone = !app.config.comfort.microphone;
                 app.save();
             }
-            Spot::Write if self.around.0 => self.voice.run(|| Said::Visit(Visit::discord())),
+            Spot::Write if self.around.0 => self.voice.run(|| Said::Visit(Visit::discord().map(Box::new))),
             Spot::Write => self.type_into(Visit::stay(), app),
             Spot::Numbers => {
                 let shown = !self.around.1.unwrap_or(false);

@@ -12,6 +12,7 @@ pub mod own_art;
 pub mod owned;
 mod peek;
 mod pick;
+pub mod places;
 mod roms;
 pub mod search;
 mod shortcut;

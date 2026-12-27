@@ -4,6 +4,7 @@ use super::{
     place::{Layout, PAD},
     row::{GREY, HALF, centered, lines},
 };
+use crate::words::say;
 use crate::{
     input::Click,
     motion::Still,
@@ -131,7 +132,7 @@ pub fn update(
     since.1 = if since.0 == count { since.1 + time.delta_secs() } else { 0.0 };
     since.0 = count;
     let words = match count {
-        0 => "Type or paste it here".to_owned(),
+        0 => say("Type or paste it here"),
         1..=ROOM => shown,
         _ => shown.chars().skip(count - ROOM).collect(),
     };
@@ -146,10 +147,10 @@ pub fn update(
             (_, false) => theme::WHITE,
         }));
     }
-    let problem = field.problem.unwrap_or_default();
+    let problem = say(field.problem.unwrap_or_default());
     for mut text in &mut problems {
         if text.0 != problem {
-            text.0 = problem.into();
+            text.0.clone_from(&problem);
         }
     }
     // Breathes while nothing is typed.

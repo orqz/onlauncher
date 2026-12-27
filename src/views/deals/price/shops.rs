@@ -1,6 +1,7 @@
 //! Every place that sells the game, best first, and key sites in a group of their own.
 //! The white plate and the dark words on it work as in the row of deals.
 use super::{CARD, Layout, REACH, Root, Screen};
+use crate::words::count;
 use crate::{
     backdrop::{Glass, Pane, Stage},
     input::Click,
@@ -170,7 +171,7 @@ fn put(commands: &mut Commands, poses: &mut Query<&mut Pose>, part: Entity, at: 
 
 /// How many lines words take at this size. Better one too many than one too few.
 fn lines(words: &str, size: f32) -> f32 {
-    (words.chars().count() as f32 * size * 0.53 / (CARD - 2.0 * SIDE)).ceil().max(1.0)
+    (count(words) as f32 * size * 0.53 / (CARD - 2.0 * SIDE)).ceil().max(1.0)
 }
 
 fn card(
@@ -251,9 +252,9 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
         ..default()
     };
     let price = offer.price.as_deref().unwrap_or("Open");
-    let front = offer.before.chars().count() as f32;
+    let front = count(offer.before) as f32;
     // What the price leaves for the name.
-    let wide = price.chars().count() as f32 * 16.5 + if front > 0.0 { front * 11.5 + 9.0 } else { 0.0 };
+    let wide = count(price) as f32 * 16.5 + if front > 0.0 { front * 11.5 + 9.0 } else { 0.0 };
     let room = CARD - 2.0 * SIDE - 16.0 - wide.max(60.0);
     let node = Node {
         position_type: PositionType::Absolute,
@@ -268,7 +269,7 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
         commands.spawn((label(words, size, weight, color), Cut::new(words), ChildOf(line)));
     };
     // A long name next to a price in dollars gets smaller letters rather than an end cut off.
-    let size = if offer.name.chars().count() as f32 * 15.0 > room && front > 0.0 { 21.0 } else { 25.0 };
+    let size = if count(&offer.name) as f32 * 15.0 > room && front > 0.0 { 21.0 } else { 25.0 };
     line(&offer.name, size, 700, ink, room);
     if !offer.note.is_empty() {
         line(

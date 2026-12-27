@@ -1,5 +1,6 @@
 //! What is in the menu over a game, and what it looks like.
 use super::{Over, typing};
+use crate::words::name;
 use crate::{
     friends::Friends,
     motion::{Feel, Spring, Still},
@@ -177,7 +178,7 @@ impl Menu {
                 // Names of games can be too long for words of this size.
                 head: Head::Words(
                     "Close the game?".into(),
-                    format!("{}: what is not saved is lost", short(&facts.title)),
+                    format!("{}: what is not saved is lost", name(&short(&facts.title))),
                 ),
                 cards: vec![Card { id: 12, items: Items::Rows(rows), last: false }],
                 focus,
@@ -222,8 +223,8 @@ impl Menu {
 
 fn played(facts: &Facts) -> String {
     match (facts.played / 60.0) as u64 {
-        0 => short(&facts.title),
-        minutes => format!("{} for {}", short(&facts.title), crate::you::time(minutes * 60)),
+        0 => name(&short(&facts.title)),
+        minutes => format!("{} for {}", name(&short(&facts.title)), crate::you::time(minutes * 60)),
     }
 }
 

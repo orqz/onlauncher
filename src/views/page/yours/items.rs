@@ -160,7 +160,7 @@ fn achievements(app: &App, game: &Game, plan: &Plan, today: Date, items: &mut Ve
     };
     // Where these words end is not known before they are drawn, so this is a careful guess.
     let room = plan.heading().width() / 13.5;
-    let lines = (about.chars().count() as f32 / room).ceil().max(1.0) as usize;
+    let lines = (crate::words::count(&about) as f32 / room).ceil().max(1.0) as usize;
     let [fan, title_place, words, button_place] = plan.help(lines);
     if answer == Some(&Achievements::NotSetUp) {
         let shots = app.detail(game).map_or(&[][..], |details| &details.screenshots);

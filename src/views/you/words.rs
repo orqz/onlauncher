@@ -156,7 +156,7 @@ pub fn update(
     if group.game != game {
         commands.entity(group.key).despawn_related::<Children>();
         if let Some(game) = &game {
-            let (game, _) = fit(game, 620.0, &[(19.0, 1)]);
+            let (game, _) = fit(&crate::words::name(game), 620.0, &[(19.0, 1)]);
             let entries = [(game, theme::WHITE), ("Other games".into(), theme::WHITE.with_alpha(super::chart::OTHER))];
             for (words, color) in entries {
                 let square =

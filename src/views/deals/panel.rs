@@ -164,7 +164,7 @@ pub fn update(
     let words =
         if app.market_waits() { String::new() } else { format!("{count} game{}", if count == 1 { "" } else { "s" }) };
     if let Ok(mut text) = texts.get_mut(parts.count) {
-        text.set_if_neq(Text(words));
+        text.set_if_neq(Text(crate::words::say(&words)));
     }
 }
 

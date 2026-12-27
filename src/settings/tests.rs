@@ -39,7 +39,7 @@ fn the_focus_goes_from_the_menu_to_the_panel_and_back() {
 #[test]
 fn the_volume_goes_in_steps_and_stops_at_the_ends() {
     let mut app = settings(Section::General);
-    go(&mut app, &[Action::Right, Action::Down, Action::Down, Action::Right]);
+    go(&mut app, &[Action::Right, Action::Down, Action::Down, Action::Down, Action::Right]);
     assert_eq!((app.settings.item(), app.config.sound.volume), (Item::Volume, 0.75));
     app.cue = None;
     go(&mut app, &[Action::Right]);
@@ -58,7 +58,7 @@ fn starting_with_the_pc_waits_for_its_answer() {
     let mut app = settings(Section::General);
     let status = |state, note: Option<&str>| autostart::Status { state, note: note.map(String::from) };
     // Nothing is known yet, so nothing can be changed.
-    go(&mut app, &[Action::Right, Action::Accept]);
+    go(&mut app, &[Action::Right, Action::Down, Action::Accept]);
     assert!(app.settings.jobs.is_empty());
     app.hear(News::Autostart(status(autostart::State::Off, None), None));
     go(&mut app, &[Action::Accept, Action::Accept]);
@@ -228,7 +228,7 @@ fn nobody_hears_of_discord_without_an_application() {
     let mut app = settings(Section::Connections);
     app.look_at_discord();
     if !friends::discord_ready(&app.config) {
-        assert_eq!(app.settings.items(), [STEAM, BEAT]);
+        assert_eq!(app.settings.items(), [STEAM, BEAT, Item::Reports]);
         assert!(app.question().is_none());
     }
     let app = with_discord();
@@ -247,7 +247,7 @@ fn what_friends_see_can_be_changed() {
     assert_eq!((discord.emulated, discord.private, discord.browsing), (Showing::Nothing, Private::Neutral, true));
     // Without the switch the rest does not matter.
     go(&mut app, &[Action::Set(Spot::Row(Item::Discord))]);
-    assert!(!app.config.discord.on && app.settings.items().last() == Some(&Item::Discord));
+    assert!(!app.config.discord.on && app.settings.items() == [STEAM, BEAT, Item::Discord, Item::Reports]);
     go(&mut app, &[Action::Accept]);
     assert!(app.config.discord.on && app.settings.jobs == [Job::Discord] && app.settings.unsaved.is_some());
 }

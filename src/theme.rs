@@ -1,4 +1,5 @@
 //! Colours and type. Sizes assume a 1080-unit tall screen.
+use crate::{views::parts::Cut, words};
 use bevy::{
     prelude::*,
     text::{Font, LetterSpacing},
@@ -32,17 +33,17 @@ pub const BAD: Color = Color::srgb(0.965, 0.529, 0.455);
 /// Left edge of screens that fill the window.
 pub const EDGE: f32 = 214.0;
 
-/// Figtree first, then the system's own font for letters it does not have.
-const FONTS: &str = "Figtree, 'Segoe UI', 'SF Pro Display', 'Noto Sans', 'DejaVu Sans', sans-serif";
+/// Figtree first, then our own Greek letters, then the system's font for all others.
+const FONTS: &str = "Figtree, 'onlauncher Greek', 'Segoe UI', 'SF Pro Display', 'Noto Sans', 'DejaVu Sans', sans-serif";
 
 /// Keeps the fonts loaded.
 #[derive(Resource)]
 struct Fonts {
-    _figtree: [Handle<Font>; 4],
+    _files: [Handle<Font>; 8],
 }
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.init_resource::<TextSize>().add_systems(PostUpdate, enlarge.before(bevy::ui::UiSystems::Prepare));
+    app.init_resource::<TextSize>().add_systems(PostUpdate, (enlarge, translate).before(bevy::ui::UiSystems::Prepare));
     app.add_systems(PreStartup, load).add_systems(Update, warm_up);
 }
 
@@ -123,8 +124,9 @@ fn warm_up(
     if *warmed != scale.0 {
         (*done, *warmed) = (0, scale.0);
     }
-    let Some(&(size, weight)) = STYLES.get(*done / LETTERS.len()) else { return };
-    let letters = if size < HUGE { LETTERS[*done % LETTERS.len()] } else { "0123456789.€$" };
+    let sets = [LETTERS[0], LETTERS[1], words::letters()];
+    let Some(&(size, weight)) = STYLES.get(*done / sets.len()) else { return };
+    let letters = if size < HUGE { sets[*done % sets.len()] } else { "0123456789.€$" };
     let letters = text(letters, size, weight, Color::NONE);
     let node = Node { position_type: PositionType::Absolute, ..default() };
     *last = Some(commands.spawn((letters, node, Visibility::Hidden)).id());
@@ -132,13 +134,17 @@ fn warm_up(
 }
 
 fn load(mut fonts: ResMut<Assets<Font>>, mut commands: Commands) {
-    let files: [&[u8]; 4] = [
+    let files: [&[u8]; 8] = [
         include_bytes!("../assets/fonts/Figtree-Medium.ttf"),
         include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
         include_bytes!("../assets/fonts/Figtree-Bold.ttf"),
         include_bytes!("../assets/fonts/Figtree-ExtraBold.ttf"),
+        include_bytes!("../assets/fonts/Greek-Medium.ttf"),
+        include_bytes!("../assets/fonts/Greek-SemiBold.ttf"),
+        include_bytes!("../assets/fonts/Greek-Bold.ttf"),
+        include_bytes!("../assets/fonts/Greek-ExtraBold.ttf"),
     ];
-    commands.insert_resource(Fonts { _figtree: files.map(|file| fonts.add(Font::from_bytes(file.to_vec()))) });
+    commands.insert_resource(Fonts { _files: files.map(|file| fonts.add(Font::from_bytes(file.to_vec()))) });
 }
 
 /// Steps above the usual size of small words.
@@ -169,10 +175,29 @@ fn enlarge(size: Res<TextSize>, mut texts: Query<(Ref<Usual>, &mut TextFont)>) {
     }
 }
 
-/// There are files for the weights 500, 600, 700 and 800.
+/// What a text says in English, for when the user chooses another language.
+#[derive(Component)]
+struct English(String);
+
+fn translate(app: Option<Res<crate::state::App>>, mut texts: Query<(&English, &mut Text, Option<&mut Cut>)>) {
+    if !app.is_some_and(|app| app.is_changed() && words::speak(app.config.comfort.language)) {
+        return;
+    }
+    // Those without words are written by a system of their own.
+    for (english, mut text, cut) in texts.iter_mut().filter(|(english, ..)| !english.0.is_empty()) {
+        text.0 = words::say(&english.0);
+        if let Some(mut cut) = cut {
+            *cut = Cut::new(english.0.as_str());
+        }
+    }
+}
+
+/// In the language of the user. There are files for the weights 500, 600, 700 and 800.
 pub fn text(value: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
+    let value = value.into();
     (
-        Text::new(value),
+        Text::new(words::say(&value)),
+        English(value),
         TextFont {
             font: FontSource::families(FONTS),
             font_size: FontSize::Px(size),

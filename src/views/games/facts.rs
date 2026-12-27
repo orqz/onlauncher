@@ -96,7 +96,8 @@ pub fn update(
             commands.spawn((picture(Some(path), LOGO_PIXELS, Fit::Within(room), Node::default()), ChildOf(title)));
         }
         None => {
-            let (words, size) = home::fit(&game.title, layout.room.min(1100.0), &[(66.0, 1), (48.0, 2)]);
+            let (words, size) =
+                home::fit(&crate::words::name(&game.title), layout.room.min(1100.0), &[(66.0, 1), (48.0, 2)]);
             let words = (theme::text(words, size, 800, Color::NONE), Paint(theme::WHITE));
             commands.spawn((words, ChildOf(title)));
         }
@@ -125,7 +126,7 @@ fn facts(app: &App, friends: &Friends, game: &onlauncher_core::Game) -> Vec<Stat
     });
     facts.extend(playing.map(|friend| Stat {
         number: None,
-        word: friend.name.chars().take(16).collect(),
+        word: crate::words::name(&friend.name.chars().take(16).collect::<String>()),
         about: "is playing".into(),
     }));
     facts

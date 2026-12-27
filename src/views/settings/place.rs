@@ -12,7 +12,8 @@ const PITCH: f32 = CARD + 14.0;
 pub const RIM: f32 = 16.0;
 /// Left and right of what is in a row.
 pub const PAD: f32 = 34.0;
-const ROW: f32 = 104.0;
+/// Nine of them fit on the screen.
+const ROW: f32 = 101.0;
 const NUMBERS: f32 = 198.0;
 const FIELD: f32 = 456.0;
 /// The panel moves down on low screens, to stay clear of the profile.

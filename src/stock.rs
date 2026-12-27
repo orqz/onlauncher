@@ -34,7 +34,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub struct Stock {
     /// Games as their stores describe them.
-    installed: Vec<Game>,
+    pub installed: Vec<Game>,
     owned: Vec<Game>,
     history: History,
     pub entries: Entries,

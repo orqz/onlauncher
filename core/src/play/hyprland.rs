@@ -11,7 +11,9 @@ pub struct Window {
     pub address: String,
     pub class: String,
     pub title: String,
-    pub workspace: i64,
+    pub pid: u64,
+    /// Its name, as special ones have no number.
+    pub workspace: String,
     /// 0 for not at all, 1 for a large window, 2 for the whole screen.
     pub fullscreen: u64,
     /// How many windows had the focus since. 0 has it now.
@@ -67,7 +69,8 @@ impl Hyprland {
                 address: address.into(),
                 class: window["class"].as_str()?.into(),
                 title: window["title"].as_str()?.into(),
-                workspace: window["workspace"]["id"].as_i64()?,
+                pid: window["pid"].as_u64()?,
+                workspace: window["workspace"]["name"].as_str()?.into(),
                 fullscreen: window["fullscreen"].as_u64().unwrap_or(0),
                 rank: window["focusHistoryID"].as_u64()?,
             })
@@ -95,6 +98,22 @@ impl Hyprland {
             )
     }
 
+    /// Different every time the desktop starts, as addresses mean nothing after that.
+    pub fn session(&self) -> String {
+        self.folder.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// The special workspaces that are open, without the word in front.
+    pub fn open_specials(&self) -> Vec<String> {
+        let screens: Vec<Value> =
+            self.say("j/monitors").and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or_default();
+        screens.iter().filter_map(|screen| special(screen["specialWorkspace"]["name"].as_str()?)).collect()
+    }
+
+    pub fn toggle_special(&self, name: &str) -> bool {
+        self.dispatch(&format!("hl.dsp.workspace.toggle_special('{name}')"), &format!("togglespecialworkspace {name}"))
+    }
+
     /// Closes the windows of these programs the way Alt+F4 does, so they can still ask or save something.
     /// Returns how many there were.
     pub fn close_windows_of(&self, programs: &[u32]) -> usize {
@@ -111,6 +130,13 @@ impl Hyprland {
         });
         closed.count()
     }
+}
+
+/// The name after "special:". It goes into commands, so only plain ones count.
+fn special(workspace: &str) -> Option<String> {
+    let name = workspace.strip_prefix("special:")?;
+    let plain = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte));
+    plain.then(|| name.to_owned())
 }
 
 /// Addresses go into commands, so nothing else may pass for one.

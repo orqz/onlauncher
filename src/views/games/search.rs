@@ -1,5 +1,6 @@
 //! What is searched for, and the letters to type it with a controller.
 use super::{BAR, KEYS, Layout, TOP};
+use crate::words::{name, say};
 use crate::{
     grid::{self, Part},
     input::Click,
@@ -53,7 +54,7 @@ pub fn field(
         commands.spawn((icon(Icon::Search, 46.0, theme::WHITE), ChildOf(row)));
         let line = Node { column_gap: px(8), align_items: AlignItems::Center, ..default() };
         let line = commands.spawn((line, Pickable::IGNORE, ChildOf(row))).id();
-        let words = commands.spawn((label(typed.as_str(), 62.0, 800, theme::WHITE), ChildOf(line))).id();
+        let words = commands.spawn((label(name(typed), 62.0, 800, theme::WHITE), ChildOf(line))).id();
         let caret = Node { width: px(4), height: px(58), ..default() };
         let caret = commands.spawn((pill(caret, theme::WHITE), Fade(1.0), Calm, Pickable::IGNORE, ChildOf(line))).id();
         let place = Node { margin: px(16).left(), ..default() };
@@ -69,7 +70,7 @@ pub fn field(
         text.set_if_neq(Text(shown));
     }
     if let Ok(mut text) = texts.get_mut(count) {
-        text.set_if_neq(Text(found));
+        text.set_if_neq(Text(say(&found)));
     }
     // The line stands still while somebody types, and blinks softly after that.
     memory.age += time.delta_secs();

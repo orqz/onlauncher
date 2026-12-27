@@ -1,5 +1,6 @@
 //! The quick menu, which comes in from the right over any screen.
 use super::{Draw, unit};
+use crate::words::name;
 use crate::{
     backdrop::{Boot, INSET, Stage},
     clock,
@@ -256,7 +257,7 @@ fn contents(app: &App, friends: &Friends, rest: &Rest) -> Board {
             _ => None,
         });
         let playing = app.playing.as_ref().and_then(|id| app.games.iter().find(|game| game.id == *id));
-        let note = playing.map(|game| format!("{} is still open", game.title)).unwrap_or_default();
+        let note = playing.map(|game| format!("{} is still open", name(&game.title))).unwrap_or_default();
         return Board {
             head: Head::Words("See you later".into(), note),
             cards: vec![Card { id: 9, items: Items::Rows(ends.collect()), last: false }],
@@ -298,8 +299,8 @@ pub fn song(app: &App) -> Option<Card> {
     };
     let sleeve = board::Sleeve {
         picture: app.sleeve().cloned(),
-        title: song.title.clone(),
-        artist: song.artist.clone(),
+        title: name(&song.title),
+        artist: name(&song.artist),
         buttons: [
             button(Press::Previous, Icon::SkipBack),
             button(Press::Pause, if song.playing { Icon::Pause } else { Icon::Play }),
@@ -320,7 +321,7 @@ pub fn sound(app: &App) -> Option<Card> {
         sound.extend(speakers.outputs.iter().enumerate().map(|(at, output)| Row {
             height,
             end: Tail::Chosen(at == speakers.at),
-            ..Row::new(id(Spot::Output(at)), Icon::Headphones, &output.name)
+            ..Row::new(id(Spot::Output(at)), Icon::Headphones, name(&output.name))
         }));
     } else if speakers.outputs.len() > 1 {
         let name = speakers.output().map(|output| output.name.clone()).unwrap_or_default();
@@ -339,9 +340,9 @@ pub fn people(app: &App, friends: &Friends, most: usize) -> Option<Card> {
         Some(Row {
             height: FRIEND,
             face: Face::Person(friend.avatar.clone(), theme::face(&friend.name)),
-            note: playing.title.clone(),
+            note: name(&playing.title),
             end: Tail::Cover(playing.cover.clone()),
-            ..Row::new(id(spot), Icon::Controller, &friend.name)
+            ..Row::new(id(spot), Icon::Controller, name(&friend.name))
         })
     });
     let people: Vec<_> = people.take(most).collect();

@@ -8,7 +8,7 @@ mod opinion;
 pub(crate) mod saved;
 mod start;
 
-pub use comfort::{Clock, Comfort, Start, is_night};
+pub use comfort::{Clock, Comfort, Language, Start, is_night};
 pub use library::{Ask, Collection, Company, Library, Mood, OwnArt, Rule, Sort, SpareTime};
 pub use opinion::{Opinion, Rating};
 pub use start::{Gamescope, StartOptions};
