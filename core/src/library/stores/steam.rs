@@ -288,23 +288,33 @@ fn shortcuts(account: &Path) -> Vec<Game> {
 pub struct Update {
     /// Still to download, when Steam knows it already.
     pub bytes: Option<u64>,
+    /// Steam began with it. Whether it is at it right now is not in its files.
+    pub begun: bool,
 }
 
-/// The update waiting for a game, if there is one.
-pub fn update(appid: u32) -> Option<Update> {
-    waiting(manifest_of(appid)?.get("AppState")?)
+/// The updates that wait for these games, by Steam's own files. Nothing is asked of Steam.
+pub fn updates(appids: &[u32]) -> Vec<(u32, Update)> {
+    updates_in(&all_libraries(), appids)
+}
+
+fn updates_in(libraries: &[PathBuf], appids: &[u32]) -> Vec<(u32, Update)> {
+    let of = |appid: &u32| Some((*appid, waiting(manifest_in(libraries, *appid)?.get("AppState")?)?));
+    appids.iter().filter_map(of).collect()
 }
 
 fn waiting(app: &Value) -> Option<Update> {
     const UPDATE_REQUIRED: i64 = 2;
+    const UPDATE_RUNNING: i64 = 256;
+    const UPDATE_STARTED: i64 = 1024;
     let target = app.number("TargetBuildID").filter(|build| *build > 0);
     let newer = target.is_some_and(|target| app.number("buildid").is_some_and(|build| build != target));
-    if app.number("StateFlags")? & UPDATE_REQUIRED == 0 && !newer {
+    let flags = app.number("StateFlags")?;
+    if flags & UPDATE_REQUIRED == 0 && !newer {
         return None;
     }
     let number = |key| app.number(key).and_then(|bytes| u64::try_from(bytes).ok()).unwrap_or(0);
     let left = number("BytesToDownload").saturating_sub(number("BytesDownloaded"));
-    Some(Update { bytes: Some(left).filter(|left| *left > 0) })
+    Some(Update { bytes: Some(left).filter(|left| *left > 0), begun: flags & (UPDATE_RUNNING | UPDATE_STARTED) != 0 })
 }
 
 /// The add-ons of a game that are installed.
@@ -319,8 +329,12 @@ pub fn installed_extras(appid: u32) -> Vec<u32> {
 }
 
 fn manifest_of(appid: u32) -> Option<Value> {
+    manifest_in(&all_libraries(), appid)
+}
+
+fn manifest_in(libraries: &[PathBuf], appid: u32) -> Option<Value> {
     let name = format!("steamapps/appmanifest_{appid}.acf");
-    all_libraries().iter().find_map(|library| vdf::read(&library.join(&name)))
+    libraries.iter().find_map(|library| vdf::read(&library.join(&name)))
 }
 
 fn all_libraries() -> Vec<PathBuf> {
@@ -350,8 +364,12 @@ pub fn screenshots(appid: u32) -> Vec<PathBuf> {
 }
 
 fn screenshots_in(account: &Path, appid: u32) -> Vec<PathBuf> {
-    const MOST: usize = 500;
-    let entries = fs::read_dir(account.join(format!("760/remote/{appid}/screenshots"))).into_iter().flatten().flatten();
+    const MOST: usize = 20_000;
+    let entries = fs::read_dir(account.join(format!("760/remote/{appid}/screenshots")))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(MOST);
     let mut pictures: Vec<PathBuf> = entries
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| entry.path())
@@ -359,7 +377,6 @@ fn screenshots_in(account: &Path, appid: u32) -> Vec<PathBuf> {
         .collect();
     // Steam names them by date and time.
     pictures.sort_by(|a, b| b.cmp(a));
-    pictures.truncate(MOST);
     pictures
 }
 
@@ -533,10 +550,16 @@ mod tests {
         };
         assert_eq!(app(r#""StateFlags" "4" "TargetBuildID" "5" "BytesToDownload" "9""#), None);
         assert_eq!(app(r#""StateFlags" "4" "TargetBuildID" "0""#), None);
-        assert_eq!(app(r#""StateFlags" "6""#), Some(Update { bytes: None }));
+        assert_eq!(app(r#""StateFlags" "6""#), Some(Update { bytes: None, begun: false }));
+        assert_eq!(app(r#""StateFlags" "1030""#), Some(Update { bytes: None, begun: true }));
         let half = r#""StateFlags" "4" "TargetBuildID" "6" "BytesToDownload" "9" "BytesDownloaded" "4""#;
-        assert_eq!(app(half), Some(Update { bytes: Some(5) }));
+        assert_eq!(app(half), Some(Update { bytes: Some(5), begun: false }));
         assert_eq!(app(""), None);
+        // A broken file and a game that is not there say nothing.
+        let steam = fake_steam("steam-updates");
+        let libraries = libraries(&steam.0);
+        let waiting: Vec<_> = updates_in(&libraries, &[10, 13, 20, 99]).into_iter().map(|(appid, _)| appid).collect();
+        assert_eq!(waiting, [20]);
     }
 
     #[test]

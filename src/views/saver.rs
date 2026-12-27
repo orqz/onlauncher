@@ -66,6 +66,20 @@ struct Show {
     waiting: bool,
 }
 
+impl Show {
+    /// Whether the next picture can be shown now. Nothing is the next one when none of them can be read, so that at
+    /// least the time appears.
+    fn arrives(&mut self, loaded: bool, failed: bool) -> bool {
+        if self.waiting && failed && !self.album.is_empty() {
+            self.album.remove(self.turn % self.album.len());
+            return false;
+        }
+        let arrived = self.waiting && (loaded || self.album.is_empty());
+        self.waiting &= !arrived;
+        arrived
+    }
+}
+
 fn show(
     app: Res<App>,
     time: Res<Time>,
@@ -85,8 +99,10 @@ fn show(
 ) {
     let show = &mut *show;
     let dt = time.delta_secs().min(0.05);
-    if trip.resting != app.asleep {
-        trip.resting = app.asleep;
+    // The year in review has the whole window as well.
+    let alone = app.asleep || app.review.is_some();
+    if trip.resting != alone {
+        trip.resting = alone;
     }
     if !app.asleep && show.root.is_none() {
         return;
@@ -131,11 +147,9 @@ fn show(
     }
     show.spread.follow(1.0, if still.0 { Feel::from(2.0) } else { Feel::from(1.6) }, dt);
     let failed = current.is_some_and(|(_, _, scene, _)| scene.as_ref().is_some_and(|scene| art.failed(scene)));
-    let mut arrived = false;
-    if show.waiting && failed && count > 1 {
-        show.album.remove(show.turn % count);
-    } else if show.waiting && (hero.is_some() || current.is_none()) {
-        (show.waiting, show.age, arrived) = (false, 0.0, true);
+    let arrived = show.arrives(hero.is_some(), failed);
+    if arrived {
+        show.age = 0.0;
         show.spread = Spring::rest(if fresh { 1.0 } else { 0.0 });
         let Hero { sharp, soft } = hero.unwrap_or_default();
         let had = !fresh && material.new_art != Handle::default();
@@ -198,7 +212,7 @@ fn show(
             ));
             match logo {
                 Some(path) => name.with_child(picture(Some(path.clone()), 900, Fit::Within(LOGO), Node::default())),
-                None => name.with_child(label(title, 40.0, 700, theme::WHITE)),
+                None => name.with_child(label(crate::words::name(title), 40.0, 700, theme::WHITE)),
             };
             show.words.push(name.id());
         }
@@ -207,5 +221,22 @@ fn show(
         if text.0 != words {
             text.0.clone_from(&words);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_appears_without_any_picture() {
+        let picture = |id: &str| (id.to_owned(), String::new(), Some(PathBuf::from(id)), None);
+        let mut show = Show { waiting: true, turn: 3, album: vec![picture("a"), picture("b")], ..default() };
+        assert!(!show.arrives(false, false), "still loading");
+        assert!(!show.arrives(false, true) && !show.arrives(false, true));
+        assert!(show.arrives(false, false) && !show.waiting);
+        assert!(!show.arrives(false, false), "once");
+        let mut show = Show { waiting: true, album: vec![picture("a")], ..default() };
+        assert!(show.arrives(true, false) && show.album.len() == 1);
     }
 }

@@ -49,6 +49,8 @@ pub struct Shell {
     compositor: wl_compositor::WlCompositor,
     layers: ZwlrLayerShellV1,
     heard: Heard,
+    /// The monitors, by the number that the desktop gave them.
+    outputs: HashMap<u32, wl_output::WlOutput>,
 }
 
 /// What the desktop said about the surfaces, by their id.
@@ -127,28 +129,53 @@ impl Shell {
         let compositor = globals.bind(&handle, 4..=6, ()).ok()?;
         let layers = globals.bind(&handle, 1..=4, ()).ok()?;
         let mut heard = Heard::default();
-        globals.contents().with_list(|list| {
-            for global in list.iter().filter(|global| global.interface == "wl_output" && global.version >= 4) {
-                globals.registry().bind::<wl_output::WlOutput, _, _>(global.name, 4, &handle, ());
-            }
-        });
         queue.roundtrip(&mut heard).ok()?;
-        Some(Self { connection, queue, globals, compositor, layers, heard })
+        let mut shell = Self { connection, queue, globals, compositor, layers, heard, outputs: HashMap::new() };
+        shell.look();
+        Some(shell)
     }
 
-    /// Asks for a surface that covers the screen in use. Wait for `size` before drawing on it.
-    pub fn cover(&mut self) -> WindowWrapper<Sheet> {
-        let sheet = self.sheet(Anchor::all(), (0, 0));
+    /// Learns the names of monitors that are new, and forgets those that are gone.
+    fn look(&mut self) {
+        let there = self.globals.contents().with_list(|list| {
+            let outputs = list.iter().filter(|global| global.interface == "wl_output" && global.version >= 4);
+            outputs.map(|global| global.name).collect::<Vec<_>>()
+        });
+        self.outputs.retain(|name, output| {
+            let stays = there.contains(name);
+            if !stays {
+                self.heard.outputs.remove(&output.id());
+                output.release();
+            }
+            stays
+        });
+        let new: Vec<_> = there.into_iter().filter(|name| !self.outputs.contains_key(name)).collect();
+        if new.is_empty() {
+            return;
+        }
+        for name in new {
+            let output = self.globals.registry().bind(name, 4, &self.queue.handle(), ());
+            self.outputs.insert(name, output);
+        }
+        let _ = self.queue.roundtrip(&mut self.heard);
+    }
+
+    /// Asks for a surface that covers this screen, or else the one in use. Wait for `size` before drawing on it.
+    pub fn cover(&mut self, screen: Option<&str>) -> WindowWrapper<Sheet> {
+        self.look();
+        let sheet = self.sheet(Anchor::all(), (0, 0), screen);
         sheet.surface.commit();
         let _ = self.connection.flush();
         WindowWrapper::new(sheet)
     }
 
-    fn sheet(&mut self, anchor: Anchor, (width, height): (u32, u32)) -> Sheet {
+    fn sheet(&mut self, anchor: Anchor, (width, height): (u32, u32), screen: Option<&str>) -> Sheet {
+        let named = |output: &&wl_output::WlOutput| self.heard.outputs.get(&output.id()).map(String::as_str) == screen;
+        let output = screen.and_then(|_| self.outputs.values().find(named));
         let handle = self.queue.handle();
         let surface = self.compositor.create_surface(&handle, ());
         let layer =
-            self.layers.get_layer_surface(&surface, None, Layer::Overlay, "onlauncher".into(), &handle, surface.id());
+            self.layers.get_layer_surface(&surface, output, Layer::Overlay, "onlauncher".into(), &handle, surface.id());
         layer.set_anchor(anchor);
         layer.set_size(width, height);
         layer.set_exclusive_zone(-1);
@@ -248,12 +275,12 @@ impl Shell {
     }
 
     /// A small red dot in the corner that stays until it is dropped. It is drawn once and then costs nothing.
-    pub fn dot(&mut self) -> Option<Dot> {
+    pub fn dot(&mut self, screen: Option<&str>) -> Option<Dot> {
         const SIDE: i32 = 18;
         const EDGE: i32 = 22;
         let handle = self.queue.handle();
         let shm: wl_shm::WlShm = self.globals.bind(&handle, 1..=1, ()).ok()?;
-        let sheet = self.sheet(Anchor::Top | Anchor::Right, (SIDE as u32, SIDE as u32));
+        let sheet = self.sheet(Anchor::Top | Anchor::Right, (SIDE as u32, SIDE as u32), screen);
         sheet.layer.set_margin(EDGE, EDGE, 0, 0);
         sheet.surface.commit();
         self.wait(&sheet)?;

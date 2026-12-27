@@ -30,7 +30,7 @@ const HERO_PIXELS: u32 = 3840;
 const SOFT_PIXELS: u32 = 256;
 const BLUR: f32 = 2.6;
 /// The same for a picture that fills the window without being made for it. No other picture may have this width.
-const HAZE_PIXELS: u32 = 96;
+pub const HAZE_PIXELS: u32 = 96;
 const HAZE: f32 = 5.0;
 /// Graphics cards refuse anything longer.
 const LONGEST: u32 = 8192;
@@ -88,6 +88,8 @@ pub type Key = (PathBuf, u32);
 pub struct Art {
     pictures: HashMap<Key, Entry>,
     broken: HashSet<PathBuf>,
+    /// Broken ones that were fetched again. Once is enough, as the next copy may be no better.
+    again: HashSet<PathBuf>,
     frame: u64,
     bytes: usize,
     jobs: Arc<Jobs>,
@@ -254,6 +256,19 @@ impl Art {
         self.broken.contains(path)
     }
 
+    /// Call this when a file was fetched. False if it is still the one that can't be shown.
+    pub fn renew(&mut self, path: &Path) -> bool {
+        if !self.broken.contains(path) {
+            return true;
+        }
+        if !self.again.insert(path.to_owned()) {
+            return false;
+        }
+        self.broken.remove(path);
+        self.pictures.retain(|(file, _), entry| file != path || entry.state != State::Failed);
+        true
+    }
+
     pub fn store(&mut self, key: Key, picture: Option<Loaded>, images: &mut Assets<Image>) {
         // One that was still on its way when everything was put away is loaded again later.
         let Some(entry) = self.pictures.get_mut(&key).filter(|entry| entry.state != State::Away) else { return };
@@ -271,6 +286,9 @@ impl Art {
                 State::Ready
             }
             None => {
+                if !self.again.contains(&key.0) {
+                    onlauncher_core::meta::forget_image(&key.0);
+                }
                 self.broken.insert(key.0);
                 State::Failed
             }
@@ -407,6 +425,32 @@ fn trim(picture: image::DynamicImage) -> image::DynamicImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broken_picture_is_fetched_again_once() {
+        let folder = onlauncher_core::data_dir().join("cache/sharp");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("image-00000000000000aa.jpg");
+        let own = folder.join("mine.jpg");
+        let (mut art, mut images) = (Art::default(), Assets::<Image>::default());
+        let mut fail = |art: &mut Art, path: &Path| {
+            std::fs::write(path, "no picture").unwrap();
+            let entry = Entry { state: State::Loading, sharp: None, soft: None, bytes: 0, used: 0, wants_soft: false };
+            art.pictures.insert((path.into(), 512), entry);
+            art.store((path.into(), 512), None, &mut images);
+            assert!(art.failed(path));
+        };
+        fail(&mut art, &path);
+        assert!(!path.exists(), "so that it is fetched again");
+        // The new file is there.
+        assert!(art.renew(&path) && !art.failed(&path) && art.pictures.is_empty());
+        fail(&mut art, &path);
+        assert!(path.exists() && !art.renew(&path) && !art.renew(&path), "never asked for a third time");
+        fail(&mut art, &own);
+        assert!(own.exists());
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(own).unwrap();
+    }
 
     #[test]
     fn pictures_fit_the_graphics_card() {

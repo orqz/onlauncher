@@ -6,6 +6,7 @@ mod faces;
 mod list;
 mod shelf;
 mod words;
+mod year;
 
 use super::{Draw, Screen, Slide, home, unit};
 use crate::{
@@ -16,6 +17,7 @@ use crate::{
     theme,
 };
 use bevy::prelude::*;
+pub use words::{number, number_of, pieces};
 
 /// Height of the chart, and how far its bottom is from that of the screen. The days are written below it.
 const CHART: f32 = 200.0;
@@ -30,6 +32,7 @@ pub fn plugin(app: &mut bevy::app::App) {
         (
             measure,
             bar::update,
+            year::update,
             words::update,
             chart::update,
             list::update,
@@ -115,7 +118,7 @@ fn fade(commands: &mut Commands, fades: &mut Query<&mut Fade>, part: Entity, see
 }
 
 /// A number, or a word, and what it says. Both stand on the same line, which `AlignItems::Baseline` misses here.
-fn fact(commands: &mut Commands, row: Entity, number: &str, words: &str) {
+pub fn fact(commands: &mut Commands, row: Entity, number: &str, words: &str) {
     let node = Node { column_gap: px(9), align_items: AlignItems::FlexEnd, flex_shrink: 0.0, ..default() };
     let lifted = Node { margin: px((32.0 - 23.0) * 0.25).bottom(), ..default() };
     commands.spawn((node, Pickable::IGNORE, ChildOf(row))).with_children(|fact| {
@@ -161,6 +164,7 @@ mod tests {
                 (
                     measure,
                     bar::update,
+                    year::update,
                     words::update,
                     chart::update,
                     list::update,

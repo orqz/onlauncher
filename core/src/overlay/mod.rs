@@ -111,26 +111,47 @@ pub fn apply(config: &Config) -> io::Result<()> {
             return Ok(());
         }
     }
+    // These are the settings to keep from now on.
+    let _ = std::fs::remove_file(changed());
     write_settings(&config.overlay)
 }
 
 /// Shows or hides the numbers in the game that runs, if it was started with them. The settings stay as they are.
 pub fn show(config: &Config, shown: bool) -> io::Result<()> {
-    // So that `tidy` knows, also after a crash.
     std::fs::create_dir_all(folder())?;
-    std::fs::write(changed(), "")?;
+    keep(&settings_file(), &changed())?;
     write_settings(&Overlay { on: shown, ..config.overlay.clone() })
 }
 
-/// Undoes [`show`]. For when the game is over, and for the start of the app.
-pub fn tidy(config: &Config) {
-    if std::fs::remove_file(changed()).is_ok() {
-        let _ = write_settings(&Overlay { on: true, ..config.overlay.clone() });
+/// Undoes [`show`]. For when the game is over, and for the start of the app, as the one before may have crashed.
+pub fn tidy() {
+    let _ = put_back(&settings_file(), &changed());
+}
+
+/// Copies the settings as they are before the first change.
+fn keep(settings: &Path, copy: &Path) -> io::Result<()> {
+    if copy.exists() {
+        return Ok(());
+    }
+    match std::fs::read(settings) {
+        Ok(text) => replace(copy, &text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
+fn put_back(settings: &Path, copy: &Path) -> io::Result<()> {
+    let text = match std::fs::read(copy) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        text => text?,
+    };
+    // Written in place, because running games watch this very file.
+    std::fs::write(settings, text)?;
+    std::fs::remove_file(copy)
+}
+
 fn changed() -> PathBuf {
-    folder().join("changed")
+    folder().join("before.conf")
 }
 
 /// Whether the numbers in the game are visible, as far as the settings say.
@@ -173,6 +194,7 @@ pub(crate) fn prepare(
     if !matches!(status_on(game, config, host, anticheat::check), Status::Ready | Status::ReadyForVulkan) {
         return None;
     }
+    let _ = std::fs::remove_file(changed());
     write_settings(&Overlay { on: true, ..config.overlay.clone() }).ok()?;
     if let Some((variable, value)) = marker(game) {
         let _ = enter(&layer_dir(), &folder(), variable, value);
@@ -357,6 +379,25 @@ mod tests {
         dir.file("game/BattlEye/BEClient_x64.dll", b"");
         assert!(reason(&steam).contains("BattlEye"));
         assert!(reason(&local).contains("BattlEye"));
+    }
+
+    #[test]
+    fn numbers_go_back_to_what_they_were() {
+        let dir = TempDir::new("overlay-tidy");
+        let (settings, copy) = (dir.0.join("hud.conf"), dir.0.join("before.conf"));
+        put_back(&settings, &copy).unwrap();
+        assert!(!settings.exists());
+        for before in ["no_display=1", "fps"] {
+            std::fs::write(&settings, before).unwrap();
+            // Pressed more than once.
+            for pressed in ["shown", "hidden", "shown"] {
+                keep(&settings, &copy).unwrap();
+                std::fs::write(&settings, pressed).unwrap();
+            }
+            put_back(&settings, &copy).unwrap();
+            assert_eq!(std::fs::read_to_string(&settings).unwrap(), before);
+            assert!(!copy.exists());
+        }
     }
 
     #[test]

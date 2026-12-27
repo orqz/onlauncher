@@ -2,6 +2,7 @@
 //!
 //! `history.jsonl` in [`data_dir`] has one session per line and only ever grows, so nothing that is
 //! in it can get lost by writing to it. `playing.json` has the sessions that are still going on.
+use crate::model::saved;
 use crate::model::{Config, Game, Shelf, Source, data_dir};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,9 +16,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod calendar;
 mod record;
 mod summary;
-pub use calendar::{Date, Period};
+mod year;
+pub use calendar::{Date, Period, time_of_day};
 pub use record::{Recorder, record};
 pub use summary::Summary;
+pub use year::{Sitting, Year, keep_picture};
 
 const HISTORY: &str = "history.jsonl";
 const PLAYING: &str = "playing.json";
@@ -120,10 +123,10 @@ impl History {
 
     fn load_from(dir: &Path) -> Self {
         // In this order, a session that moves from one file to the other meanwhile is not missed.
-        let playing = fs::read(dir.join(PLAYING)).ok().and_then(|bytes| read_playing(&bytes));
+        let playing = read_playing(dir);
         let done = fs::read(dir.join(HISTORY)).unwrap_or_default();
         let done = done.split(|byte| *byte == b'\n').filter_map(|line| serde_json::from_slice(line).ok());
-        Self::of(done.chain(playing.unwrap_or_default()))
+        Self::of(done.chain(playing))
     }
 
     /// Made of these sessions, for tests and for showing examples.
@@ -308,10 +311,9 @@ pub fn shelf_counts(games: &[Game], config: &Config) -> [(Shelf, usize); 4] {
     })
 }
 
-/// None if this is no list at all.
-fn read_playing(bytes: &[u8]) -> Option<Vec<PlaySession>> {
-    let list: Vec<Value> = serde_json::from_slice(bytes).ok()?;
-    Some(list.into_iter().filter_map(|session| serde_json::from_value(session).ok()).collect())
+fn read_playing(dir: &Path) -> Vec<PlaySession> {
+    let list: Vec<Value> = saved::load(&dir.join(PLAYING), None);
+    list.into_iter().filter_map(|session| serde_json::from_value(session).ok()).collect()
 }
 
 fn append(path: &Path, sessions: &[PlaySession]) -> std::io::Result<()> {

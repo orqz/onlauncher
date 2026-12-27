@@ -1,5 +1,8 @@
 //! Colours and type. Sizes assume a 1080-unit tall screen.
-use crate::{views::parts::Cut, words};
+use crate::{
+    views::{home::words::wrapped, parts::Cut},
+    words,
+};
 use bevy::{
     prelude::*,
     text::{Font, LetterSpacing},
@@ -43,12 +46,13 @@ struct Fonts {
 }
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.init_resource::<TextSize>().add_systems(PostUpdate, (enlarge, translate).before(bevy::ui::UiSystems::Prepare));
+    app.init_resource::<TextSize>()
+        .add_systems(PostUpdate, ((enlarge, translate), tighten).chain().before(bevy::ui::UiSystems::Prepare));
     app.add_systems(PreStartup, load).add_systems(Update, warm_up);
 }
 
 /// Sizes and weights in use, the ones seen first at the front. Add yours when a screen uses a new one.
-const STYLES: [(f32, u16); 53] = [
+const STYLES: [(f32, u16); 54] = [
     (30.0, 800),
     (34.0, 700),
     (32.0, 700),
@@ -99,6 +103,7 @@ const STYLES: [(f32, u16); 53] = [
     (40.0, 500),
     (25.0, 500),
     (200.0, 800),
+    (44.0, 800),
     (150.0, 800),
     (32.0, 500),
     (36.0, 500),
@@ -148,7 +153,7 @@ fn load(mut fonts: ResMut<Assets<Font>>, mut commands: Commands) {
 }
 
 /// Steps above the usual size of small words.
-#[derive(Resource, Clone, Copy, Default, PartialEq)]
+#[derive(Resource, Clone, Copy, Default, PartialEq, Debug)]
 pub struct TextSize(pub u32);
 
 /// The size of a text before that.
@@ -157,7 +162,7 @@ struct Usual(f32);
 
 impl TextSize {
     /// Large words are easy to read already.
-    fn of(self, usual: f32) -> f32 {
+    pub fn of(self, usual: f32) -> f32 {
         let share = ((44.0 - usual) / 16.0).clamp(0.0, 1.0);
         usual * (1.0 + 0.09 * self.0.min(2) as f32 * share)
     }
@@ -175,9 +180,23 @@ fn enlarge(size: Res<TextSize>, mut texts: Query<(Ref<Usual>, &mut TextFont)>) {
     }
 }
 
+/// The width that a short text has to stay in. It gets smaller where it would not, as in long languages.
+#[derive(Component, Clone, Copy)]
+pub struct Within(pub f32);
+
+fn tighten(size: Res<TextSize>, mut texts: Query<(&Usual, &Within, Ref<Text>, &mut TextFont)>) {
+    for (usual, within, text, mut font) in &mut texts {
+        if size.is_changed() || text.is_changed() {
+            let size = size.of(usual.0);
+            let wide = wrapped(&text.0, size, f32::INFINITY).map_or(0.0, |(wide, _)| wide);
+            font.font_size = FontSize::Px(size * (within.0 / wide.max(1.0)).min(1.0));
+        }
+    }
+}
+
 /// What a text says in English, for when the user chooses another language.
 #[derive(Component)]
-struct English(String);
+pub struct English(pub String);
 
 fn translate(app: Option<Res<crate::state::App>>, mut texts: Query<(&English, &mut Text, Option<&mut Cut>)>) {
     if !app.is_some_and(|app| app.is_changed() && words::speak(app.config.comfort.language)) {

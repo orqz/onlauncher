@@ -277,7 +277,9 @@ impl App {
                 None if *count == 1 => "1 game".into(),
                 None => format!("{count} games"),
             };
-            (choice.label(library).to_owned(), more, rule.has(choice))
+            let label = choice.label(library);
+            let own = matches!(choice, Choice::Collection(_) | Choice::Drive(_));
+            (if own { crate::words::name(label) } else { label.to_owned() }, more, rule.has(choice))
         });
         any.into_iter().chain(choices).collect()
     }

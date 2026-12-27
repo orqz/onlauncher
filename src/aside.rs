@@ -11,7 +11,7 @@ use bevy::{
 use onlauncher_core::{
     history::{self, Recorder},
     overlay,
-    play::{Session, Stage, TOO_SHORT},
+    play::{Session, Stage, TOO_SHORT, spoken},
 };
 use std::{
     sync::{Mutex, mpsc},
@@ -33,6 +33,8 @@ const FAREWELL: f32 = 0.8;
 pub const HANDOVER: f32 = 0.34;
 /// When coming back, the dark lifts this long before everything returns to its place.
 const LANDING: f32 = 0.15;
+/// Minimising takes a moment, and the window may still have the focus for that long.
+const MINIMISING: f32 = 1.0;
 /// Presses meant for the game that just closed.
 const DEAF: f32 = 0.5;
 
@@ -99,6 +101,8 @@ struct Game {
     called: bool,
     /// When the user asked to go back to it, or pressed Play while it was already running.
     resumed: Option<f32>,
+    /// What was left out when it started, until the user is back to read it.
+    note: Option<String>,
     #[cfg(target_os = "linux")]
     stopper: onlauncher_core::play::Stopper,
     news: Mutex<mpsc::Receiver<Stage>>,
@@ -110,17 +114,19 @@ pub struct Aside {
     /// When `place` last changed.
     moved: f32,
     game: Option<Game>,
-    calls: Mutex<mpsc::Receiver<()>>,
+    calls: Mutex<mpsc::Receiver<Option<String>>>,
     /// The same from within onlauncher.
     called: bool,
-    _bell: Bell,
+    /// Whether the window is closed for a game, and not minimised.
+    closes: bool,
+    _bell: Option<Bell>,
 }
 
 pub fn plugin(app: &mut bevy::app::App, mut bell: Bell) {
     let (tx, calls) = mpsc::channel();
     let waker = (**app.world().resource::<EventLoopProxyWrapper>()).clone();
-    bell.listen(move || {
-        let _ = tx.send(());
+    bell.listen(move |game| {
+        let _ = tx.send(game);
         let _ = waker.send_event(WinitUserEvent::WakeUp);
     });
     app.insert_resource(Aside {
@@ -129,7 +135,8 @@ pub fn plugin(app: &mut bevy::app::App, mut bell: Bell) {
         game: None,
         calls: Mutex::new(calls),
         called: false,
-        _bell: bell,
+        closes: CLOSES_WINDOW,
+        _bell: Some(bell),
     })
     .init_resource::<Trip>()
     .add_systems(Update, (follow, step, travel).chain().after(crate::receive).before(crate::views::Draw))
@@ -163,6 +170,10 @@ pub fn is_here(aside: Res<Aside>) -> bool {
 fn follow(mut aside: ResMut<Aside>, time: Res<Time<Real>>, waker: Res<EventLoopProxyWrapper>, mut app: ResMut<App>) {
     let Some((game, session)) = app.started.take() else { return };
     let (tx, news) = mpsc::channel();
+    let note = session.note().map(String::from);
+    if let Some(note) = aside.game.take().and_then(|game| game.note) {
+        app.say_later(note);
+    }
     let resumed = session.was_running().then(|| time.elapsed_secs());
     #[cfg(target_os = "linux")]
     let stopper = session.stopper();
@@ -183,6 +194,7 @@ fn follow(mut aside: ResMut<Aside>, time: Res<Time<Real>>, waker: Res<EventLoopP
         since: time.elapsed_secs(),
         called: false,
         resumed,
+        note,
         #[cfg(target_os = "linux")]
         stopper,
         news: Mutex::new(news),
@@ -224,12 +236,18 @@ fn step(
     let now = time.elapsed_secs();
     let usual = usual.get_or_insert_with(|| settings.clone());
     let aside = &mut *aside;
-    let called =
-        aside.calls.get_mut().is_ok_and(|calls| calls.try_iter().count() > 0) | std::mem::take(&mut aside.called);
+    let mut called = std::mem::take(&mut aside.called);
+    for wanted in aside.calls.get_mut().map(|calls| calls.try_iter()).into_iter().flatten() {
+        called = true;
+        app.wanted = wanted.or(app.wanted.take());
+    }
 
     // Another game is starting. What happens to the one before no longer matters.
-    if app.playing.is_some() && aside.game.as_ref().is_some_and(|game| app.playing.as_ref() != Some(&game.id)) {
-        aside.game = None;
+    if app.playing.is_some()
+        && aside.game.as_ref().is_some_and(|game| app.playing.as_ref() != Some(&game.id))
+        && let Some(note) = aside.game.take().and_then(|game| game.note)
+    {
+        app.say_later(note);
     }
     let mut over = false;
     if let Some(game) = &mut aside.game {
@@ -239,7 +257,7 @@ fn step(
                 game.since = now;
             }
             game.stage = stage;
-            tell(game, &mut app);
+            tell(&game.title, stage, &mut game.note, &mut app);
             if stage.is_final() {
                 over = true;
                 app.playing = None;
@@ -259,11 +277,14 @@ fn step(
     match &mut aside.place {
         Place::Here => {
             let Ok((entity, mut window, cursor, monitor)) = window.single_mut() else { return };
+            if app.wanted.is_some() {
+                app.start_wanted(&worker);
+            }
             if called {
                 window.focused = true;
                 window.set_minimized(false);
                 // Asking for the focus does nothing on Wayland, but a new window gets it.
-                if CLOSES_WINDOW {
+                if aside.closes {
                     let saved = saved(&window, cursor, monitor);
                     commands.entity(entity).despawn();
                     aside.place = Place::Returning(Some(saved));
@@ -299,8 +320,8 @@ fn step(
         Place::Leaving if elapsed < HANDOVER => {}
         Place::Leaving => {
             let Ok((entity, mut window, cursor, monitor)) = window.single_mut() else { return };
-            let saved = CLOSES_WINDOW.then(|| saved(&window, cursor, monitor));
-            if CLOSES_WINDOW {
+            let saved = aside.closes.then(|| saved(&window, cursor, monitor));
+            if aside.closes {
                 commands.entity(entity).despawn();
             } else {
                 window.set_minimized(true);
@@ -316,11 +337,14 @@ fn step(
             settings.unfocused_mode = UpdateMode::reactive_low_power(Duration::from_millis(100));
         }
         Place::Away(saved) => {
+            // Brought back from the taskbar or with Alt+Tab.
+            called |=
+                !aside.closes && elapsed > MINIMISING && window.single().is_ok_and(|(_, window, ..)| window.focused);
             if over || called || aside.game.is_none() {
                 if let Some(game) = aside.game.as_mut().filter(|_| !over) {
                     game.called = true;
                     app.land();
-                    app.say(format!("{} is still running", game.title));
+                    app.say(format!("{} is still running", crate::words::name(&game.title)));
                 }
                 art.bring_back(&worker);
                 aside.place = Place::Returning(saved.take());
@@ -392,17 +416,115 @@ fn saved(window: &Window, cursor: &CursorOptions, monitor: Option<&OnMonitor>) -
 }
 
 /// Says how it goes, for as long as onlauncher is still on screen.
-fn tell(game: &Game, app: &mut App) {
-    let title = &game.title;
-    match game.stage {
+fn tell(title: &str, stage: Stage, note: &mut Option<String>, app: &mut App) {
+    let title = crate::words::name(title);
+    match stage {
         // Also after a question was answered.
         Stage::Starting => app.quiet(),
         Stage::Running => app.quiet(),
         Stage::Slow => app.hold(format!("Still waiting for {title}. Its store may be updating it or asking something")),
         Stage::Asking => app.hold(format!("Steam wants to know something before {title} can start")),
         Stage::Ended(ran) if ran < TOO_SHORT => app.fail(format!("{title} closed right after it started")),
-        Stage::Ended(_) => app.quiet(),
+        Stage::Ended(ran) if ran.as_secs() < 60 => app.quiet(),
+        Stage::Ended(ran) => app.say(format!("You played {title} for {}", spoken(ran))),
         Stage::Missing => app.fail(format!("{title} did not start")),
         Stage::Unknown => app.say(format!("Started {title}. onlauncher can't tell when it closes, so it stays open")),
+    }
+    // Before that there is a game to look at.
+    if let Some(note) = note.take_if(|_| stage.is_final()) {
+        app.say_later(note);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_left_out_is_said_when_the_user_is_back() {
+        let mut state = App { config: default(), ..default() };
+        let mut note = Some("The saves were not backed up.".to_owned());
+        for stage in [Stage::Starting, Stage::Slow, Stage::Running] {
+            tell("Cake", stage, &mut note, &mut state);
+            assert!(note.is_some());
+        }
+        tell("Cake", Stage::Ended(Duration::from_secs(600)), &mut note, &mut state);
+        assert!(note.is_none() && state.toast.as_ref().is_some_and(|(words, _)| words.contains("You played")));
+
+        let mut app = bevy::app::App::new();
+        app.insert_resource(state)
+            .init_resource::<Time>()
+            .init_resource::<Trip>()
+            .init_resource::<Worker>()
+            .init_resource::<crate::friends::Friends>();
+        app.add_systems(Update, crate::state::prices::tend);
+        app.world_mut().spawn(Window { focused: true, ..default() });
+        app.update();
+        let said = |app: &bevy::app::App| app.world().resource::<App>().toast.clone().map(|(words, _)| words);
+        assert!(said(&app).is_some_and(|words| words.contains("You played")));
+        app.world_mut().resource_mut::<App>().toast = None;
+        app.update();
+        assert_eq!(said(&app).as_deref(), Some("The saves were not backed up."));
+    }
+
+    /// Tests start nothing.
+    #[cfg(target_os = "linux")]
+    fn pretend() -> Session {
+        let launch = onlauncher_core::LaunchTarget::Uri("steam://rungameid/7".into());
+        let game = onlauncher_core::Game { launch, ..crate::state::tests::game("cake", 0, 0) };
+        onlauncher_core::library::launch(&game, &default(), true).unwrap_or_else(|_| panic!("it only pretends"))
+    }
+
+    #[test]
+    fn a_minimised_window_that_gets_the_focus_is_called_back() {
+        let mut app = bevy::app::App::new();
+        let (tell, news) = mpsc::channel();
+        let game = Game {
+            id: "cake".into(),
+            title: "Cake".into(),
+            stage: Stage::Running,
+            since: 0.0,
+            called: false,
+            resumed: Some(-FAREWELL),
+            note: None,
+            #[cfg(target_os = "linux")]
+            stopper: pretend().stopper(),
+            news: Mutex::new(news),
+        };
+        let calls = Mutex::new(mpsc::channel().1);
+        app.insert_resource(Aside {
+            place: Place::Here,
+            moved: 0.0,
+            game: Some(game),
+            calls,
+            called: false,
+            closes: false,
+            _bell: None,
+        })
+        .insert_resource(App { playing: Some("cake".into()), loading: false, ..default() })
+        .insert_resource(Time::<Real>::new(std::time::Instant::now()))
+        .insert_resource(WinitSettings::game())
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Worker>()
+        .init_resource::<Art>()
+        .init_resource::<Trip>()
+        .add_systems(Update, (step, travel).chain());
+        let window = app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow)).id();
+        let run = |app: &mut bevy::app::App, seconds: f32| {
+            for _ in 0..(seconds * 20.0) as u32 {
+                app.world_mut().resource_mut::<Time<Real>>().update_with_duration(Duration::from_millis(50));
+                app.update();
+            }
+            app.world().resource::<Trip>().phase
+        };
+        // The focus takes a moment to go.
+        assert_eq!(run(&mut app, 0.8), Phase::Gone);
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        assert_eq!(run(&mut app, 5.0), Phase::Gone);
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        run(&mut app, 1.5);
+        assert_eq!(run(&mut app, 10.0), Phase::Home, "and it stays, although the game goes on");
+        assert!(app.world().get_entity(window).is_ok());
+        drop(tell);
     }
 }

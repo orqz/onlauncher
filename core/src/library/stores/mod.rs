@@ -17,9 +17,10 @@ mod steam;
 mod ubisoft;
 mod vdf;
 
+pub(super) use gog::working_dir as gog_dir;
 pub use steam::{
     App as SteamApp, Update, facts as steam_facts, installed_extras, mentions_anticheat, proton_folders, screenshots,
-    sizes as steam_sizes, update, windows_folder,
+    sizes as steam_sizes, updates, windows_folder,
 };
 
 use crate::model::*;

@@ -64,6 +64,8 @@ pub struct Names {
     won: Option<String>,
     others: Vec<String>,
     before: Vec<String>,
+    /// Every place of the row, also those of games that are gone.
+    row: Vec<String>,
 }
 
 impl Picker {
@@ -78,7 +80,8 @@ impl Picker {
 
     pub fn names(&self, games: &[Game]) -> Names {
         let names = |list: &[usize]| list.iter().filter_map(|&at| Some(games.get(at)?.id.clone())).collect::<Vec<_>>();
-        Names { won: names(self.won()).pop(), others: names(&self.others), before: names(&self.before) }
+        let row = self.row.iter().map(|&at| games.get(at).map(|game| game.id.clone()).unwrap_or_default()).collect();
+        Names { won: names(self.won()).pop(), others: names(&self.others), before: names(&self.before), row }
     }
 }
 
@@ -155,12 +158,15 @@ impl App {
         let find = |id: &String| self.games.iter().position(|game| game.id == *id);
         let all = |ids: &[String]| ids.iter().filter_map(find).collect::<Vec<_>>();
         let (won, others, before) = (names.won.as_ref().and_then(find), all(&names.others), all(&names.before));
+        // The winner stands in for games that are gone, so that all others keep their places.
+        let row = won.map(|won| names.row.iter().map(|id| find(id).unwrap_or(won)).collect::<Vec<_>>());
         let Some(picker) = &mut self.picker else { return };
         (picker.others, picker.before) = (others, before);
-        match won {
-            Some(won) if picker.step == Step::Result => picker.won = vec![won],
+        picker.at = picker.at.min(1 + picker.others.len());
+        match won.zip(row) {
+            Some((won, row)) if picker.step == Step::Result => (picker.won, picker.row) = (vec![won], row),
             // Nothing in the row is where it was.
-            _ => picker.step = Step::Ask,
+            _ => (picker.step, picker.row, picker.stop) = (Step::Ask, vec![], 0),
         }
         self.count_chances();
     }
@@ -378,6 +384,25 @@ mod tests {
         assert_eq!(app.game().map(|game| game.id.as_str()), Some("0"));
         go(&mut app, &[Action::Back, Action::Back]);
         assert!(app.picker.is_none() && app.tab == Tab::Library);
+    }
+
+    #[test]
+    fn a_result_survives_games_that_go() {
+        let mut app = app(9);
+        go(&mut app, &[Action::Play]);
+        app.land_picker();
+        let id = |app: &App, at: usize| app.games[at].id.clone();
+        let (won, other) = (id(&app, picker(&app).won()[0]), id(&app, picker(&app).others[1]));
+        go(&mut app, &[Action::Right, Action::Right, Action::Right]);
+        assert_eq!(picker(&app).at, 3);
+        app.receive(Msg::Library([&other, &won].map(|id| game(id, 0, 0)).into()));
+        let now = picker(&app);
+        assert!(now.step == Step::Result && now.row.iter().all(|at| *at < app.games.len()));
+        assert_eq!((id(&app, now.row[now.stop]), id(&app, now.won()[0])), (won.clone(), won));
+        assert_eq!((now.others.iter().map(|&at| id(&app, at)).collect::<Vec<_>>(), now.at), (vec![other], 2));
+        // Without the winner it asks again.
+        app.receive(Msg::Library(vec![game("new", 0, 0)]));
+        assert!(picker(&app).step == Step::Ask && picker(&app).row.is_empty() && picker(&app).fan == [0]);
     }
 
     #[test]

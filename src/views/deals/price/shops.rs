@@ -90,8 +90,14 @@ pub fn update(
     }
     let (Some(sheet), Some(plate)) = (&app.shop.sheet, memory.plate) else { return };
     if memory.list != sheet.list {
+        // Whatever stands above the first change stays where it is.
+        let same = memory.list.iter().zip(&sheet.list).take_while(|(old, new)| old == new).count();
         memory.list.clone_from(&sheet.list);
-        memory.cards.drain(..).flat_map(|card| card.parts).for_each(|part| commands.entity(part).despawn());
+        memory
+            .cards
+            .drain(same.min(memory.cards.len())..)
+            .flat_map(|card| card.parts)
+            .for_each(|part| commands.entity(part).despawn());
     }
 
     for index in (memory.cards.len()..memory.list.len()).take(BATCH) {
@@ -254,8 +260,12 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
     let price = offer.price.as_deref().unwrap_or("Open");
     let front = count(offer.before) as f32;
     // What the price leaves for the name.
-    let wide = count(price) as f32 * 16.5 + if front > 0.0 { front * 11.5 + 9.0 } else { 0.0 };
-    let room = CARD - 2.0 * SIDE - 16.0 - wide.max(60.0);
+    let wide = count(price) as f32 * 16.5;
+    let left_by = |wide: f32| CARD - 2.0 * SIDE - 16.0 - wide.max(60.0);
+    let beside = left_by(wide + if front > 0.0 { front * 11.5 + 9.0 } else { 0.0 });
+    // Some languages need more room, then "about" goes above the price.
+    let above = front > 0.0 && count(&offer.name) as f32 * 11.5 > beside;
+    let room = if above { left_by(wide.max(front * 10.5)) } else { beside };
     let node = Node {
         position_type: PositionType::Absolute,
         left: px(SIDE),
@@ -270,7 +280,7 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
     };
     // A long name next to a price in dollars gets smaller letters rather than an end cut off.
     let size = if count(&offer.name) as f32 * 15.0 > room && front > 0.0 { 21.0 } else { 25.0 };
-    line(&offer.name, size, 700, ink, room);
+    line(&crate::words::name(&offer.name), size, 700, ink, room);
     if !offer.note.is_empty() {
         line(
             &offer.note,
@@ -282,6 +292,9 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
     }
     let node = Node { position_type: PositionType::Absolute, right: px(SIDE), ..column(AlignItems::FlexEnd) };
     let right = commands.spawn((node, Pickable::IGNORE, ChildOf(card))).id();
+    if above {
+        commands.spawn((label(offer.before, 19.0, 500, soft), ChildOf(right)));
+    }
     let row = commands
         .spawn((
             Node { column_gap: px(9), align_items: AlignItems::Baseline, ..default() },
@@ -289,7 +302,7 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
             ChildOf(right),
         ))
         .id();
-    if !offer.before.is_empty() {
+    if front > 0.0 && !above {
         commands.spawn((label(offer.before, 21.0, 500, soft), ChildOf(row)));
     }
     match offer.price {

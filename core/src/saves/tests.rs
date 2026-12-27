@@ -121,6 +121,39 @@ fn a_damaged_or_foreign_backup_changes_nothing() {
     assert!(refused(&outside).contains("damaged"));
 }
 
+#[test]
+fn a_changed_letter_in_a_backup_is_noticed() {
+    let (dir, saves, home) = setup("saves-flipped");
+    let backup = save(&home, &dir, Reason::Asked, 100).unwrap();
+    fs::write(saves.join("slot.json"), "later").unwrap();
+    // As long as before, so only the contents tell.
+    fs::write(backup.folder.join("1/slot.json"), "firsu").unwrap();
+    let error = restore_from(&home, &game(&dir), &finder(&dir), &backup, 200).unwrap_err();
+    assert!(error.contains("damaged"), "{error}");
+    assert_eq!(fs::read(saves.join("slot.json")).unwrap(), b"later");
+    assert_eq!(backups_in(&home).len(), 1);
+    // Also when it happens after that was checked.
+    let sums = about(&backup.folder).unwrap().sums;
+    assert!(copy::replace(&copy_of(&backup.folder, 1), &saves, 1, sums.as_ref()).is_err());
+    assert_eq!(fs::read(saves.join("slot.json")).unwrap(), b"later");
+    assert_eq!(saves.parent().unwrap().read_dir().unwrap().count(), 1, "nothing is left behind");
+}
+
+#[test]
+fn an_older_backup_without_sums_still_comes_back() {
+    let (dir, saves, home) = setup("saves-older");
+    save(&home, &dir, Reason::Asked, 100).unwrap();
+    let list = home.join("100/about.json");
+    let mut about: serde_json::Value = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    assert_eq!(about.as_object_mut().unwrap().remove("sums").unwrap().as_array().unwrap().len(), 3);
+    fs::write(&list, about.to_string()).unwrap();
+    let older = backups_in(&home).remove(0);
+    assert!(!older.checked);
+    fs::write(saves.join("slot.json"), "later").unwrap();
+    assert!(restore_from(&home, &game(&dir), &finder(&dir), &older, 200).unwrap().unwrap().checked);
+    assert_eq!(fs::read(saves.join("slot.json")).unwrap(), b"first");
+}
+
 #[cfg(unix)]
 #[test]
 fn never_follows_links() {

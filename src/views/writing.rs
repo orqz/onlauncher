@@ -434,7 +434,7 @@ fn keys(
             Flight { from, way: Spring::default() },
             Pickable::IGNORE,
             ChildOf(*over),
-            children![label(letter, 32.0, 700, theme::WHITE)],
+            children![label(crate::words::name(&letter.to_string()), 32.0, 700, theme::WHITE)],
         ));
     }
 
@@ -462,8 +462,12 @@ fn keys(
                         ..centered(at(8.0 + index as f32 * FORM, 8.0, FORM, 76.0))
                     };
                     let (paper, ink) = if here { (theme::WHITE, theme::DARK) } else { (Color::NONE, theme::WHITE) };
-                    list.spawn((node, BackgroundColor(Color::NONE), Paint(paper), Pickable::IGNORE))
-                        .with_child(label(*letter, 32.0, 700, ink));
+                    list.spawn((node, BackgroundColor(Color::NONE), Paint(paper), Pickable::IGNORE)).with_child(label(
+                        crate::words::name(&letter.to_string()),
+                        32.0,
+                        700,
+                        ink,
+                    ));
                 }
             });
             panel.forms = Some(((letters.clone(), *chosen), list));

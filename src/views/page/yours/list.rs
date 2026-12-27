@@ -19,7 +19,7 @@ use crate::{
     views::parts::Cut,
 };
 use bevy::prelude::*;
-use onlauncher_core::history::Date;
+use onlauncher_core::{achievements::Achievement, history::Date};
 
 /// New cards in one frame.
 const AT_ONCE: usize = 4;
@@ -43,6 +43,8 @@ struct Card {
     /// Its place in the answer from Steam, and in the list.
     at: usize,
     slot: usize,
+    /// What it was made for.
+    one: Option<Achievement>,
     /// The card, the frame of its picture, and near the plate also the dark words.
     copies: Vec<Entity>,
     picture: Entity,
@@ -168,7 +170,16 @@ pub fn update(
     let wanted = (rows.start * columns).min(count)..(rows.end * columns).min(count);
 
     // Another filter: what is still there goes to its new place.
+    // A new answer from Steam has other places, and a card that says something else is made again.
+    let all = app.achieved();
     memory.cards.retain_mut(|card| {
+        if all.get(card.at) != card.one.as_ref() {
+            let Some(at) = all.iter().position(|one| Some(one) == card.one.as_ref()) else {
+                card.copies.drain(..).for_each(|copy| parts.commands.entity(copy).despawn());
+                return false;
+            };
+            card.at = at;
+        }
         if list.shown.get(card.slot) != Some(&card.at) {
             let Some(slot) = list.shown.iter().position(|at| *at == card.at).filter(|slot| wanted.contains(slot))
             else {
@@ -334,6 +345,7 @@ fn spawn(commands: &mut Commands, set: Set, app: &App, at: usize, slot: usize, s
     Card {
         at,
         slot,
+        one: one.cloned(),
         copies: vec![light, frame],
         picture,
         about: vec![about],

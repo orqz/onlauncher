@@ -4,8 +4,11 @@
 //! only moves it. The three small screenshots of the first part are the large ones of the second.
 mod cards;
 mod front;
+mod more;
+mod own;
 mod panel;
 mod place;
+mod reader;
 mod shots;
 mod trailer;
 mod viewer;
@@ -20,7 +23,7 @@ use crate::{
     backdrop::{Boot, INSET, Stage},
     motion::{Feel, Spring, Still},
     parts::{Fade, Pose, at, filling, plate},
-    state::{App, Button, Strip},
+    state::{App, Strip},
 };
 use bevy::prelude::*;
 use place::Room;
@@ -37,8 +40,11 @@ pub fn plugin(app: &mut bevy::app::App) {
                     shots::update,
                     cards::update,
                     yours::systems(),
+                    own::update,
+                    more::update,
                     travel_plate,
                     panel::update,
+                    reader::update,
                     viewer::update,
                     trailer::update,
                 )
@@ -84,12 +90,19 @@ struct Motion {
     /// The third part: 0 above it, 1 in it. Then the list of achievements.
     deep: Spring,
     list: Spring,
+    /// The fourth part, below the third.
+    last: Spring,
+    /// Past the third part: in the user's own pictures or below them.
+    past: Spring,
+    /// How far those pictures are scrolled, and where they are compared to their place.
+    own: Vec2,
     /// 0 while nothing may travel.
     far: f32,
+    /// Where the buttons of the first part end, and the corner of the screenshots that make way for them.
+    buttons: f32,
+    first: [Spring; 2],
     /// Where the logo in the top row ends.
     head: f32,
-    /// 1 when the first part shows one screenshot less, for a longer row of buttons.
-    fewer: Spring,
     reel: Spring,
     reel_goal: f32,
     /// What is in focus, and where it is now.
@@ -167,7 +180,7 @@ fn advance(
         let gone = screens.iter().any(|(screen, slide)| *screen == Screen::Page && slide.seen() < 0.02);
         if gone {
             motion.down = Spring::rest(0.0);
-            (motion.deep, motion.list) = default();
+            (motion.deep, motion.list, motion.last, motion.past) = default();
         }
         motion.reel = Spring::rest(0.0);
         motion.reel_goal = 0.0;
@@ -181,18 +194,11 @@ fn advance(
         motion.game = game.id.clone();
     }
 
-    if open {
-        let fewer = (motion.room.is_tight() && app.buttons().contains(&Button::Prices)) as u8 as f32;
-        if motion.age == 0.0 {
-            motion.fewer = Spring::rest(fewer);
-        }
-        motion.fewer.follow(fewer, still.feel(Feel::SOFT), dt);
-    }
-
     let lower = open && app.strip != Strip::Buttons;
+    let options = app.options.is_some();
     // Another screen takes the page away as it is.
-    if open || app.tab == crate::state::Tab::Library {
-        motion.down.follow(lower as u8 as f32, still.feel(Feel::SOFT), dt);
+    if open || options || app.tab == crate::state::Tab::Library {
+        motion.down.follow((lower || options) as u8 as f32, still.feel(Feel::SOFT), dt);
     } else if screens.iter().any(|(screen, slide)| *screen == Screen::Front && slide.seen() < 0.02) {
         motion.down = Spring::rest(0.0);
     }
@@ -212,6 +218,8 @@ struct Travel {
     last: Option<Focus>,
     /// Way left: two corners and the radius.
     left: [Spring; 5],
+    /// How far it is gone, once the page closes.
+    gone: Spring,
 }
 
 fn travel_plate(
@@ -231,6 +239,15 @@ fn travel_plate(
         return;
     };
     let dt = time.delta_secs().min(0.05);
+    if motion.open {
+        travel.gone = Spring::rest(0.0);
+    } else if focus.item.0 == Strip::Screenshots {
+        // The picture has a frame of its own now.
+        travel.gone = Spring::rest(1.0);
+    } else {
+        // Before the card on it turns see-through, or an empty frame would be left.
+        travel.gone.follow(1.0, Feel::from(60.0), dt);
+    }
     let edges =
         |focus: Focus| [focus.place.min.x, focus.place.min.y, focus.place.max.x, focus.place.max.y, focus.radius];
     // The way to go is what separates the old thing from the new one, both where they are now.
@@ -258,10 +275,12 @@ fn travel_plate(
     let mut now = edges(focus);
     now.iter_mut().zip(&travel.left).for_each(|(edge, left)| *edge += left.at);
     let [left, top, right, bottom, radius] = now;
-    size(&mut node, Vec2::new(right - left, bottom - top).max(Vec2::ZERO), radius);
+    let there = 1.0 - travel.gone.at;
+    let area = if there > 0.05 { Vec2::new(right - left, bottom - top).max(Vec2::ZERO) } else { Vec2::ZERO };
+    size(&mut node, area, radius);
     pose.set_if_neq(Pose { at: Vec2::new(left, top), press: focus.press, ..*pose });
     // Under the first screenshot nobody sees it, so it is there before it is needed.
-    fade.set_if_neq(Fade((motion.down() * 5.0).min(1.0)));
+    fade.set_if_neq(Fade((motion.down() * 5.0).min(1.0) * there));
 }
 
 /// Changes the size of a node that lies on nothing else, and only when it has to.

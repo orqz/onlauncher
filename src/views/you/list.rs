@@ -280,7 +280,8 @@ fn words(commands: &mut Commands, parent: Entity, layout: &Layout, title: &str, 
     let head = commands.spawn((Node { flex_shrink: 0.0, ..default() }, Pickable::IGNORE, ChildOf(column))).id();
     // Dark letters on white look thinner than white ones on dark.
     let (color, weight) = if dark { (theme::DARK, 700) } else { (theme::WHITE, 600) };
-    commands.spawn((label(title, 25.0, weight, color), Cut::new(title), ChildOf(column)));
+    let title = crate::words::name(title);
+    commands.spawn((label(title.as_str(), 25.0, weight, color), Cut::new(title), ChildOf(column)));
     head
 }
 

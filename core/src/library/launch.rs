@@ -5,7 +5,7 @@ use crate::emulators::{Invocation, rom_command};
 use crate::model::*;
 use crate::overlay::anticheat;
 use crate::play::{Before, Session, collect};
-use crate::saves::{self, Reason};
+use crate::saves;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -14,19 +14,34 @@ use std::process::{Child, Command, Stdio};
 const SCHEMES: &[&str] =
     &["steam", "com.epicgames.launcher", "heroic", "lutris", "uplay", "goggalaxy", "itch", "amazon-games"];
 
-/// Starts a game, and returns what is needed to follow it. The error is a sentence that can be
-/// shown to the user.
-pub fn launch(game: &Game, config: &Config) -> Result<Session, String> {
+/// Why a game was not started, in a sentence for the user.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Refused {
+    /// The user wants a copy of the saves before each start, and it could not be made.
+    Saves(String),
+    Failed(String),
+}
+
+impl From<String> for Refused {
+    fn from(reason: String) -> Self {
+        Refused::Failed(reason)
+    }
+}
+
+/// Starts a game, and returns what is needed to follow it. With `anyway` it also starts without the copy of the saves
+/// that the user wants.
+pub fn launch(game: &Game, config: &Config, anyway: bool) -> Result<Session, Refused> {
     let host = Host::current();
     let plan = options::plan(game, config, &host, anticheat::check)?;
-    if crate::desk::only_pretends() && !is_stand_in(&plan.game.program, std::env::current_exe().ok()) {
-        return Ok(Session::pretend());
-    }
     let mut note = plan.note;
-    if config.starts.get(&game.id).is_some_and(|options| options.backup)
-        && let Err(reason) = saves::back_up(game, config, Reason::Start)
+    if !anyway
+        && config.starts.get(&game.id).is_some_and(|options| options.backup)
+        && let Some(reason) = saves::before_start(game, config).map_err(Refused::Saves)?
     {
         note = Some(format!("The saves were not backed up. {reason}"));
+    }
+    if crate::desk::only_pretends() && !is_stand_in(&plan.game.program, std::env::current_exe().ok()) {
+        return Ok(Session::pretend());
     }
     let before = Before::now(game);
     let child = start(plan.game, &plan.env)?;
@@ -95,10 +110,13 @@ pub(super) fn command_for(game: &Game, config: &Config, host: &Host) -> Result<I
             let args = args.iter().map(OsString::from).collect();
             let mut made = Invocation::program(&installed(path, host)?, args, host)?;
             // Shortcuts can name another folder than the program's own.
-            if game.source == Source::Local
-                && let Some(dir) = game.install_dir.as_ref().filter(|dir| dir.is_dir())
-            {
-                made.dir = Some(dir.clone());
+            let dir = match game.source {
+                Source::Local => game.install_dir.clone(),
+                Source::Gog => super::stores::gog_dir(&game.id),
+                _ => None,
+            };
+            if let Some(dir) = dir.filter(|dir| dir.is_dir()) {
+                made.dir = Some(dir);
             }
             Ok(made)
         }
@@ -157,7 +175,9 @@ fn missing(path: &Path) -> String {
 /// Whether a script may start this program: only those made for it, in the folder for temporary files or in the one
 /// that onlauncher was built in.
 fn is_stand_in(program: &Path, onlauncher: Option<PathBuf>) -> bool {
-    let Ok(program) = program.canonicalize() else { return false };
+    let Ok(program) = program.canonicalize() else {
+        return false;
+    };
     let built = onlauncher.as_deref().and_then(|path| {
         let kind = path.parent()?.file_name()?;
         let folder = path.ancestors().nth(3)?;
@@ -238,6 +258,19 @@ mod tests {
 
     fn command(launch: LaunchTarget, host: &Host) -> Result<Invocation, String> {
         command_for(&game(launch), &Config::default(), host)
+    }
+
+    #[test]
+    fn a_failed_copy_of_the_saves_stops_the_start() {
+        let dir = TempDir::new("launch-unsaved");
+        let game = game(LaunchTarget::Exe { path: dir.program("cake"), args: vec![] });
+        let mut config = Config::default();
+        let options = StartOptions { backup: true, save_folder: Some(dir.0.join("gone")), ..Default::default() };
+        config.set_start(&game.id, options);
+        assert!(matches!(launch(&game, &config, false), Err(Refused::Saves(_))));
+        // Nothing to copy yet is no reason to stop.
+        std::fs::create_dir(dir.0.join("gone")).unwrap();
+        assert_eq!(saves::before_start(&game, &config), Ok(None));
     }
 
     #[test]

@@ -149,6 +149,20 @@ fn fan(aside: f32) -> (Vec2, f32) {
     (Vec2::new(x * aside.signum(), 19.0 * far + 12.0 * far * (far - 1.0)), (7.0 * aside).to_radians())
 }
 
+/// How large the fan is on a screen of this width, and where its middle is.
+fn fan_place(width: f32) -> (f32, f32) {
+    let small = ((width - 1320.0) / 1041.0).clamp(0.3, 1.0);
+    (small, width - 130.0 - 535.0 * small)
+}
+
+/// The left end of the fan.
+pub fn fan_from(width: f32) -> f32 {
+    let (small, middle) = fan_place(width);
+    let (place, turn) = fan(-2.0);
+    let half = (COVER.x * turn.cos() + COVER.y * turn.sin().abs()) / 2.0;
+    middle + (place.x - half) * small
+}
+
 /// The same in the row, with its size.
 fn row(aside: f32) -> (Vec2, f32) {
     let near = 1.0 - aside.abs().min(1.0);
@@ -247,7 +261,8 @@ pub fn update(
         art.hero(&path, &worker);
     }
     // Other answers, other covers: they come up one after the other.
-    let fanned: Vec<PathBuf> = picker.fan.iter().map(|&at| PathBuf::from(&app.games[at].id)).collect();
+    let fanned: Vec<PathBuf> =
+        picker.fan.iter().filter_map(|&at| Some(PathBuf::from(&app.games.get(at)?.id))).collect();
     if fanned != memory.fanned {
         for (index, spring) in memory.fan.iter_mut().enumerate() {
             if fanned.get(index) != memory.fanned.get(index) && !still.0 && !spinning {
@@ -265,14 +280,14 @@ pub fn update(
     }
 
     // The fan shrinks where there is less room next to the question.
-    let small = ((size.x - 1320.0) / 1041.0).clamp(0.3, 1.0);
-    let fanned = Vec2::new(size.x - 130.0 - 535.0 * small, 508.0 / 1080.0 * size.y);
+    let (small, fanned) = fan_place(size.x);
+    let fanned = Vec2::new(fanned, 508.0 / 1080.0 * size.y);
     let center = size / 2.0;
     let reach = (center.x / PITCH).ceil() + 1.0;
     let ends = ((at - reach).max(0.0) as usize, ((at + reach) as usize + 1).min(games.len()));
     let mut used = [false; NODES];
-    for index in ends.0..ends.1 {
-        let game = &app.games[games[index]];
+    for (index, &number) in games.iter().enumerate().take(ends.1).skip(ends.0) {
+        let Some(game) = app.games.get(number) else { continue };
         let slot = index % NODES;
         used[slot] = true;
         let slot = &mut memory.slots[slot];
@@ -319,7 +334,7 @@ pub fn update(
             slot.depth = depth;
             commands.entity(slot.node).insert(ZIndex(depth));
         }
-        let wanted = path.is_none().then_some(games[index]);
+        let wanted = path.is_none().then_some(number);
         if slot.title != wanted {
             slot.title = wanted;
             commands.entity(slot.words).despawn_related::<Children>();

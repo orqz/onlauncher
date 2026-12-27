@@ -2,19 +2,26 @@
 //! The choices are lists of `crate::choices`.
 use crate::{
     choices::{Entry, Job, apart, entry},
+    clock,
     parts::Icon,
     sound::Cue,
     state::App,
     words,
 };
-use onlauncher_core::library::{
-    care::Broken,
-    forget,
-    keep::{self, Backup},
-    own_art::{self, Slot},
-    places,
+use onlauncher_core::{
+    history::Date,
+    library::{
+        care::Broken,
+        forget,
+        keep::{self, Backup},
+        own_art::{self, Slot},
+        places,
+    },
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
 
 /// A longer list is no help.
 const MOST: usize = 60;
@@ -30,6 +37,7 @@ impl App {
         let entries = vec![
             entry("Games without a cover", Icon::View, Job::Coverless),
             entry("Entries that lead nowhere", Icon::Alert, Job::FindBroken),
+            entry("Games waiting for an update", Icon::Download, Job::Updates),
             apart(entry("Back up your library", Icon::Folder, Job::BackUp)),
             entry("Go back to a backup", Icon::Again, Job::Backups),
             apart(entry("Save a list of your games", Icon::Download, Job::WriteList)),
@@ -71,6 +79,8 @@ impl App {
     }
 
     pub fn use_picture(&mut self, id: &str, slot: Slot, picture: Option<&Path>) {
+        // It looks at the written settings to know which pictures are still needed.
+        self.saver.finish();
         match own_art::set(id, slot, picture, &mut self.config) {
             Ok(()) => {
                 self.save();
@@ -113,7 +123,7 @@ impl App {
     }
 
     pub fn back_up(&mut self) {
-        match keep::back_up(&self.config) {
+        match keep::back_up(&self.config, None) {
             Ok(_) => {
                 self.cue = Some(Cue::Shelf);
                 self.say("Your library is backed up");
@@ -123,9 +133,15 @@ impl App {
     }
 
     pub fn offer_backups(&mut self) {
+        let clock = self.config.comfort.clock;
+        let when = |path: &Path| {
+            let time = path.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+            let Date { year, month, day } = Date::of(time);
+            Some(format!("{year}-{month:02}-{day:02}, {}", clock::at(clock, time)))
+        };
         let entries: Vec<Entry> = keep::backups()
             .into_iter()
-            .map(|path| entry(name(&path).replace("onlauncher library ", ""), Icon::Again, Job::Restore(path, false)))
+            .map(|path| entry(when(&path).unwrap_or_else(|| name(&path)), Icon::Again, Job::Restore(path, false)))
             .collect();
         if entries.is_empty() {
             return self.say("There is no backup yet");
@@ -135,17 +151,20 @@ impl App {
 
     /// Asks first, as everything since then is replaced.
     pub fn restore(&mut self, path: PathBuf, sure: bool) {
+        let backup = match Backup::read(&path) {
+            Ok(backup) => backup,
+            Err(error) => return self.fail(error),
+        };
         if !sure {
             let entries = vec![
                 entry("Go back to this backup", Icon::Again, Job::Restore(path, true)),
                 apart(entry("Cancel", Icon::Close, Job::Nothing)),
             ];
-            return self.open_choices("Changes since then are lost".into(), entries, vec![]);
+            return self.open_choices("What you have now is backed up first".into(), entries, vec![]);
         }
-        // What is there now is kept too, so that even this can be taken back.
-        let done = Backup::read(&path).and_then(|backup| keep::back_up(&self.config).map(|_| backup));
-        match done {
-            Ok(backup) => {
+        // What is there now is kept first, so that even this can be taken back.
+        match keep::back_up(&self.config, Some(&path)) {
+            Ok(_) => {
                 backup.restore(&mut self.config);
                 self.save();
                 self.refill();
@@ -240,7 +259,7 @@ mod tests {
         let mut app = app();
         let id = app.games[0].id.clone();
         app.config.put_on(&id, Shelf::Playing, 5);
-        let path = keep::back_up(&app.config).unwrap();
+        let path = keep::back_up(&app.config, None).unwrap();
         app.config.put_on(&id, Shelf::Finished, 9);
         app.restore(path, false);
         press(&mut app, 1);
@@ -251,6 +270,22 @@ mod tests {
         press(&mut app, 0);
         assert_eq!(app.config.shelves.get(&id), Some(&Shelf::Playing));
         assert_eq!(keep::backups().len(), before + 1);
+        // The newest one is what there was a moment ago.
+        let undo = keep::backups().remove(0);
+        app.restore(undo.clone(), true);
+        assert_eq!(app.config.shelves.get(&id), Some(&Shelf::Finished));
+
+        // A damaged one changes nothing, not even the list of backups.
+        let text = std::fs::read_to_string(&undo).unwrap().replacen("Finished", "Playing", 1);
+        std::fs::write(&undo, text).unwrap();
+        let (backups, library) = (keep::backups(), app.config.library.clone());
+        for sure in [false, true] {
+            app.choices = None;
+            app.restore(undo.clone(), sure);
+            assert!(app.choices.is_none() && app.cue == Some(Cue::Error));
+        }
+        assert_eq!((app.config.shelves.get(&id), &app.config.library), (Some(&Shelf::Finished), &library));
+        assert_eq!(keep::backups(), backups);
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod below;
 mod facts;
 mod grid;
 mod panel;
+mod past;
 mod search;
 mod tiles;
 
@@ -43,6 +44,7 @@ pub fn plugin(app: &mut bevy::app::App) {
                 bar::update,
                 search::field,
                 search::keys,
+                past::update,
                 panel::update,
                 tiles::update,
                 grid::update,
@@ -87,6 +89,7 @@ fn land(
     screens: Query<(&Screen, &Slide)>,
     mut flight: ResMut<Flight>,
     mut stage: ResMut<Stage>,
+    portal: Res<super::Portal>,
     time: Res<Time>,
     mut blur: Local<f32>,
 ) {
@@ -100,6 +103,13 @@ fn land(
     // Home has its own light, and brings it along at its own pace.
     if row {
         stage.shade = stage.shade.max(1.2 * seen);
+    }
+    // Around a game that opens it stays the way it is.
+    if portal.around().is_some_and(|(screen, _)| screen == Screen::Search) {
+        *blur = !row as u8 as f32;
+        if portal.is_moving() {
+            return;
+        }
     }
     *blur =
         if seen < 0.01 { 0.0 } else { theme::approach(*blur, !row as u8 as f32, 12.0, time.delta_secs().min(0.05)) };

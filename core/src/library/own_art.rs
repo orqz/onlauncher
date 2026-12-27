@@ -42,24 +42,50 @@ fn dir() -> PathBuf {
 /// Uses this picture from now on, or the usual one again without `picture`. Blocking. The error is a sentence
 /// that can be shown to the user.
 pub fn set(game: &str, slot: Slot, picture: Option<&Path>, config: &mut Config) -> Result<(), String> {
-    set_in(&dir(), game, slot, picture, config)
+    set_in(&dir(), game, slot, picture, config)?;
+    // Without knowing what they name, everything stays.
+    if let Some(texts) = super::keep::all_texts(&data_dir()) {
+        tidy(&dir(), config, &texts);
+    }
+    Ok(())
 }
 
 fn set_in(dir: &Path, game: &str, slot: Slot, picture: Option<&Path>, config: &mut Config) -> Result<(), String> {
     let copy = picture.map(|picture| copy(dir, picture)).transpose()?;
     let art = &mut config.library.art;
     let own = art.entry(game.to_owned()).or_default();
-    let before = std::mem::replace(slot.of(own), copy);
+    *slot.of(own) = copy;
     if *own == OwnArt::default() {
         art.remove(game);
     }
-    // Only a copy made here is ever removed, and only once no game uses it.
-    let used =
-        |path: &PathBuf| art.values().any(|art| [&art.cover, &art.hero, &art.logo].contains(&&Some(path.clone())));
-    if let Some(old) = before.filter(|old| old.parent() == Some(dir) && !used(old)) {
-        let _ = fs::remove_file(old);
-    }
     Ok(())
+}
+
+/// Removes the copies made here that no game uses and that none of these files names, as those can all come back.
+fn tidy(dir: &Path, config: &Config, files: &[Vec<u8>]) {
+    let used = |path: &Path| {
+        let art = config.library.art.values();
+        art.flat_map(|art| [&art.cover, &art.hero, &art.logo]).flatten().any(|own| own == path)
+    };
+    let named = |name: &str| files.iter().any(|text| text.windows(name.len()).any(|part| part == name.as_bytes()));
+    for path in dir.read_dir().into_iter().flatten().flatten().map(|file| file.path()) {
+        let name = path.file_name().and_then(|name| name.to_str());
+        if name.is_some_and(|name| is_copy(name) && !named(name)) && !used(&path) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Whether this is a name that `copy` gives.
+fn is_copy(name: &str) -> bool {
+    let Some((hash, rest)) = name.split_once('-') else {
+        return false;
+    };
+    let length = rest.split_once('.').map_or("", |(length, _)| length);
+    hash.len() == 16
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !length.is_empty()
+        && length.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn copy(dir: &Path, picture: &Path) -> Result<PathBuf, String> {
@@ -120,8 +146,11 @@ mod tests {
         let jpg = dir.file("b", b"\xff\xd8\xff rest");
         let gone = dir.0.join("gone");
         let drawing = dir.file("c.png", b"<svg>");
-        let mut set =
-            |game: &str, slot, picture| set_in(&art, game, slot, picture, &mut config).map(|()| config.clone());
+        let mut set = |game: &str, slot, picture| {
+            set_in(&art, game, slot, picture, &mut config)?;
+            tidy(&art, &config, &[]);
+            Ok::<_, String>(config.clone())
+        };
         let first = set("a", Slot::Cover, Some(&png)).unwrap().library.art["a"].cover.clone().unwrap();
         assert_eq!((first.extension().unwrap(), first.is_file()), ("png".as_ref(), true));
         set("b", Slot::Hero, Some(&png)).unwrap();
@@ -136,6 +165,29 @@ mod tests {
         assert!(set("a", Slot::Logo, Some(&dir.0)).is_err());
         assert!(set("a", Slot::Logo, Some(&gone)).is_err());
         assert!(config.library.art.is_empty());
+    }
+
+    #[test]
+    fn a_picture_stays_while_a_backup_names_it() {
+        let png = TempDir::new("own-art-kept");
+        let (png, jpg) = (png.file("a.png", b"\x89PNG\r\n\x1a\nkept"), png.file("b.jpg", b"\xff\xd8\xff kept"));
+        let mut config = Config::default();
+        set("a", Slot::Cover, Some(&png), &mut config).unwrap();
+        let first = config.library.art["a"].cover.clone().unwrap();
+        let backup = super::super::keep::back_up(&config, None).unwrap();
+        set("a", Slot::Cover, Some(&jpg), &mut config).unwrap();
+        assert!(first.is_file(), "the backup still names it");
+        fs::remove_file(&backup).unwrap();
+        // What a crash or damage can bring back counts as well.
+        let last = data_dir().join("config.json.bak");
+        fs::write(&last, serde_json::to_vec(&first).unwrap()).unwrap();
+        set("b", Slot::Logo, Some(&jpg), &mut config).unwrap();
+        assert!(first.is_file());
+        fs::remove_file(last).unwrap();
+        fs::write(dir().join("mine.png"), "x").unwrap();
+        set("b", Slot::Logo, None, &mut config).unwrap();
+        assert!(!first.exists() && dir().join("mine.png").exists());
+        assert!(config.library.art["a"].cover.as_ref().unwrap().is_file());
     }
 
     #[test]

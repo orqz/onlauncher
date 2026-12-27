@@ -11,9 +11,9 @@ mod stop;
 use crate::emulators::host::name_of;
 use crate::library::stores::registry::{self, Hive};
 use crate::model::*;
-pub use heavy::{Heavy, heavy};
+pub use heavy::{Crowd, Heavy, close, crowd};
 pub use processes::Process;
-pub use remind::Reminder;
+pub use remind::{Reminder, spoken};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Child;
@@ -61,11 +61,61 @@ impl Stage {
     }
 }
 
+/// A program that onlauncher started itself.
+#[derive(Clone, Debug, PartialEq)]
+struct Starter {
+    pid: u32,
+    /// None if it had ended before anybody looked.
+    started: Option<u64>,
+    /// How often in a row nothing was left of it or its group. After that the system may give the number to any other
+    /// program. A single look can miss a program that starts at that very moment.
+    missed: u8,
+}
+
+impl Starter {
+    fn new(pid: u32, started: Option<u64>) -> Self {
+        Self { pid, started, missed: 0 }
+    }
+
+    fn is_over(&self) -> bool {
+        const ENOUGH: u8 = 3;
+        self.missed >= ENOUGH
+    }
+
+    fn is(&self, process: &Process) -> bool {
+        !self.is_over() && process.pid == self.pid && Some(process.started) == self.started
+    }
+
+    fn fit(&self, process: &Process) -> bool {
+        !self.is_over() && (self.is(process) || process.group == self.pid)
+    }
+
+    fn see(&mut self, processes: &[Process]) {
+        // The number is not given away while anything is left of the group.
+        let taken = processes.iter().any(|process| process.pid == self.pid && Some(process.started) != self.started);
+        self.missed = match processes.iter().any(|process| self.fit(process)) {
+            _ if taken || self.is_over() => u8::MAX,
+            true => 0,
+            false => self.missed + 1,
+        };
+    }
+}
+
+/// What else tells the programs of a game apart from those that it opened.
+struct Around {
+    /// The game is in a sandbox, and so is everything below it. What it opens runs outside.
+    sandboxed: bool,
+    /// What Steam's wrapper was told to run.
+    named: Vec<String>,
+    /// Other names of the game's folder, which Steam uses when its own folder is a link.
+    linked: Vec<String>,
+}
+
 /// How to recognise the game among everything that runs.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Signs {
     /// The program onlauncher started, when that is the game and not a store.
-    child: Option<u32>,
+    child: Option<Starter>,
     steam: Option<u32>,
     /// Install folder, written like [`plain`].
     folder: Option<String>,
@@ -73,20 +123,37 @@ struct Signs {
     lutris: Option<String>,
     /// The folder Prism Launcher names when it starts the game.
     minecraft: Option<String>,
+    /// Where the files of the game are. Not enough to find it, but it tells the programs that a game starts apart
+    /// from others, such as a browser.
+    home: Option<String>,
+    /// The same without links on the way, as the system names the files of running programs.
+    real: Option<String>,
 }
 
 impl Signs {
-    fn of(game: &Game, child: u32) -> Self {
+    fn of(game: &Game, child: Option<Starter>) -> Self {
         let LaunchTarget::Uri(uri) = &game.launch else {
             // Here the program is a launcher, which can close at once or stay open for good.
             if matches!(game.source, Source::BattleNet | Source::Minecraft) {
                 let minecraft = folder(game).filter(|_| game.source == Source::Minecraft);
                 let minecraft = minecraft.map(|dir| format!("-djava.library.path={dir}/"));
-                return Self { folder: folder(game), minecraft, ..Self::default() };
+                return Self {
+                    folder: folder(game),
+                    home: folder(game),
+                    real: real(game.install_dir.as_deref()),
+                    minecraft,
+                    ..Self::default()
+                };
             }
             // Programs added by hand can sit in a folder like Downloads, which says nothing.
             let folder = if game.source == Source::Local { None } else { folder(game) };
-            return Self { child: Some(child), folder, ..Self::default() };
+            let beside = match &game.launch {
+                LaunchTarget::Exe { path, .. } => path.parent(),
+                _ => None,
+            };
+            let home = folder.clone().or_else(|| beside.and_then(narrow));
+            let real = real(if folder.is_some() { game.install_dir.as_deref() } else { beside });
+            return Self { child, folder, home, real, ..Self::default() };
         };
         let steam = steam_id(uri);
         // On Linux Steam wraps every game in a process that carries its number, which is exact.
@@ -97,6 +164,8 @@ impl Signs {
             folder: if exact { None } else { folder(game) },
             lutris: (game.source == Source::Lutris).then(|| format!("lutris-wrapper: {}", game.original_title())),
             minecraft: None,
+            home: folder(game),
+            real: real(game.install_dir.as_deref()),
         }
     }
 
@@ -107,12 +176,82 @@ impl Signs {
     }
 
     fn any(&self) -> bool {
-        *self != Self::default()
+        *self != Self { home: self.home.clone(), real: self.real.clone(), ..Self::default() }
+    }
+
+    /// Forgets a program of our own whose number may belong to another one now.
+    fn see(&mut self, processes: &[Process]) {
+        if let Some(child) = &mut self.child {
+            child.see(processes);
+        }
+    }
+
+    /// Whether a program is part of the game itself and not something the game opened, such as a browser. Being
+    /// started by the game says nothing. In doubt it is not.
+    fn owns(&self, process: &Process, around: &Around) -> bool {
+        if self.child.as_ref().is_some_and(|child| child.is(process)) {
+            return true;
+        }
+        if is_bystander(process) {
+            return false;
+        }
+        if around.sandboxed || self.has_sign(process, true) {
+            return true;
+        }
+        let Some((program, words)) = process.command.split_first() else { return false };
+        // Windows programs below the game run in the same Wine.
+        if cfg!(unix) && plain(program).ends_with(".exe") {
+            return true;
+        }
+        // A browser as one file can lie next to a game in Downloads.
+        let ours = |path: &str| {
+            around.named.contains(&plain(path))
+                || self.homes().chain(&around.linked).any(|home| is_inside(path, home))
+                    && !plain(path).ends_with(".appimage")
+        };
+        if ours(&process.file) || ours(program) {
+            return true;
+        }
+        // Scripts and the like. A command line in one word can start anything.
+        let first = words.iter().find(|word| !word.starts_with('-'));
+        let near = self.home.is_some() && first.is_some_and(|word| !word.starts_with('/') && !word.contains(':'));
+        runs_others(program)
+            && !words.iter().any(|word| word == "-c")
+            && (near || words.iter().any(|word| word.contains(['/', '\\']) && ours(word)))
+    }
+
+    fn homes(&self) -> impl Iterator<Item = &String> {
+        self.home.iter().chain(&self.real)
+    }
+
+    /// What the folder of the game is called in this path, if that leads there over a link.
+    fn linked(&self, path: &str) -> Option<String> {
+        let real = plain(&Path::new(path).canonicalize().ok()?.to_string_lossy());
+        let home = self.homes().find(|home| is_inside(&real, home))?;
+        let name = plain(path).strip_suffix(real.get(home.len()..)?)?.to_owned();
+        (!name.is_empty() && !is_shared(&name)).then_some(name)
+    }
+
+    fn around(&self, processes: &[Process]) -> Around {
+        let is_box = |process: &Process| {
+            let program = process.command.first().map(|program| name_of(Path::new(program)));
+            program.is_some_and(|program| ["flatpak", "bwrap"].contains(&program.as_str()))
+        };
+        let child = self.child.as_ref();
+        let sandboxed = processes.iter().any(|process| child.is_some_and(|child| child.is(process)) && is_box(process));
+        let wrappers = processes.iter().filter(|process| self.steam.is_some_and(|id| is_steam_game(process, id)));
+        let words = wrappers.flat_map(|wrapper| wrapper.command.iter().skip_while(|word| *word != "--"));
+        let words: Vec<_> = words.filter(|word| !word.starts_with('-')).collect();
+        let linked = words.iter().filter(|word| word.starts_with('/')).filter_map(|word| self.linked(word)).collect();
+        Around { sandboxed, named: words.into_iter().map(|word| plain(word)).collect(), linked }
     }
 
     fn fit(&self, process: &Process, old: bool) -> bool {
-        self.child.is_some_and(|child| process.pid == child || process.group == child)
-            || self.steam.is_some_and(|id| is_steam_game(process, id))
+        self.child.as_ref().is_some_and(|child| child.fit(process)) || self.has_sign(process, old)
+    }
+
+    fn has_sign(&self, process: &Process, old: bool) -> bool {
+        self.steam.is_some_and(|id| is_steam_game(process, id))
             || self.lutris.as_ref().is_some_and(|name| process.command.iter().any(|part| part.starts_with(name)))
             || self
                 .minecraft
@@ -126,12 +265,42 @@ impl Signs {
     }
 }
 
+/// Programs that run a game written for them.
+fn runs_others(program: &str) -> bool {
+    let name = name_of(Path::new(&plain(program)));
+    let name = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    ["sh", "bash", "dash", "python", "java", "mono", "dotnet", "wine", "wine64-preloader", "love", "node", "box"]
+        .contains(&name)
+}
+
+/// Folders of the system, with programs of every kind.
+fn is_shared(folder: &str) -> bool {
+    let shared = ["/usr", "/bin", "/sbin", "/app", "/snap", "/nix", "/var/lib/flatpak", "/windows"];
+    // Windows can be on any drive.
+    let folder = match folder.split_once(':') {
+        Some((drive, rest)) if drive.len() == 1 => rest,
+        _ => folder,
+    };
+    shared.iter().any(|shared| folder.strip_prefix(shared).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
+
 fn folder(game: &Game) -> Option<String> {
-    let dir = game.install_dir.as_deref()?;
+    narrow(game.install_dir.as_deref()?)
+}
+
+fn narrow(dir: &Path) -> Option<String> {
     // The whole home folder or drive would match everything.
     let home = std::env::home_dir().unwrap_or_default();
-    let narrow = dir.components().count() > 2 && !home.starts_with(dir);
-    narrow.then(|| plain(&dir.to_string_lossy()).trim_end_matches('/').to_owned())
+    let small = dir.components().count() > 2 && !home.starts_with(dir);
+    let name = plain(&dir.to_string_lossy()).trim_end_matches('/').to_owned();
+    (small && !is_shared(&name)).then_some(name)
+}
+
+/// The folder without links on the way, if that makes a difference.
+fn real(dir: Option<&Path>) -> Option<String> {
+    let dir = dir?;
+    let real = narrow(&dir.canonicalize().ok()?)?;
+    (Some(&real) != narrow(dir).as_ref()).then_some(real)
 }
 
 /// Shortcuts to games from elsewhere have their number in the upper half of the address.
@@ -162,9 +331,9 @@ fn is_inside(part: &str, folder: &str) -> bool {
             .is_some_and(|(_, inner)| part.strip_prefix("c:/").is_some_and(|path| below(path, inner)))
 }
 
-/// Stores, browsers and parts of Wine that a game can leave running behind it.
+/// Stores, browsers, chat programs and parts of Wine that a game can leave running behind it.
 fn is_bystander(process: &Process) -> bool {
-    const NAMES: [&str; 31] = [
+    const NAMES: &[&str] = &[
         "steam",
         "steamwebhelper",
         "epicgameslauncher",
@@ -191,15 +360,74 @@ fn is_bystander(process: &Process) -> bool {
         "svchost",
         "rpcss",
         "tabtip",
+        "firefox-bin",
+        "firefox-esr",
+        "zen",
+        "zen-bin",
+        "zen-browser",
+        "librewolf",
+        "librewolf-bin",
+        "floorp",
+        "floorp-bin",
+        "waterfox",
+        "waterfox-bin",
+        "icecat",
+        "palemoon",
+        "mullvad-browser",
+        "tor-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium-browser",
+        "ungoogled-chromium",
+        "thorium",
+        "thorium-browser",
+        "brave-browser",
+        "microsoft-edge",
+        "vivaldi-bin",
+        "opera-stable",
+        "epiphany",
+        "falkon",
+        "konqueror",
+        "qutebrowser",
+        "discord",
+        "discordcanary",
+        "discordptb",
+        "discord-canary",
+        "discord-ptb",
+        "discord-phoenix",
+        "vesktop",
+        "vesktop-bin",
+        "legcord",
+        "equibop",
+        "webcord",
+        "goofcord",
+        "slack",
+        "telegram",
+        "telegram-desktop",
+        "signal-desktop",
+        "element-desktop",
+        "teams-for-linux",
+        "whatsapp",
+        "whatsapp-for-linux",
+        "teamspeak",
+        "teamspeak3",
+        "ts3client",
+        "ts3client_linux_amd64",
+        "mumble",
+        "spotify",
+        "obs",
+        "obs64",
         "conhost",
         "crashpad_handler",
         "crashhandler",
         "unitycrashhandler64",
         "unitycrashhandler32",
     ];
-    let program = plain(process.command.first().map_or("", String::as_str));
-    let name = name_of(Path::new(&program));
-    NAMES.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+    let known = |program: &str| {
+        let name = name_of(Path::new(&plain(program)));
+        NAMES.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+    };
+    process.command.first().is_some_and(|program| known(program)) || known(&process.file)
 }
 
 /// Decides what a game is doing from repeated looks at the running programs.
@@ -225,7 +453,7 @@ impl Watch {
         let joined = before.iter().any(|p| !is_bystander(p) && signs.fit(p, true));
         let before = before.iter().map(|p| (p.pid, p.started)).collect();
         // A program of our own did run, even if it ended before the first look.
-        let seen = signs.child.map(|_| (Duration::ZERO, Duration::ZERO));
+        let seen = signs.child.as_ref().map(|_| (Duration::ZERO, Duration::ZERO));
         Self {
             signs,
             before,
@@ -250,6 +478,7 @@ impl Watch {
 
     /// `known` is true when something other than the process list says that the game runs.
     fn look(&mut self, now: Duration, known: bool, processes: &[Process]) -> Stage {
+        self.signs.see(processes);
         if !self.signs.any() {
             return Stage::Unknown;
         }
@@ -263,7 +492,7 @@ impl Watch {
             Some((first, last)) => {
                 // It ran for longer than this, but nobody watched.
                 let ran = if self.joined { (last - first).max(TOO_SHORT) } else { last - first };
-                let grace = match self.signs.child {
+                let grace = match &self.signs.child {
                     Some(_) if self.failed => FAILED_GRACE,
                     None if ran < TOO_SHORT && !self.signs.is_exact() => EARLY_GRACE,
                     _ => GRACE,
@@ -342,8 +571,10 @@ impl Before {
 }
 
 impl Session {
-    pub(crate) fn new(game: &Game, child: Child, before: Before, note: Option<String>) -> Self {
-        let signs = Signs::of(game, child.id());
+    pub(crate) fn new(game: &Game, child: Child, mut before: Before, note: Option<String>) -> Self {
+        // Nobody else can have its number before it was waited for.
+        let starter = Starter::new(child.id(), before.0.started(child.id()));
+        let signs = Signs::of(game, Some(starter));
         let watch = Watch::new(signs.clone(), &before.1);
         Self {
             steam: signs.steam,
@@ -438,7 +669,7 @@ pub fn seems_running(game: &Game) -> bool {
 }
 
 fn is_among(game: &Game, processes: &[Process]) -> bool {
-    let signs = Signs { child: None, ..Signs::of(game, 0) };
+    let signs = Signs::of(game, None);
     // Programs added by hand have no sign but themselves.
     let program = match &game.launch {
         LaunchTarget::Exe { path, .. } => Some(plain(&path.to_string_lossy())),

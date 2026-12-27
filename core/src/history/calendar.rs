@@ -125,6 +125,12 @@ pub fn evening(time: u64) -> i64 {
     local(time) - MORNING
 }
 
+/// The hour and minute it was here at a moment in Unix seconds.
+pub fn time_of_day(time: u64) -> (u32, u32) {
+    let minutes = local(time).rem_euclid(DAY) / 60;
+    ((minutes / 60) as u32, (minutes % 60) as u32)
+}
+
 /// The system knows the time zone, and when its clocks change.
 pub fn local(time: u64) -> i64 {
     let Ok(seconds) = libc::time_t::try_from(time) else { return time as i64 };

@@ -15,11 +15,9 @@ const PADDING: f32 = 6.0;
 const HEIGHT: f32 = BAR - 2.0 * PADDING;
 /// The thin line between two kinds of filters, with the space around it.
 const LINE: f32 = 26.0;
-/// The button for the filters, with a number on it.
-const SIFTER: f32 = 204.0;
 /// Width of the profile, which stands at the right end.
 const PROFILE: f32 = 356.0;
-const SEARCH: f32 = 173.0;
+const SPACE: f32 = 16.0;
 
 struct Parts {
     root: Entity,
@@ -84,7 +82,7 @@ pub fn update(
                 old.root
             }
             None => {
-                let row = Node { column_gap: px(16), ..at(theme::EDGE, TOP, 0.0, BAR) };
+                let row = Node { column_gap: px(SPACE), ..at(theme::EDGE, TOP, 0.0, BAR) };
                 commands.spawn((row, Flow::arrive(0, away), ZIndex(1), Pickable::IGNORE, ChildOf(screen))).id()
             }
         };
@@ -116,7 +114,13 @@ pub fn update(
         x += width;
     }
     let Some((at, width)) = place else { return };
-    let most = layout.screen.x - theme::EDGE - home::EDGE - PROFILE - SEARCH - SIFTER - 3.0 * 16.0 - 2.0 * PADDING;
+    // Their words are longer in some languages.
+    let buttons: f32 = [parts.search, parts.sifter]
+        .iter()
+        .filter_map(|part| sizes.get(*part).ok())
+        .map(|node| node.size.x / layout.unit)
+        .sum();
+    let most = layout.screen.x - theme::EDGE - home::EDGE - PROFILE - buttons - 3.0 * SPACE - 2.0 * PADDING;
     let room = x.min(most);
     let scroll = snap((at + width / 2.0 - room / 2.0).clamp(0.0, x - room), layout.unit);
     let feel = still.feel(if memory.placed { Feel::QUICK } else { Feel::from(f32::INFINITY) });
@@ -172,7 +176,7 @@ fn words(app: &App) -> Vec<(String, usize, u8)> {
         return vec![("Chosen".into(), marks.games.len(), 0)];
     }
     if let Some(open) = app.grid.open.and_then(|id| app.config.library.collection(id)) {
-        return vec![(open.name.clone(), app.grid.shown.len(), 0)];
+        return vec![(crate::words::name(&open.name), app.grid.shown.len(), 0)];
     }
     app.grid.filters.iter().map(|(filter, count)| (filter.name().to_owned(), *count, filter.kind())).collect()
 }

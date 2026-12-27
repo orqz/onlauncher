@@ -9,6 +9,7 @@ mod launch;
 mod local;
 mod options;
 pub mod own_art;
+mod own_shots;
 pub mod owned;
 mod peek;
 mod pick;
@@ -20,16 +21,17 @@ pub(crate) mod stores;
 pub mod suggest;
 
 use crate::model::*;
-pub use launch::{launch, open_folder, open_steam_options, open_url};
+pub use launch::{Refused, launch, open_folder, open_steam_options, open_url};
 pub use local::{add_game, add_path, forget};
 pub use options::{
     Abilities, Runner, Way, abilities, join_args, join_env, own_prefix, runners, split_args, split_env, steam_line, way,
 };
+pub use own_shots::{OwnShot, own_shots};
 pub use peek::{Kind, Peek, peek};
 pub use pick::pick;
 pub use shortcut::{PLAY, add_shortcut, has_shortcut, remove_shortcut};
 use std::path::PathBuf;
-pub use stores::{Update, screenshots, update};
+pub use stores::{Update, screenshots, updates};
 pub(crate) use stores::{installed_extras, mentions_anticheat, windows_folder};
 
 /// What came of adding something the user picked.

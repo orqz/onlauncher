@@ -92,7 +92,7 @@ pub struct Quick {
     pub page: Page,
     spot: Spot,
     pub facts: Facts,
-    desk: Arc<dyn Desk>,
+    pub desk: Arc<dyn Desk>,
     orders: Vec<Order>,
     /// A job is changing something, so the next one waits.
     busy: bool,

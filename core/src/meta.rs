@@ -725,6 +725,18 @@ pub(crate) fn saved_image(dir: &Path, url: &str) -> Option<PathBuf> {
     saved.into_iter().find(|p| p.is_file())
 }
 
+/// Removes a downloaded picture that cannot be shown, so that it is fetched again. Returns whether it is gone; other
+/// files than those that onlauncher downloaded are never touched.
+pub fn forget_image(path: &Path) -> bool {
+    use std::path::Component;
+    let inside = path
+        .strip_prefix(cache_dir())
+        .is_ok_and(|rest| rest.components().all(|part| matches!(part, Component::Normal(_))));
+    let hash = path.file_stem().and_then(|name| name.to_str()?.strip_prefix("image-"));
+    let ours = hash.is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    inside && ours && fs::remove_file(path).is_ok()
+}
+
 fn image(dir: &Path, url: &str) -> Option<PathBuf> {
     if !url.starts_with("https://") {
         return None;
@@ -789,6 +801,22 @@ mod tests {
     fn matches(title: &str, candidates: &[&str], strict: bool) -> Vec<usize> {
         let candidates: Vec<String> = candidates.iter().map(|c| c.to_string()).collect();
         matching(title, &candidates, strict)
+    }
+
+    #[test]
+    fn only_downloaded_pictures_are_thrown_away() {
+        let dir = cache_dir().join("sharp");
+        fs::create_dir_all(&dir).unwrap();
+        let picture = image_base(&dir, "https://example.com/broken").with_extension("jpg");
+        let outside = data_dir().join("image-0123456789abcdef.jpg");
+        let other = dir.join("cover.jpg");
+        for path in [&picture, &outside, &other] {
+            fs::write(path, "x").unwrap();
+        }
+        let around = dir.join("../../image-0123456789abcdef.jpg");
+        assert!(!forget_image(&outside) && !forget_image(&other) && !forget_image(&around));
+        assert!(forget_image(&picture) && !picture.exists() && outside.exists() && other.exists());
+        fs::remove_file(outside).unwrap();
     }
 
     #[test]

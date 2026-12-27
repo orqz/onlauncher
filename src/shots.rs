@@ -19,6 +19,7 @@
 //! `type:abc` also types into the open field. `pretend:works`, `refused`, `offline` or `startup` shows settings that
 //! would need a real key or change this computer. `pretend:discord` and `discord-closed` show the rows about Discord.
 //! `played` makes up what was played lately, with ratings, notes and shelves, and `played:new` only one evening.
+//! `begin` shows the way into a game without starting one, and `end` the way back.
 //! `you` opens those hours, `filter:3` changes to a shelf, and `day:4` lists the games of a day.
 //! `achieved:240:/dir` makes up so many achievements with the pictures in a folder. `achieved:private`, `offline`,
 //! `refused`, `nokey`, `none` and `loading` show the other states. `rated:9` gives half stars, `noted:words` writes a
@@ -33,7 +34,7 @@ use crate::{
     frames::Case,
     friends::{Friend, Friends, Playing, Status},
     sheet::Page,
-    state::{Action, App, Spot, Strip, Tab, prices::News},
+    state::{Action, App, Piece, Spot, Strip, Tab, prices::News},
     worker::{Beat, Msg, Worker},
     writing::Blank,
 };
@@ -53,6 +54,7 @@ use onlauncher_core::{
     achievements::{Achievement, Achievements},
     history::{self, History, Part, PlaySession},
     library::{
+        OwnShot, Update,
         facts::{Controller, Facts},
         owned::{Owned, OwnedGame},
     },
@@ -268,7 +270,7 @@ fn step(
         }
         "hours" | "needs" => {
             let Some(id) = app.game().map(|game| game.id.clone()) else { return };
-            return app.receive(if name == "hours" { hours(id) } else { needs(id) });
+            return app.receive(if name == "hours" { hours(id) } else { needs(id, value == "unsure") });
         }
         "achieved" => {
             script.wait = 0.0;
@@ -299,12 +301,33 @@ fn step(
             let games = app.games.iter().take(value.parse().unwrap_or(6)).cloned().collect();
             return app.receive(Msg::Library(games));
         }
+        // As if the library was read again after the game in focus got another name, lost its logo and was played for an hour.
+        "again" => {
+            let Some(id) = app.front_game().map(|game| game.id.clone()) else { return };
+            let mut games = app.games[..app.installed].to_vec();
+            for game in games.iter_mut().filter(|game| game.id == id) {
+                (game.title, game.logo, game.playtime) = (value.into(), None, Some(game.playtime.unwrap_or(0) + 61));
+            }
+            app.sharp.remove(&id);
+            return app.receive(Msg::Library(games));
+        }
+        // Ends the spin with a made-up reason for the game that was picked.
+        "because" => {
+            app.land_picker();
+            if let Some(picker) = &mut app.picker {
+                picker.reasons.insert(0, value.into());
+            }
+            return;
+        }
         "trouble" => {
             let owned = Owned { games: vec![], problem: Some(value.into()) };
             let number = app.stores.asked;
             return app.receive(Msg::Owned(owned, number));
         }
-        "type" => return app.typed(value),
+        "type" => {
+            script.wait = 0.0;
+            return app.typed(value);
+        }
         // A made-up field, with what is in it.
         "write" => {
             let blank = Blank { text: value.into(), ..Blank::new("Your note") };
@@ -352,7 +375,18 @@ fn step(
             return;
         }
         "played" => return lately(&mut app, value == "new"),
+        "year" => Action::Review,
         "pretend" => return app.pretend(value),
+        // What it looks like while a game starts, without one.
+        "begin" | "end" => {
+            script.wait = 0.0;
+            if name == "end" {
+                return app.land();
+            }
+            app.from_page = app.page_open;
+            (app.launching, app.tab, app.page_open, app.menu) = (true, Tab::Library, false, false);
+            return;
+        }
         "left" => Action::Left,
         "right" => Action::Right,
         "up" => Action::Up,
@@ -362,6 +396,52 @@ fn step(
         // The page of the selected game, and never its Play button.
         "open" if app.page_open => return,
         "open" => Action::Pick(app.selected),
+        // Made-up pictures of the user, so many, from a folder: `pictures:12:/dir`.
+        "pictures" => {
+            let (count, folder) = value.split_once(':').unwrap_or((value, ""));
+            let Some(id) = app.game().map(|game| game.id.clone()) else { return };
+            let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path());
+            let mut files: Vec<_> = files.collect();
+            files.sort();
+            let count = count.parse().unwrap_or(12);
+            let day = |at: usize| Some(history::Date::today().plus(-3 * at as i64));
+            let shots =
+                files.into_iter().cycle().take(count).enumerate().map(|(at, path)| OwnShot { path, day: day(at) });
+            let shots: Vec<_> = shots.collect();
+            script.wait = 0.1;
+            app.receive(Msg::Own(id, shots, count));
+            (app.strip, app.focus) = (crate::state::Strip::Pictures, 0);
+            return;
+        }
+        // Every third game waits for a made-up update, or none does any more.
+        "updates" => {
+            if value == "none" {
+                return app.receive(Msg::Updates(default()));
+            }
+            let waiting = app.games.iter().step_by(3).enumerate().map(|(at, game)| {
+                let bytes = [Some(1_240_000_000), None, Some(310_000_000)][at % 3];
+                (game.id.clone(), Update { bytes, begun: at % 2 == 1 })
+            });
+            let waiting = waiting.collect();
+            app.receive(Msg::Updates(waiting));
+            if value == "list" {
+                app.offer_updates();
+            }
+            return;
+        }
+        // The page of any game, by its title.
+        "about" => {
+            let Some(at) = app.games.iter().position(|game| game.title == value) else { return error!("No such game") };
+            app.bring(at);
+            return app.open_page();
+        }
+        // No store sells the selected game, which adds a button for its prices.
+        "unsold" => {
+            if let Some(id) = app.game().map(|game| game.id.clone()) {
+                app.receive(Msg::Offers(id, Ok(vec![])));
+            }
+            return;
+        }
         "back" => Action::Back,
         "view" => Action::PickOn(Strip::Screenshots, value.parse().unwrap_or(0)),
         "menu" => Action::Menu,
@@ -376,7 +456,18 @@ fn step(
             "help" => Spot::Help,
             _ => Spot::All,
         }),
+        // Something on the fourth page: a post by its number, or how well the game runs.
+        "news" => Action::Piece(if value == "facts" { Piece::Facts } else { Piece::News(value.parse().unwrap_or(0)) }),
         "shelf" => Action::Shelf,
+        // As if its saves could not be copied before a start.
+        "unsaved" => {
+            if let Some(game) = app.game().cloned() {
+                app.ask_to_play(game, "There are links in the save folder, so put this backup back by hand.".into());
+            }
+            return;
+        }
+        "favourite" => Action::Favourite,
+        "options" => Action::Options,
         "sift" => Action::View,
         "lists" => Action::PutOn,
         "choose" => Action::Choose(value.parse().unwrap_or(0)),
@@ -501,6 +592,32 @@ fn market(app: &mut App, value: &str, worker: &Worker) {
         ("search", _) => app.act(Action::Market(Press::Search), worker),
         ("filter", _) => app.act(Action::Market(Press::Filter), worker),
         ("second", _) => app.act(Action::Market(Press::Second), worker),
+        // The games of the first deals, played by friends.
+        ("friends", _) => app.friends_play(deals.iter().take(4).filter_map(|deal| deal.steam_appid)),
+        // The game in focus went under its wished price.
+        ("news", _) => {
+            let Some((title, id)) =
+                app.game().map(|game| (game.original_title().to_owned(), game.steam_appid.unwrap_or(1)))
+            else {
+                return;
+            };
+            let mut wishes = Wishes::default();
+            wishes.add(&title, Some(id));
+            let bought = onlauncher_core::Deal {
+                title: "Celeste".into(),
+                price: 7.5,
+                normal_price: 20.0,
+                currency: "EUR".into(),
+                ..Default::default()
+            };
+            wishes.buy(&bought);
+            app.shop.wishes = Some(wishes.clone());
+            let price = Money::new(624, "EUR");
+            app.hear_shop(crate::state::prices::News::Checked(
+                vec![Notice::Under { title, steam_appid: id, price }],
+                wishes,
+            ));
+        }
         _ => error!("Unknown part of Deals {value}"),
     }
 }
@@ -781,8 +898,12 @@ fn hours(id: String) -> Msg {
     Msg::Beat(id, Beat { times: Some(times), link: String::new() })
 }
 
-fn needs(id: String) -> Msg {
+fn needs(id: String, unsure: bool) -> Msg {
     let need = |name: &str, ready, hint: &str| Requirement { name: name.into(), ready, hint: hint.into() };
+    if unsure {
+        let hint = "Dump it from your own PlayStation 2 and add it in the emulator's settings.";
+        return Msg::Needs(id, ["DOSBox", "BIOS", "Firmware"].map(|name| need(name, None, hint)).to_vec());
+    }
     Msg::Needs(
         id,
         vec![

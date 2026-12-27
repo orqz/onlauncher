@@ -16,6 +16,8 @@ pub const ROW: usize = PICKS;
 pub const KEYS: usize = 28;
 const LETTERS: usize = 26;
 const LONGEST: usize = 24;
+/// Letters of earlier searches that fit in a line.
+const PAST: usize = 62;
 /// Covers that stand for a collection.
 const FAN: usize = 3;
 
@@ -30,6 +32,8 @@ pub enum Part {
     Panel,
     /// The letters, while searching.
     Keys,
+    /// What was searched for before, until something is typed.
+    Past,
     #[default]
     Games,
     /// The collections, in the place of the games.
@@ -123,6 +127,7 @@ pub struct Grid {
     /// What is searched for, while the search is open.
     pub search: Option<String>,
     pub key: usize,
+    pub past: usize,
     /// How many games stand side by side. The drawing knows.
     pub columns: usize,
 }
@@ -131,6 +136,7 @@ pub struct Grid {
 #[derive(PartialEq)]
 pub struct Spot {
     part: Part,
+    past: usize,
     selected: usize,
     filter: Filter,
     key: usize,
@@ -145,6 +151,7 @@ impl Grid {
         let sift = self.sift.as_ref().map(|sift| (sift.at, sift.end, sift.list.as_ref().map(|list| list.at)));
         Spot {
             part: self.part,
+            past: self.past,
             selected: self.selected,
             filter: self.filter,
             key: self.key,
@@ -417,6 +424,26 @@ impl App {
         }
     }
 
+    /// What was searched for lately, the last one first. As many as fit next to an empty search.
+    pub fn past_searches(&self) -> impl Iterator<Item = &str> {
+        let empty = self.grid.search.as_ref().is_some_and(String::is_empty);
+        let mut room = PAST;
+        self.config.library.searches.iter().map(String::as_str).filter(move |_| empty).take_while(move |text| {
+            let needed = text.chars().count().min(LONGEST) + 5;
+            let fits = needed <= room;
+            room = room.saturating_sub(needed);
+            fits
+        })
+    }
+
+    fn search_again(&mut self, at: usize) {
+        let Some(text) = self.past_searches().nth(at).map(str::to_lowercase) else { return };
+        self.grid.search = Some(text);
+        self.fill_grid(None);
+        // It may have led to a game that is gone.
+        self.grid.part = if self.grid.shown.is_empty() { Part::Keys } else { Part::Games };
+    }
+
     fn press_key(&mut self) {
         match self.grid.key {
             key @ 0..LETTERS => self.spell(&char::from(b'a' + key as u8).to_string()),
@@ -621,6 +648,17 @@ impl App {
                 };
             }
 
+            (Action::Past(at), _) => self.search_again(at),
+            (Action::Up, Part::Keys) if self.past_searches().next().is_some() => {
+                (self.grid.part, self.grid.past) = (Part::Past, 0)
+            }
+            (Action::Down, Part::Past) => self.grid.part = Part::Keys,
+            (Action::Left, Part::Past) if self.grid.past == 0 => self.menu = true,
+            (Action::Left, Part::Past) => self.grid.past -= 1,
+            (Action::Right, Part::Past) => {
+                self.grid.past = (self.grid.past + 1).min(self.past_searches().count().saturating_sub(1))
+            }
+            (Action::Accept, Part::Past) => self.search_again(self.grid.past),
             (Action::Left, Part::Keys) if self.grid.key == 0 => self.menu = true,
             (Action::Left, Part::Keys) => self.grid.key -= 1,
             (Action::Right, Part::Keys) => self.grid.key = (self.grid.key + 1).min(KEYS - 1),
@@ -831,6 +869,24 @@ mod tests {
         assert_eq!(titles(&app), ["Tom Clancy's Siege"]);
         go(&mut app, &[Action::Down, Action::Back]);
         assert_eq!((app.grid.shown.len(), selected(&app), app.searching()), (5, "Tom Clancy's Siege", false));
+    }
+
+    #[test]
+    fn earlier_searches_are_one_press_away() {
+        let mut app = app(&NINE);
+        go(&mut app, &[Action::Search, Action::Up]);
+        assert_eq!(app.grid.part, Part::Keys, "there are none yet");
+        for text in ["b", "bb", "c c"] {
+            app.config.library.searched(text);
+        }
+        go(&mut app, &[Action::Up, Action::Right, Action::Right]);
+        assert_eq!((app.grid.part, app.grid.past), (Part::Past, 1));
+        assert_eq!(app.past_searches().collect::<Vec<_>>(), ["c c", "bb"]);
+        go(&mut app, &[Action::Accept]);
+        assert_eq!((app.grid.search.as_deref(), app.past_searches().count()), (Some("bb"), 0));
+        app.config.library.searched(&"long ".repeat(12));
+        go(&mut app, &[Action::Shelf, Action::Shelf]);
+        assert_eq!(app.grid.part, Part::Keys);
     }
 
     #[test]

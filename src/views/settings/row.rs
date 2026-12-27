@@ -2,7 +2,7 @@
 //!
 //! Every row is there twice, light on dark and dark on white. What moves in it carries a `Moving`, and one set of
 //! springs drives both, so they never differ while the plate passes over them.
-use super::place::{Layout, PAD, chip, height};
+use super::place::{Layout, PAD, chip};
 use crate::{
     input::Click,
     motion::{Feel, Spring, Still},
@@ -10,6 +10,7 @@ use crate::{
     settings::{CHIPS, CORNERS, Control, Item, Link, Spot, title},
     state::{Action, App},
     theme::{self, text},
+    views::home,
 };
 use bevy::{platform::collections::HashMap, prelude::*, text::LineHeight};
 
@@ -19,9 +20,11 @@ pub const GREY: Color = Color::srgb(0.353, 0.353, 0.384);
 const BAD_ON_WHITE: Color = Color::srgb(0.700, 0.215, 0.150);
 /// What is not chosen, 17% white in the drawing. The interface mixes light and not numbers, so these differ from it.
 pub const HALF: Color = Color::srgba(1.0, 1.0, 1.0, 0.035);
-const HALF_ON_WHITE: Color = Color::srgba(0.047, 0.047, 0.059, 0.29);
-const SLIDE: f32 = 300.0;
-const HANDLE: f32 = 36.0;
+pub const HALF_ON_WHITE: Color = Color::srgba(0.047, 0.047, 0.059, 0.29);
+pub const SLIDE: f32 = 300.0;
+/// Width of a word between two arrows.
+const LIST: f32 = 236.0;
+pub const HANDLE: f32 = 36.0;
 const SEGMENT: f32 = 124.0;
 
 #[derive(Component, Clone, Copy)]
@@ -90,7 +93,8 @@ pub fn fill(
         justify_content: JustifyContent::SpaceBetween,
         align_items: if numbers { AlignItems::FlexStart } else { AlignItems::Center },
         column_gap: px(24),
-        ..at(0.0, 0.0, layout.inner() + PAD * 2.0, height(item))
+        height: percent(100),
+        ..at(0.0, 0.0, layout.inner() + PAD * 2.0, 0.0)
     };
     parent.spawn((node, Pickable::IGNORE)).with_children(|row| {
         let column = Node { flex_direction: FlexDirection::Column, row_gap: px(3), flex_shrink: 1.0, ..default() };
@@ -192,7 +196,10 @@ fn controls(end: &mut ChildSpawnerCommands, item: Item, control: &Control, dark:
                 (centered(sized(48.0, 72.0)), click(at), hidden_for(dark), children![label(glyph, 34.0, 600, quiet)])
             };
             end.spawn(arrow("‹", 0));
-            end.spawn((centered(sized(236.0, 72.0)), Pickable::IGNORE)).with_child(label(name, 23.0, 600, ink));
+            let (name, size) = home::fit(name, LIST, &[(23.0, 1), (20.0, 2)]);
+            let words = (text(name, size, 600, Color::NONE), LineHeight::RelativeToFont(1.2), Paint(ink));
+            let words = (words, TextLayout::justify(Justify::Center), Node { max_width: px(LIST), ..default() });
+            end.spawn((centered(sized(LIST, 72.0)), Pickable::IGNORE)).with_child(words);
             end.spawn(arrow("›", 1));
         }
         Control::Button(words) => {
@@ -336,7 +343,6 @@ pub fn animate(
         spring.at
     };
     let items = settings.items();
-    let mut words = String::new();
     for &item in &items {
         let target = match settings.control(&app.config, item) {
             Control::Switch(on) => on as u8 as f32,
@@ -402,9 +408,9 @@ pub fn animate(
             }
             What::Value => {
                 if let (Some(mut text), Control::Slider(.., value)) = (text, settings.control(&app.config, part.item)) {
-                    words.clone_from(&value);
+                    let words = crate::words::say(&value);
                     if text.0 != words {
-                        text.0.clone_from(&words);
+                        text.0 = words;
                     }
                 }
             }

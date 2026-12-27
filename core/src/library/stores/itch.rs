@@ -82,7 +82,7 @@ mod tests {
              INSERT INTO games VALUES (7, 'Quail Quest', 'game'), (8, 'Quail Editor', 'tool'), (9, 'Zebra', 'game');
              INSERT INTO install_locations VALUES ('main', '/games/itch');
              INSERT INTO caves VALUES
-                 ('a', 7, 600, '2026-01-31T18:30:00Z', 'main', 'quail', ''), ('b', 7, 0, NULL, 'main', 'demo', ''),
+                 ('a', 7, 600, '2026-01-31 18:30:00+00:00', 'main', 'quail', ''), ('b', 7, 0, NULL, 'main', 'demo', ''),
                  ('c', 8, 0, NULL, 'main', 'editor', ''), ('d', 9, 0, NULL, '', '', '/games/zebra');",
         )
         .unwrap();

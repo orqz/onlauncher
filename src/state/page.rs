@@ -1,5 +1,5 @@
 //! What the buttons do on the page of one game.
-use super::{Action, App, Zone, yours::Yours};
+use super::{Action, App, Zone, more::More, own::Own, yours::Yours};
 use crate::{sound::Cue, worker::Worker};
 use onlauncher_core::{Deal, Game, Requirement, Source};
 
@@ -12,6 +12,8 @@ pub enum Button {
     Trailer,
     /// For a game without prices on its page.
     Prices,
+    /// How this game starts, its picture and its saves.
+    Options,
 }
 
 /// The rows of things to choose from, from top to bottom. The buttons are the first part of the page.
@@ -22,6 +24,10 @@ pub enum Strip {
     Offers,
     /// The third part. `yours.rs` knows where the focus is in there.
     Yours,
+    /// The user's own pictures, and the button for their folder. `own.rs` has them.
+    Pictures,
+    /// The last part: news, how well it runs and add-ons. `more.rs` knows what each place in it is.
+    More,
 }
 
 /// The cards below the screenshots.
@@ -42,11 +48,21 @@ pub struct Page {
     /// What is in focus was pressed without a pointer.
     pub tap: bool,
     pub yours: Yours,
+    pub own: Own,
+    pub more: More,
 }
 
 impl Default for Page {
     fn default() -> Self {
-        Self { offers: 3, shot: 0, nudge: 0, tap: false, yours: Yours::default() }
+        Self {
+            offers: 3,
+            shot: 0,
+            nudge: 0,
+            tap: false,
+            yours: Yours::default(),
+            own: Own::default(),
+            more: More::default(),
+        }
     }
 }
 
@@ -63,7 +79,19 @@ impl App {
                 && matches!(self.offers.get(&game.id), Some(Some(_)))
         };
         buttons.extend(self.game().is_some_and(priceless).then_some(Button::Prices));
+        // These two start in a launcher of their own, which has the options.
+        let ours = |game: &Game| !matches!(game.source, Source::BattleNet | Source::Minecraft);
+        buttons.extend((!self.installs() && self.game().is_some_and(ours)).then_some(Button::Options));
         buttons
+    }
+
+    /// Changes something that can bring or take away buttons. The focus stays on the one it is on.
+    pub(super) fn keep_button(&mut self, change: impl FnOnce(&mut App)) {
+        let on = (self.strip == Strip::Buttons).then(|| self.buttons().get(self.focus).copied()).flatten();
+        change(self);
+        if let Some(at) = on.and_then(|on| self.buttons().iter().position(|button| *button == on)) {
+            self.focus = at;
+        }
     }
 
     /// The button in focus on the page, if it is one.
@@ -102,6 +130,8 @@ impl App {
             (Strip::Screenshots, self.detail(game).map_or(0, |d| d.screenshots.len())),
             (Strip::Offers, self.below(game).len()),
             (Strip::Yours, 1),
+            (Strip::Pictures, self.own_places()),
+            (Strip::More, self.pieces().len()),
         ];
         strips.into_iter().filter(|(_, items)| *items > 0).collect()
     }
@@ -111,11 +141,17 @@ impl App {
         self.viewing = false;
         self.page.shot = 0;
         self.page.yours.reset();
+        self.page.more.reset();
+        self.page.own.ask_again();
+        self.page.own.at = 0;
         self.go(Strip::Buttons, 0);
         // Being offline earlier shouldn't leave the page empty for good.
         if let Some(id) = self.game().map(|g| g.id.clone()) {
             if matches!(self.details.get(&id), Some(Some(Err(_)))) {
                 self.details.remove(&id);
+            }
+            if let Some((title, appid)) = self.game().map(|g| (g.original_title().to_owned(), g.steam_appid)) {
+                self.saw_news(&title, appid);
             }
             if matches!(self.offers.get(&id), Some(Some(Err(_)))) {
                 self.offers.remove(&id);
@@ -134,6 +170,9 @@ impl App {
         if self.trailer.is_some() {
             return self.act_trailer(action, worker);
         }
+        if self.is_reading() {
+            return self.act_reading(action);
+        }
         let strips = self.strips();
         let Some(at) = strips.iter().position(|(strip, _)| *strip == self.strip) else {
             // A rescan can take away what was in focus.
@@ -145,6 +184,8 @@ impl App {
         let count = strips[at].1;
         self.focus = self.focus.min(count - 1);
         if self.viewing {
+            // The folder of the user's pictures is none itself.
+            let count = if self.strip == Strip::Pictures { count - 1 } else { count };
             match action {
                 Action::Left => self.focus = self.focus.saturating_sub(1),
                 Action::Right => self.focus = (self.focus + 1).min(count - 1),
@@ -153,11 +194,15 @@ impl App {
             }
             return;
         }
-        if self.strip == Strip::Yours && self.act_yours(action, worker) {
+        if self.strip == Strip::Yours && self.act_yours(action, worker)
+            || self.strip == Strip::More && self.act_more(action)
+            || self.strip == Strip::Pictures && self.act_pictures(action)
+        {
             return;
         }
         let step = match self.strip {
             Strip::Screenshots => step(self.focus, count, action),
+            Strip::More | Strip::Pictures => None,
             _ => match action {
                 Action::Left => self.focus.checked_sub(1),
                 Action::Right => Some(self.focus + 1).filter(|next| *next < count),
@@ -174,7 +219,12 @@ impl App {
             Action::Back => self.page_open = false,
             Action::Up if at > 0 => {
                 let (strip, items) = strips[at - 1];
-                self.go(strip, if strip == Strip::Screenshots { self.page.shot.min(items - 1) } else { 0 });
+                let last = match strip {
+                    Strip::Screenshots => self.page.shot.min(items - 1),
+                    Strip::Pictures => self.page.own.at,
+                    _ => 0,
+                };
+                self.go(strip, last);
             }
             Action::Down if at + 1 < strips.len() => {
                 self.go(strips[at + 1].0, 0);
@@ -221,6 +271,7 @@ impl App {
                 Some(Button::Shelf) => self.cycle_shelf(),
                 Some(Button::Trailer) => self.trailer(),
                 Some(Button::Prices) => self.open_own_prices(worker),
+                Some(Button::Options) => self.open_options(worker),
                 None => {}
             },
             Strip::Offers => {
@@ -237,11 +288,13 @@ impl App {
                 }
             }
             Strip::Yours => {}
+            Strip::Pictures => self.choose_picture(),
+            Strip::More => self.choose_more(),
         }
     }
 
     /// Plays the game, or points at what is missing.
-    pub(super) fn start(&mut self, worker: &Worker) {
+    pub(crate) fn start(&mut self, worker: &Worker) {
         if !self.game().is_some_and(|game| self.missing(game)) {
             return self.play(worker);
         }
@@ -253,7 +306,7 @@ impl App {
 
 /// The next screenshot in a direction, or None when there is none. The first one is large, and the others stand
 /// next to it in pairs: 1 above 2, 3 above 4, and so on.
-fn step(at: usize, count: usize, action: Action) -> Option<usize> {
+pub(super) fn step(at: usize, count: usize, action: Action) -> Option<usize> {
     let above = at % 2 == 1;
     let next = match action {
         Action::Left if at < 3 => (at > 0).then_some(0),
@@ -392,13 +445,31 @@ mod tests {
     }
 
     #[test]
+    fn the_options_have_a_button_that_keeps_the_focus() {
+        let mut app = page(0, 0);
+        app.games[0].source = Source::Steam;
+        let details = app.details.remove(&app.games[0].id).flatten().unwrap();
+        let last = app.buttons().len() - 1;
+        assert_eq!(app.buttons()[last], Button::Options);
+        app.go(Strip::Buttons, last);
+        // More buttons come before it.
+        app.receive(Msg::Details(app.games[0].id.clone(), details));
+        assert!(app.focus > last && app.button() == Some(Button::Options));
+        go(&mut app, &[Action::Accept]);
+        assert!(app.options.is_some());
+        go(&mut app, &[Action::Back]);
+        assert!(app.options.is_none() && app.button() == Some(Button::Options));
+        app.games[0].source = Source::Minecraft;
+        assert!(!app.buttons().contains(&Button::Options));
+    }
+
+    #[test]
     fn a_game_without_prices_has_a_button_for_them() {
         let mut app = page(0, 0);
         assert!(!app.buttons().contains(&Button::Prices), "not for a console game");
         app.games[0].source = Source::Steam;
-        assert_eq!(app.buttons().last(), Some(&Button::Prices));
-        let last = app.buttons().len() - 1;
-        app.go(Strip::Buttons, last);
+        let at = app.buttons().iter().position(|button| *button == Button::Prices).unwrap();
+        app.go(Strip::Buttons, at);
         go(&mut app, &[Action::Accept]);
         assert!(app.shop.sheet.is_some());
         let offers = std::mem::take(&mut app.offers);

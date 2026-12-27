@@ -14,11 +14,55 @@ fn home() -> PathBuf {
 }
 
 pub fn downloads() -> PathBuf {
-    folder(&home(), "XDG_DOWNLOAD_DIR", "Downloads")
+    own("XDG_DOWNLOAD_DIR", "Downloads")
+}
+
+/// Where the user keeps pictures.
+pub fn own_pictures() -> PathBuf {
+    own("XDG_PICTURES_DIR", "Pictures")
 }
 
 pub fn documents() -> PathBuf {
-    folder(&home(), "XDG_DOCUMENTS_DIR", "Documents")
+    own("XDG_DOCUMENTS_DIR", "Documents")
+}
+
+fn own(key: &str, usual: &str) -> PathBuf {
+    // Tests must not look at the files of whoever runs them.
+    #[cfg(all(windows, not(any(test, feature = "throwaway-home"))))]
+    if let Some(folder) = known_folder(usual) {
+        return folder;
+    }
+    folder(&home(), key, usual)
+}
+
+/// Where Windows keeps this folder, which the user or OneDrive may have moved.
+#[cfg(windows)]
+#[cfg_attr(any(test, feature = "throwaway-home"), allow(dead_code))]
+fn known_folder(usual: &str) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{
+        FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures, SHGetKnownFolderPath,
+    };
+    let id = match usual {
+        "Downloads" => FOLDERID_Downloads,
+        "Pictures" => FOLDERID_Pictures,
+        "Documents" => FOLDERID_Documents,
+        _ => return None,
+    };
+    let mut text = std::ptr::null_mut();
+    // SAFETY: Windows writes a text that ends in zero, or leaves the pointer empty. It is copied before it is freed,
+    // which has to happen in both cases.
+    let path = unsafe {
+        let answer = SHGetKnownFolderPath(&id, 0, std::ptr::null_mut(), &mut text);
+        let path = (answer == 0 && !text.is_null()).then(|| {
+            let length = (0..).take_while(|at| *text.add(*at) != 0).count();
+            std::ffi::OsString::from_wide(std::slice::from_raw_parts(text, length))
+        });
+        CoTaskMemFree(text.cast());
+        path
+    };
+    path.map(PathBuf::from).filter(|path| path.is_dir())
 }
 
 /// Linux desktops write down where these are, since their names depend on the language.

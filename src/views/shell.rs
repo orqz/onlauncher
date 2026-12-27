@@ -1,4 +1,4 @@
-//! What stays on every screen: the logo, the menu, the profile and messages.
+//! What stays on every screen: the logo, the menu and the profile.
 use super::{Draw, differs, unit};
 use crate::{
     backdrop::{Boot, INSET},
@@ -15,10 +15,10 @@ use crate::{
 use bevy::prelude::*;
 
 /// Distance of everything that floats from the edge of the screen.
-const EDGE: f32 = INSET + 46.0;
-const TOP: f32 = INSET + 40.0;
+pub const EDGE: f32 = INSET + 46.0;
+pub const TOP: f32 = INSET + 40.0;
 /// Size of the logo and the width of the menu.
-const LOGO: f32 = 76.0;
+pub const LOGO: f32 = 76.0;
 /// Size of the circle the logo starts as. The shader opens the window from the same size.
 const CIRCLE: f32 = 168.0;
 /// Size of a menu button, and from one to the next.
@@ -39,12 +39,10 @@ struct Profile;
 /// The colours of something in the profile, also while the pill is white.
 #[derive(Component)]
 struct Turns(Color, Color);
-#[derive(Component)]
-struct Toasts;
 
 pub fn plugin(app: &mut bevy::app::App) {
     app.add_systems(Startup, setup)
-        .add_systems(Update, (logo, build.run_if(ready), menu, profile, light, tick, toast).chain().in_set(Draw));
+        .add_systems(Update, (logo, build.run_if(ready), menu, profile, light, tick).chain().in_set(Draw));
 }
 
 fn ready(boot: Res<Boot>, mut done: Local<bool>) -> bool {
@@ -61,7 +59,6 @@ fn setup(mut commands: Commands) {
         Exit::towards(0, Vec2::new(0.0, -200.0)),
         GlobalZIndex(20),
     ));
-    commands.spawn((Toasts, filling(), Pickable::IGNORE, GlobalZIndex(45)));
 }
 
 /// The logo starts large in the middle and goes to its corner while the window opens.
@@ -209,7 +206,7 @@ fn profile(
         ));
         let column = Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, ..default() };
         row.spawn((column, Pickable::IGNORE)).with_children(|column| {
-            column.spawn((label(name, 23.0, 700, theme::WHITE), Turns(theme::WHITE, theme::DARK)));
+            column.spawn((label(crate::words::name(&name), 23.0, 700, theme::WHITE), Turns(theme::WHITE, theme::DARK)));
             column.spawn((label(status, 18.0, 500, theme::MUTED), Turns(theme::MUTED, theme::QUIET_DARK)));
         });
         row.spawn((
@@ -265,39 +262,4 @@ fn tick(time: Res<Time>, app: Res<App>, clock: Option<Single<&mut Text, With<Clo
     }
     *last = time.elapsed_secs();
     clock.set_if_neq(Text::new(clock::now(app.config.comfort.clock)));
-}
-
-fn toast(
-    app: Res<App>,
-    root: Single<Entity, With<Toasts>>,
-    mut toasts: Query<&mut Flow>,
-    mut commands: Commands,
-    mut shown: Local<Option<(String, Entity)>>,
-) {
-    let message = app.toast.as_ref().map(|(message, _)| message);
-    if message == shown.as_ref().map(|(message, _)| message) {
-        return;
-    }
-    let below = Vec2::new(0.0, 90.0);
-    if let Some((_, old)) = shown.take()
-        && let Ok(mut old) = toasts.get_mut(old)
-    {
-        old.leave(0, below);
-    }
-    let Some(message) = message else { return };
-    let row = Node {
-        position_type: PositionType::Absolute,
-        bottom: px(INSET + 30.0),
-        width: percent(100),
-        justify_content: JustifyContent::Center,
-        ..default()
-    };
-    let node = Node { height: px(62), padding: px(32).horizontal(), align_items: AlignItems::Center, ..default() };
-    let toast = commands
-        .spawn((row, Flow::arrive(0, below), Pickable::IGNORE, ChildOf(*root)))
-        .with_children(|row| {
-            row.spawn((dark_pill(node), Pickable::IGNORE)).with_child(label(message, 23.0, 600, theme::WHITE));
-        })
-        .id();
-    *shown = Some((message.clone(), toast));
 }

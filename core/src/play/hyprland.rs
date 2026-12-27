@@ -20,6 +20,16 @@ pub struct Window {
     pub rank: u64,
 }
 
+/// A monitor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    pub name: String,
+    /// The workspace that it shows.
+    pub workspace: String,
+    /// The special one on top of that, without the word in front.
+    pub special: Option<String>,
+}
+
 pub struct Hyprland {
     folder: PathBuf,
 }
@@ -103,11 +113,38 @@ impl Hyprland {
         self.folder.file_name().unwrap_or_default().to_string_lossy().into_owned()
     }
 
-    /// The special workspaces that are open, without the word in front.
-    pub fn open_specials(&self) -> Vec<String> {
-        let screens: Vec<Value> =
-            self.say("j/monitors").and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or_default();
-        screens.iter().filter_map(|screen| special(screen["specialWorkspace"]["name"].as_str()?)).collect()
+    fn monitors(&self) -> Vec<Value> {
+        self.say("j/monitors").and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or_default()
+    }
+
+    pub fn screens(&self) -> Vec<Screen> {
+        let known = |screen: Value| {
+            Some(Screen {
+                name: screen["name"].as_str().filter(|name| is_plain(name))?.into(),
+                workspace: screen["activeWorkspace"]["name"].as_str().filter(|name| is_plain(name))?.into(),
+                special: screen["specialWorkspace"]["name"].as_str().and_then(special),
+            })
+        };
+        self.monitors().into_iter().filter_map(known).collect()
+    }
+
+    /// The name of the monitor that these programs have their window on.
+    pub fn screen_of(&self, programs: &[u32]) -> Option<String> {
+        let windows = self.windows();
+        let theirs = windows.iter().filter(|window| belongs(window, programs));
+        let window = theirs.min_by_key(|window| (window["fullscreen"] == 0, window["focusHistoryID"].as_u64()))?;
+        let monitors = self.monitors();
+        let screen = monitors.iter().find(|screen| screen["id"] == window["monitor"])?;
+        Some(screen["name"].as_str()?.to_owned())
+    }
+
+    /// Shows a workspace on this monitor, which then has the focus.
+    pub fn show_workspace(&self, screen: &Screen) {
+        let Screen { name, workspace, .. } = screen;
+        let workspace = selector(workspace);
+        // One without windows was forgotten when it was left, and comes back on the monitor with the focus.
+        self.dispatch(&format!("hl.dsp.focus({{ monitor = '{name}' }})"), &format!("focusmonitor {name}"));
+        self.dispatch(&format!("hl.dsp.focus({{ workspace = '{workspace}' }})"), &format!("workspace {workspace}"));
     }
 
     pub fn toggle_special(&self, name: &str) -> bool {
@@ -118,9 +155,7 @@ impl Hyprland {
     /// Returns how many there were.
     pub fn close_windows_of(&self, programs: &[u32]) -> usize {
         let windows = self.windows();
-        let theirs = windows.iter().filter(|window| {
-            window["pid"].as_u64().is_some_and(|pid| programs.iter().any(|program| u64::from(*program) == pid))
-        });
+        let theirs = windows.iter().filter(|window| belongs(window, programs));
         let addresses = theirs.filter_map(|window| window["address"].as_str()?.strip_prefix("0x"));
         let closed = addresses.filter(|address| is_address(address)).filter(|address| {
             self.dispatch(
@@ -130,6 +165,21 @@ impl Hyprland {
         });
         closed.count()
     }
+}
+
+fn belongs(window: &Value, programs: &[u32]) -> bool {
+    window["pid"].as_u64().is_some_and(|pid| programs.iter().any(|program| u64::from(*program) == pid))
+}
+
+/// How commands name a workspace: numbers as they are, others with a prefix.
+pub fn selector(name: &str) -> String {
+    let known = name.starts_with("special") || name.parse::<i32>().is_ok();
+    if known { name.to_owned() } else { format!("name:{name}") }
+}
+
+/// Names of workspaces go into commands, so nothing else may pass for one.
+pub fn is_plain(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || " _-:.".contains(c))
 }
 
 /// The name after "special:". It goes into commands, so only plain ones count.

@@ -2,7 +2,7 @@ use super::*;
 
 fn process(pid: u32, parent: u32, command: &str) -> Process {
     let command = command.split('|').map(String::from).collect();
-    Process { pid, parent, group: 0, started: u64::from(pid), command }
+    Process { pid, parent, group: 0, started: u64::from(pid), command, file: String::new() }
 }
 
 fn game(source: Source, launch: LaunchTarget, dir: Option<&str>) -> Game {
@@ -24,7 +24,7 @@ fn game(source: Source, launch: LaunchTarget, dir: Option<&str>) -> Game {
 }
 
 fn uri(source: Source, uri: &str, dir: Option<&str>) -> Signs {
-    Signs::of(&game(source, LaunchTarget::Uri(uri.into()), dir), 1)
+    Signs::of(&game(source, LaunchTarget::Uri(uri.into()), dir), None)
 }
 
 fn at(seconds: u64) -> Duration {
@@ -32,7 +32,7 @@ fn at(seconds: u64) -> Duration {
 }
 
 fn child(pid: u32) -> Watch {
-    Watch::new(Signs { child: Some(pid), ..Signs::default() }, &[])
+    Watch::new(Signs { child: Some(Starter::new(pid, Some(pid.into()))), ..Signs::default() }, &[])
 }
 
 #[test]
@@ -116,9 +116,7 @@ fn a_reused_number_has_no_heirs() {
     let mut watch = child(10);
     watch.look(at(0), true, &[process(10, 1, "cake")]);
     let other = [Process { started: 500, ..process(10, 1, "other") }, Process { started: 501, ..process(11, 10, "x") }];
-    // The group check would match the number itself, so look at the child of the stranger only.
-    watch.signs.child = Some(9);
-    assert!(!watch.find(&other));
+    assert_eq!(watch.look(at(30), false, &other), Stage::Ended(at(0)));
 }
 
 #[test]
@@ -234,9 +232,20 @@ fn signs_depend_on_the_store() {
     // Far too much runs from here.
     assert!(!known(Source::Ubisoft, "uplay://launch/1/0", Some("/")));
 
+    // Shortcuts in Steam can name a folder of the system.
+    for shared in ["C:/Windows", "C:/Windows/System32", "D:/WINDOWS/System32/", "/usr/bin"] {
+        let signs = uri(Source::Ubisoft, "uplay://launch/1/0", Some(shared));
+        assert_eq!(signs, Signs::default(), "{shared}");
+    }
+    assert!(known(Source::Ubisoft, "uplay://launch/1/0", Some("C:/Windows Games/Cake")));
+
     let local = LaunchTarget::Exe { path: "/home/me/Downloads/cake".into(), args: vec![] };
-    let signs = Signs::of(&game(Source::Local, local, Some("/home/me/Downloads/stuff")), 7);
-    assert_eq!(signs, Signs { child: Some(7), ..Signs::default() });
+    let signs = Signs::of(&game(Source::Local, local, Some("/home/me/Downloads/stuff")), Some(Starter::new(7, None)));
+    let home = Some("/home/me/downloads".into());
+    assert_eq!(signs, Signs { child: Some(Starter::new(7, None)), home, ..Signs::default() });
+    // Every other program is there as well.
+    let shared = LaunchTarget::Exe { path: "/usr/bin/cake".into(), args: vec![] };
+    assert_eq!(Signs::of(&game(Source::Local, shared, None), None), Signs::default());
 }
 
 #[test]
@@ -270,7 +279,7 @@ fn follows_a_real_program_to_its_heir() {
 #[test]
 fn finds_minecraft_behind_its_launcher() {
     let launch = LaunchTarget::Exe { path: "prismlauncher".into(), args: vec!["--launch".into(), "Cubes".into()] };
-    let signs = Signs::of(&game(Source::Minecraft, launch, Some("/home/me/prism/instances/Cubes")), 7);
+    let signs = Signs::of(&game(Source::Minecraft, launch, Some("/home/me/prism/instances/Cubes")), None);
     let mut watch = Watch::new(signs, &[]);
     let launcher = process(7, 1, "prismlauncher|--launch|Cubes");
     assert_eq!(watch.look(at(9), false, std::slice::from_ref(&launcher)), Stage::Starting);

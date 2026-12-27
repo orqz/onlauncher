@@ -13,7 +13,7 @@ use crate::{
     theme,
     worker::Worker,
 };
-use bevy::prelude::*;
+use bevy::{prelude::*, text::LineHeight};
 
 const LOGO: Vec2 = Vec2::new(620.0, 250.0);
 const OTHER: Vec2 = Vec2::new(164.0, 246.0);
@@ -22,10 +22,19 @@ const BOTTOM: f32 = INSET + 64.0;
 /// Seconds to wait for a logo before the title is written instead.
 const PATIENCE: f32 = 0.8;
 
+/// What is on screen.
+#[derive(Clone, PartialEq)]
+struct Found {
+    game: String,
+    /// Its logo is shown.
+    logo: bool,
+    installed: bool,
+    others: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct Memory {
-    /// The game and whether its logo is shown.
-    shown: Option<Option<(String, bool)>>,
+    shown: Option<Option<Found>>,
     parts: Vec<Entity>,
     /// Play, another one, and the other games.
     buttons: Vec<Entity>,
@@ -36,6 +45,7 @@ pub struct Memory {
 pub fn update(
     time: Res<Time>,
     still: Res<Still>,
+    (window, scale): (Single<&Window>, Res<UiScale>),
     app: Res<App>,
     worker: Res<Worker>,
     screens: Query<(Entity, &Screen)>,
@@ -63,9 +73,17 @@ pub fn update(
     memory.waited = if found.is_some() { memory.waited + dt } else { 0.0 };
     // Everything comes at once, so a logo that is almost here is worth a moment.
     let hold = logo.is_some() && !there && memory.waited < PATIENCE;
-    let now = found.map(|(_, game)| (game.id.clone(), there));
-    let kept =
-        memory.shown.as_ref().is_some_and(|shown| shown.as_ref().zip(now.as_ref()).is_some_and(|(a, b)| a.0 == b.0));
+    let now = found.map(|(picker, game)| Found {
+        game: game.id.clone(),
+        logo: there,
+        installed: picker.won().iter().all(|at| *at < app.installed),
+        others: picker.others.iter().filter_map(|&at| Some(app.games.get(at)?.id.clone())).collect(),
+    });
+    let installed = now.as_ref().is_some_and(|now| now.installed);
+    let kept = memory
+        .shown
+        .as_ref()
+        .is_some_and(|shown| shown.as_ref().zip(now.as_ref()).is_some_and(|(a, b)| a.game == b.game));
     if (!hold || kept) && differs(&mut memory.shown, now) {
         for (order, part) in memory.parts.drain(..).enumerate() {
             if let Ok(mut flow) = flows.get_mut(part) {
@@ -76,6 +94,10 @@ pub fn update(
         if let (Some((picker, game)), Some((screen, _))) =
             (found, screens.iter().find(|(_, screen)| **screen == Screen::Picker))
         {
+            let count = picker.others.len() as f32;
+            let width = (count * (OTHER.x + 24.0) - 24.0).max(200.0);
+            // The other games stand at the right.
+            let room = window.width() / scale.0 - 2.0 * theme::EDGE - if count > 0.0 { width + 40.0 } else { 0.0 };
             let node = Node {
                 position_type: PositionType::Absolute,
                 left: px(theme::EDGE),
@@ -99,34 +121,38 @@ pub fn update(
                     _ = commands.spawn((picture(Some(logo), 800, Fit::Within(LOGO), Node::default()), ChildOf(around)))
                 }
                 None => {
-                    let (words, size) =
-                        home::fit(&crate::words::name(&game.title), 900.0, &[(84.0, 1), (66.0, 2), (52.0, 3)]);
+                    let (words, size) = home::fit(
+                        &crate::words::name(&game.title),
+                        room.min(900.0),
+                        &[(84.0, 1), (66.0, 2), (52.0, 3)],
+                    );
                     commands.spawn((theme::text(words, size, 800, Color::NONE), Paint(theme::WHITE), ChildOf(around)));
                 }
             }
             for (index, reason) in picker.reasons.iter().take(2).enumerate() {
-                let words = label(reason.as_str(), 40.0, if index == 0 { 700 } else { 500 }, theme::WHITE);
-                commands.spawn((words, Flow::arrive(3 + index, from), ChildOf(column)));
+                let (words, size) = home::fit(reason, room, &[(40.0, 1), (32.0, 2)]);
+                let words = theme::text(words, size, if index == 0 { 700 } else { 500 }, Color::NONE);
+                let node = Node { max_width: px(room), ..default() };
+                let look = (LineHeight::RelativeToFont(1.2), Paint(theme::WHITE), node);
+                commands.spawn((words, look, Flow::arrive(3 + index, from), ChildOf(column)));
             }
             let row = Node { margin: px(38).top(), column_gap: px(28), align_items: AlignItems::Center, ..default() };
             let row = commands.spawn((row, Flow::arrive(5, from), Pickable::IGNORE, ChildOf(column))).id();
             let ring = || Outline { width: px(3), offset: px(5), color: Color::NONE };
-            let play = if picker.won().iter().all(|at| *at < app.installed) { "Play" } else { "Install" };
+            let play = if installed { "Play" } else { "Install" };
             let play =
                 commands.spawn((main_button(play, Icon::Play), ring(), Click(Action::Ask(0)), ChildOf(row))).id();
             let again =
                 commands.spawn((second_button("Another one", Icon::Again), Click(Action::Ask(1)), ChildOf(row))).id();
             memory.buttons = vec![play, again];
 
-            let count = picker.others.len() as f32;
             if count > 0.0 {
-                let width = count * OTHER.x + (count - 1.0) * 24.0;
                 let place = Node {
                     right: px(theme::EDGE),
                     left: auto(),
                     top: auto(),
                     bottom: px(BOTTOM),
-                    ..at(0.0, 0.0, width.max(200.0), OTHER.y + 50.0)
+                    ..at(0.0, 0.0, width, OTHER.y + 50.0)
                 };
                 let around = commands.spawn((place, Flow::arrive(6, from), Pickable::IGNORE, ChildOf(screen))).id();
                 memory.parts.push(around);
@@ -134,7 +160,7 @@ pub fn update(
                     .entity(around)
                     .with_child((label("Or one of these", 23.0, 600, theme::WHITE), at(0.0, 0.0, 200.0, 30.0)));
                 for (index, &other) in picker.others.iter().enumerate() {
-                    let other = &app.games[other];
+                    let Some(other) = app.games.get(other) else { continue };
                     let round = || BorderRadius::all(px(20));
                     let node =
                         Node { border_radius: round(), ..at(index as f32 * (OTHER.x + 24.0), 50.0, OTHER.x, OTHER.y) };

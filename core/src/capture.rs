@@ -191,7 +191,7 @@ fn free_name(title: &str, ending: &str) -> Result<PathBuf, String> {
 }
 
 /// Leaves out what some systems don't allow in names.
-fn file_name(title: &str) -> String {
+pub(crate) fn file_name(title: &str) -> String {
     let kept: String =
         title.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
     let words: Vec<_> = kept.split_whitespace().collect();

@@ -187,6 +187,12 @@ fn another_country_forgets_the_prices() {
     assert_eq!(app.config.country, first);
     go(&mut app, &[Action::Left, Action::Left]);
     assert_eq!((app.config.country.as_deref(), app.settings.inside), (None, true));
+    // What was asked for the country before comes too late.
+    for (number, kept) in [(app.countries - 1, false), (app.countries, true)] {
+        app.receive(Msg::Priced(Msg::Deals(Ok(vec![])).into(), number));
+        app.receive(Msg::Priced(Msg::Offers("cake".into(), Ok(vec![])).into(), number));
+        assert_eq!((app.deals.is_some(), app.offers.contains_key("cake")), (kept, kept));
+    }
 }
 
 #[test]

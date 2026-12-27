@@ -4,16 +4,18 @@
 use super::{Draw, GameLogo, Screen};
 use crate::{
     aside::{HANDOVER, Phase, Trip},
+    camera::Camera,
     motion::{Feel, Spring, Still, stretch},
     parts::{Fade, Pose, filling, pill},
     theme,
+    views::PlayButton,
 };
 use bevy::prelude::*;
 
 /// Seconds until something shows that the game is still loading.
 const PATIENCE: f32 = 0.9;
 /// Seconds in which the dark lifts.
-const LIFT: f32 = 0.45;
+const LIFT: f32 = 0.6;
 /// The line under the name, and the light that travels along it.
 const LINE: Vec2 = Vec2::new(148.0, 6.0);
 const LIGHT: f32 = 46.0;
@@ -29,7 +31,9 @@ pub struct Launch {
     /// The way of the name to the middle.
     glide: Spring,
     waiting: Spring,
+    beyond: Spring,
     dark: f32,
+    away: bool,
     /// Where the line goes, below the middle.
     below: f32,
 }
@@ -72,12 +76,25 @@ fn setup(mut commands: Commands) {
 fn advance(
     time: Res<Time>,
     trip: Res<Trip>,
+    still: Res<Still>,
+    play: Option<Single<&UiGlobalTransform, With<PlayButton>>>,
+    mut camera: ResMut<Camera>,
     mut launch: ResMut<Launch>,
     mut dark: Single<&mut BackgroundColor, With<Dark>>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let launch = &mut *launch;
+    // The press goes through the art like a stone through water.
+    if trip.is_away()
+        && !std::mem::replace(&mut launch.away, trip.is_away())
+        && let Some(play) = play
+    {
+        camera.drop_at(play.translation);
+    }
+    launch.away = trip.is_away();
     let away = trip.is_away() as u8 as f32;
+    // The game gets the whole screen, so the window grows over its frame.
+    launch.beyond.follow(away, still.feel(Feel::from(6.5)), dt);
     launch.leave.follow(away, Feel::NORMAL, dt);
     launch.dark = match trip.phase {
         // The last frames before the window closes are all dark.
@@ -88,7 +105,14 @@ fn advance(
         _ => launch.dark - dt / LIFT,
     }
     .clamp(0.0, 1.0);
-    let seen = launch.dark * launch.dark * (3.0 - 2.0 * launch.dark);
+    // The light goes out from the edges to the name of the game, which is the last to go and the first to come back.
+    let part = |from: f32, to: f32| ((launch.dark - from) / (to - from)).clamp(0.0, 1.0);
+    let smooth = |part: f32| part * part * (3.0 - 2.0 * part);
+    let around = if still.0 { 0.0 } else { smooth(part(0.0, 0.78)) };
+    if (camera.beyond, camera.dark) != (launch.beyond.at, around) {
+        (camera.beyond, camera.dark) = (launch.beyond.at, around);
+    }
+    let seen = smooth(if still.0 { launch.dark } else { part(0.5, 1.0) });
     dark.set_if_neq(BackgroundColor(theme::GROUND.with_alpha(seen)));
 }
 

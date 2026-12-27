@@ -3,7 +3,7 @@
 //!
 //! The window waits on a hidden workspace, and comes back when Steam has a question or takes long.
 //! No rule is added to Hyprland, so there is nothing to clean up afterwards.
-use super::hyprland::{Hyprland, is_address};
+use super::hyprland::{Hyprland, is_address, is_plain, selector};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
@@ -252,11 +252,6 @@ fn event(line: &str) -> Option<Event> {
     }
 }
 
-/// Names of workspaces go into commands, so nothing else may pass for one.
-fn is_plain(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || " _-:.".contains(c))
-}
-
 struct Events(BufReader<UnixStream>, Vec<u8>);
 
 impl Events {
@@ -324,12 +319,6 @@ fn put(desktop: &Hyprland, address: &str, workspace: &str) -> bool {
         &format!("hl.dsp.window.move({{ workspace = '{workspace}', follow = false, window = 'address:0x{address}' }})"),
         &format!("movetoworkspacesilent {workspace},address:0x{address}"),
     )
-}
-
-/// How commands name a workspace: numbers as they are, others with a prefix.
-fn selector(name: &str) -> String {
-    let known = name.starts_with("special") || name.parse::<i32>().is_ok();
-    if known { name.to_owned() } else { format!("name:{name}") }
 }
 
 #[cfg(test)]

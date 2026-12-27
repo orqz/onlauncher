@@ -55,7 +55,7 @@ pub fn check(config: &Config) -> Option<Vec<Notice>> {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
     let path = data_dir().join("watch.json");
-    let mut watch: Watch = read_own(&path);
+    let mut watch: Watch = saved::load(&path, None);
     let time = now();
     if !watch.is_due(time) {
         return None;

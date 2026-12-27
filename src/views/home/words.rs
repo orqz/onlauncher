@@ -35,6 +35,11 @@ fn lines(text: &str, room: f32) -> Option<usize> {
     Some(lines)
 }
 
+/// The width and the number of lines of a text that may be `room` wide. It has to be in the language of the user already.
+pub fn wrapped(said: &str, size: f32, room: f32) -> Option<(f32, usize)> {
+    Some(((measure(said) * size).min(room), lines(said, room / size)?))
+}
+
 /// Picks the largest size at which the title fits, and shortens it when none does.
 /// Every size comes with the number of lines it may take.
 /// It is measured in the language of the user.

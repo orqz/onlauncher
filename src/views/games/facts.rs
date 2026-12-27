@@ -9,11 +9,12 @@ use crate::{
     theme,
     views::{
         Screen,
-        home::{self, Stat},
+        home::{self, Facts, Stat},
     },
     worker::Worker,
 };
 use bevy::prelude::*;
+use std::path::PathBuf;
 
 const LOGO: Vec2 = Vec2::new(560.0, 104.0);
 const LOGO_PIXELS: u32 = 1000;
@@ -23,9 +24,11 @@ struct Group {
     id: String,
     root: Entity,
     parts: Vec<Entity>,
-    row: Entity,
-    /// The numbers that are there already.
-    known: Vec<String>,
+    /// Holds the logo or the title.
+    name: Entity,
+    /// The logo, without one the title.
+    named: Result<PathBuf, String>,
+    facts: Facts,
 }
 
 #[derive(Default)]
@@ -69,11 +72,14 @@ pub fn update(
     let Some(game) = game else { return };
     let facts = facts(&app, &friends, game);
     if let Some(group) = &mut memory.group {
-        for stat in facts {
-            if !group.known.contains(&stat.about) {
-                group.known.push(stat.about.clone());
-                group.parts.push(fact(&mut commands, group.row, stat, Flow::arrive(1, travel * -0.4)));
-            }
+        let new = group.facts.show(&mut commands, facts, |_| Flow::arrive(1, travel * -0.4));
+        group.parts.extend(new);
+        // A new logo waits until it is loaded.
+        let named = named(&app, game, &art);
+        if group.named != named && named.as_ref().map_or(true, |path| art.get(path, LOGO_PIXELS, &worker).is_some()) {
+            commands.entity(group.name).despawn_related::<Children>();
+            name(&mut commands, group.name, &named, layout.room);
+            group.named = named;
         }
         return;
     }
@@ -81,7 +87,6 @@ pub fn update(
         return;
     }
     let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Search) else { return };
-    let room = Vec2::new(LOGO.x.min(layout.room), LOGO.y);
     let height = LOGO.y + 28.0 + 40.0;
     // Hangs above the covers, wherever those are.
     let top = (layout.top - 58.0 - height).max(INSET + 140.0);
@@ -90,32 +95,31 @@ pub fn update(
     let root = commands.spawn((column, Pickable::IGNORE, ChildOf(screen))).id();
     let node = Node { height: px(LOGO.y), align_items: AlignItems::FlexEnd, flex_shrink: 0.0, ..default() };
     let title = commands.spawn((node, Flow::arrive(0, -travel), Pickable::IGNORE, ChildOf(root))).id();
-    match app.logo(game).filter(|path| !art.failed(path)) {
-        Some(path) => {
-            art.get(&path, LOGO_PIXELS, &worker);
-            commands.spawn((picture(Some(path), LOGO_PIXELS, Fit::Within(room), Node::default()), ChildOf(title)));
-        }
-        None => {
-            let (words, size) =
-                home::fit(&crate::words::name(&game.title), layout.room.min(1100.0), &[(66.0, 1), (48.0, 2)]);
-            let words = (theme::text(words, size, 800, Color::NONE), Paint(theme::WHITE));
-            commands.spawn((words, ChildOf(title)));
-        }
-    }
+    let named = named(&app, game, &art);
+    name(&mut commands, title, &named, layout.room);
     let row = Node { height: px(40), column_gap: px(36), align_items: AlignItems::Center, ..default() };
     let row = commands.spawn((row, Pickable::IGNORE, ChildOf(root))).id();
-    let mut group = Group { id: game.id.clone(), root, parts: vec![title], row, known: vec![] };
-    for (order, stat) in facts.into_iter().enumerate() {
-        group.known.push(stat.about.clone());
-        group.parts.push(fact(&mut commands, row, stat, Flow::arrive(1 + order, -travel)));
-    }
+    let mut group = Group { id: game.id.clone(), root, parts: vec![title], name: title, named, facts: Facts::new(row) };
+    group.parts.extend(group.facts.show(&mut commands, facts, |order| Flow::arrive(1 + order, -travel)));
     memory.group = Some(group);
 }
 
-fn fact(commands: &mut Commands, row: Entity, stat: Stat, flow: Flow) -> Entity {
-    let part = commands.spawn((Node::default(), flow, Pickable::IGNORE, ChildOf(row))).id();
-    home::number(commands, part, stat);
-    part
+fn named(app: &App, game: &onlauncher_core::Game, art: &Art) -> Result<PathBuf, String> {
+    app.logo(game).filter(|path| !art.failed(path)).ok_or_else(|| game.title.clone())
+}
+
+fn name(commands: &mut Commands, around: Entity, named: &Result<PathBuf, String>, room: f32) {
+    match named {
+        Ok(path) => {
+            let room = Vec2::new(LOGO.x.min(room), LOGO.y);
+            commands
+                .spawn((picture(Some(path.clone()), LOGO_PIXELS, Fit::Within(room), Node::default()), ChildOf(around)));
+        }
+        Err(title) => {
+            let (words, size) = home::fit(&crate::words::name(title), room.min(1100.0), &[(66.0, 1), (48.0, 2)]);
+            commands.spawn((theme::text(words, size, 800, Color::NONE), Paint(theme::WHITE), ChildOf(around)));
+        }
+    }
 }
 
 /// What the home screen says too, and who plays it right now.

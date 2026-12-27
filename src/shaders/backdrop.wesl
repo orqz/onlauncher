@@ -15,6 +15,11 @@ struct Scene {
     new_tint: vec4<f32>,
     row: vec4<f32>,      // deeper shade behind a row of cards, whether this draws the row itself, shade over blurred art at the left and from the middle on
     rest: vec4<f32>,     // how far the window has opened beyond the edges of the screen, how much of all this is gone, less work for a slow card
+    look: vec4<f32>,     // where the art has moved, how much closer it is for that, how far the window has grown over its frame
+    card: vec4<f32>,     // half the size and the corners of the card where new art starts, how far the light is out
+    ring: vec4<f32>,     // middle of a wave through the art, how far it got, how strong it is
+    portal: vec4<f32>,   // middle and half the size of a game that opens
+    glimpse: vec4<f32>,  // its corners, how much of the cover is seen, how much of all of it, whether this draws it
 }
 
 @group(1) @binding(0) var<uniform> scene: Scene;
@@ -23,6 +28,7 @@ struct Scene {
 @group(1) @binding(3) var new_art: texture_2d<f32>;
 @group(1) @binding(4) var old_soft: texture_2d<f32>;
 @group(1) @binding(5) var new_soft: texture_2d<f32>;
+@group(1) @binding(6) var cover: texture_2d<f32>;
 
 // Layout units.
 const INSET: f32 = 18.0;
@@ -49,9 +55,12 @@ struct Place {
 // Fills the window with the picture. `shift` never uncovers an edge.
 fn place(uv: vec2<f32>, window: vec2<f32>, art: vec2<f32>, zoom: f32, shift: vec2<f32>) -> Place {
     let scale = max(window.x / art.x, window.y / art.y) * zoom;
-    let seen = window / (art * scale);
+    let usual = window / (art * scale);
+    // Coming closer to swing around goes to the middle, so that there is the same room on all sides.
+    let seen = usual / (1.0 + scene.look.z);
     let spare = 1.0 - seen;
-    let start = clamp(spare * vec2<f32>(0.5, mix(0.25, 0.6, scene.has.w)) + shift, vec2<f32>(0.0), max(spare, vec2<f32>(0.0)));
+    let anchor = (1.0 - usual) * vec2<f32>(0.5, mix(0.25, 0.6, scene.has.w)) + (usual - seen) * 0.5;
+    let start = clamp(anchor + scene.look.xy + shift, vec2<f32>(0.0), max(spare, vec2<f32>(0.0)));
     return Place(start + uv * seen, scale);
 }
 
@@ -114,31 +123,79 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let window = scene.screen.xy - 2.0 * INSET * unit;
     let uv = from_middle / window + 0.5;
 
+    // A game that opens is a window of its own, which grows out of its cover until it is this one.
+    let opens = scene.glimpse.w > 0.5;
+    var frame = window;
+    var inside = uv;
+    var edge_of_it = 1.0;
+    if (scene.portal.z > 0.0) {
+        let from_it = in.position.xy - scene.portal.xy;
+        edge_of_it = box_distance(from_it, scene.portal.zw, scene.glimpse.x);
+        if (opens) {
+            let reach = 46.0 * unit;
+            if (edge_of_it > reach) { discard; }
+            if (edge_of_it > 0.5) {
+                // It lies on top of everything, so there is a shadow around it.
+                let depth = 1.0 - edge_of_it / reach;
+                return vec4<f32>(0.0, 0.0, 0.0, 0.42 * depth * depth * scene.glimpse.z);
+            }
+            frame = 2.0 * scene.portal.zw;
+            inside = from_it / frame + 0.5;
+        } else if (!glass && scene.row.y < 0.5 && scene.glimpse.z >= 1.0 && edge_of_it < -2.0) {
+            // Nobody sees what is below it.
+            return vec4<f32>(INK, 1.0);
+        }
+    }
+
     // New art spreads from the selected card with a soft edge that bends what is behind it.
     let spread = scene.wave.z;
-    let aside = (in.position.xy - scene.wave.xy) / window.y;
-    let away = length(aside);
-    let edge = 0.62;
-    let front = spread * (length(vec2<f32>(window.x / window.y, 1.0)) + edge);
-    let lit = mix(1.0 - smoothstep(front - edge, front, away), spread, calm);
+    var lit = 1.0;
+    var bend = vec2<f32>(0.0);
+    var glint = 0.0;
+    if (spread < 1.0) {
+        let aside = (in.position.xy - scene.wave.xy) / window.y;
+        // From the edge of the card, so that the card itself seems to open.
+        let away = max(box_distance(in.position.xy - scene.wave.xy, scene.card.xy, scene.card.z) / window.y, 0.0);
+        let edge = 0.24;
+        let front = spread * (length(vec2<f32>(window.x / window.y, 1.0)) + edge);
+        lit = mix(1.0 - smoothstep(front - edge, front, away), spread, calm);
+        let crest = front - edge * 0.45 - away;
+        // The water behind it is not calm at once.
+        let calming = (1.0 - spread) * min(spread * 7.0, 1.0) * (1.0 - calm);
+        let swell = sin(crest * 15.0) * exp(-6.0 * abs(crest)) * calming;
+        bend = aside / max(length(aside), 0.001) * swell * -0.075;
+        glint = swell * 0.75;
+    }
     let rim = lit * (1.0 - lit) * 4.0 * (1.0 - calm);
-    let bend = aside / max(away, 0.001) * rim * -0.012;
+    if (scene.ring.w > 0.0) {
+        let from_ring = (in.position.xy - scene.ring.xy) / window.y;
+        let gone = scene.ring.z - length(from_ring);
+        let ripple = sin(gone * 22.0) * exp(-7.0 * abs(gone)) * scene.ring.w;
+        bend += from_ring / max(length(from_ring), 0.001) * ripple * -0.05;
+        glint += ripple * 0.75;
+    }
 
     // A slow drift keeps the art alive.
     let breath = (1.0 - still) * vec3<f32>(0.006 * sin(time * 0.11), 0.003 * sin(time * 0.083), 0.008 * sin(time * 0.071));
-    let zoom = 1.028 + breath.z + 0.07 * scene.moves.z;
+    let zoom = 1.045 + breath.z + 0.07 * scene.moves.z;
     let travel = scene.moves.xy * (1.0 - calm);
 
     var color = INK;
     if (lit > 0.0) {
         if (scene.has.y > 0.5) {
             let size = vec2<f32>(textureDimensions(new_art));
-            let closer = 0.06 * (1.0 - spread) * (1.0 - calm);
-            let at = place(uv + bend, window, size, zoom + closer, breath.xy + travel * 0.03 * (1.0 - spread));
+            let closer = 0.09 * (1.0 - spread) * (1.0 - calm);
+            let at = place(inside + bend, frame, size, zoom + closer, breath.xy + travel * 0.03 * (1.0 - spread));
             color = picture(new_art, new_soft, at, glass);
         } else {
-            color = ambient(uv, scene.new_tint.rgb);
+            color = ambient(inside, scene.new_tint.rgb);
         }
+    }
+    if (opens && scene.glimpse.y > 0.0) {
+        let size = vec2<f32>(textureDimensions(cover));
+        let shape = max(frame.x / size.x, frame.y / size.y);
+        let part = frame / (size * shape);
+        color = mix(color, textureSampleLevel(cover, smooth_sampler, 0.5 + (inside - 0.5) * part, 0.0).rgb, scene.glimpse.y);
     }
     if (lit < 1.0) {
         var old = INK;
@@ -152,7 +209,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         }
         color = mix(old, color, lit);
     }
-    color *= 1.0 + 0.22 * rim;
+    color *= 1.0 + 0.1 * rim + glint;
 
     // Words on the left and at the bottom stay readable on bright art.
     var left = mix(0.722, 0.349, clamp(uv.x / 0.24, 0.0, 1.0));
@@ -174,6 +231,13 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let noise = fract(sin(dot(in.position.xy, vec2<f32>(12.9898, 78.233))) * 43758.5453) - 0.5;
     color = pow(max(seen + noise * 0.004, vec3<f32>(0.0)), vec3<f32>(2.2));
     color = mix(color, INK, scene.moves.w);
+    if (scene.card.w > 0.0) {
+        // The light goes out from the edges to the middle.
+        let far = length(from_middle + vec2<f32>(0.0, 36.0 * unit)) / window.y;
+        let light = (1.0 - scene.card.w) * 2.0;
+        color = mix(GROUND, color, 1.0 - smoothstep(light - 0.7, light, far));
+    }
+    if (opens) { return vec4<f32>(color, clamp(0.5 - edge_of_it, 0.0, 1.0) * scene.glimpse.z); }
 
     if (glass) {
         let corner = box_distance((in.uv - 0.5) * in.size, in.size * 0.5, in.border_radius_x.x);
@@ -187,8 +251,8 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
 
     // The white circle of the logo opens up into the window.
     let open = scene.shape.x;
-    let half_size = mix(vec2<f32>(CIRCLE * unit), window * 0.5, clamp(open, 0.0, 1.0)) + scene.rest.x * (INSET + RADIUS) * unit;
-    let round = mix(CIRCLE, RADIUS, clamp(open * 1.6 - 0.6, 0.0, 1.0)) * unit;
+    let half_size = mix(vec2<f32>(CIRCLE * unit), window * 0.5, clamp(open, 0.0, 1.0)) + (scene.look.w * INSET + scene.rest.x * (INSET + RADIUS)) * unit;
+    let round = mix(CIRCLE, RADIUS, clamp(open * 1.6 - 0.6, 0.0, 1.0)) * unit * (1.0 - scene.look.w);
     let outside = box_distance(from_middle, half_size, min(round, min(half_size.x, half_size.y)));
     color = mix(color, vec3<f32>(1.0), scene.shape.y);
     let shown = clamp(0.5 - outside, 0.0, 1.0) * step(0.0001, open);

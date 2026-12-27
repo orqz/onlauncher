@@ -18,6 +18,8 @@ pub struct Found {
     pub coming: bool,
     pub free: bool,
     pub image: Option<PathBuf>,
+    /// What Steam says about it.
+    pub facts: Option<Facts>,
 }
 
 /// Looks a game up in all stores at once. Blocking; ask when the user pauses typing.
@@ -73,8 +75,22 @@ fn search_stores(term: &str) -> Result<Vec<Deal>, String> {
     Ok(list(&raw).iter().filter_map(deal).map(|deal| Deal { seen, ..deal }).collect())
 }
 
+/// Words that only stand in the names of things that are no games.
+const EXTRAS: [&str; 6] = ["soundtrack", "ost", "artbook", "dlc", "season pass", "art book"];
+
+/// Whether this is something for a game, or music, and not a game. By its name where Steam says nothing.
+pub(super) fn is_extra(title: &str, facts: Option<&Facts>) -> bool {
+    if let Some(facts) = facts {
+        return facts.kind != Kind::Game;
+    }
+    let words: Vec<String> =
+        title.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect();
+    let words = format!(" {} ", words.join(" "));
+    EXTRAS.iter().any(|extra| words.contains(&format!(" {extra} ")))
+}
+
 /// One entry per game: those with the title that was typed, then those that start with it, then
-/// the rest as the stores order them.
+/// the rest as the stores order them. Music and extras stand behind the games, unless they were asked for.
 fn join(term: &str, local: Vec<Item>, mut abroad: Vec<Deal>, home: bool) -> Vec<Found> {
     abroad.sort_by(|a, b| a.price.total_cmp(&b.price));
     let mut found: Vec<Found> = local
@@ -85,15 +101,19 @@ fn join(term: &str, local: Vec<Item>, mut abroad: Vec<Deal>, home: bool) -> Vec<
             steam_appid: Some(item.id),
             coming: item.coming,
             free: item.free,
+            facts: Some(item.facts),
             ..Found::default()
         })
         .collect();
-    let mut places: HashMap<String, usize> =
-        found.iter().enumerate().map(|(at, found)| (match_key(&found.title), at)).collect();
+    // A remake has the title of the old game, and one that is not out has no price in any store.
+    let out = found.iter().enumerate().filter(|(_, found)| !found.coming);
+    let mut places: HashMap<String, usize> = out.map(|(at, found)| (match_key(&found.title), at)).collect();
     for mut deal in abroad {
         let same = |found: &Found| deal.steam_appid.is_some() && found.steam_appid == deal.steam_appid;
         let key = match_key(&deal.title);
-        let at = found.iter().position(same).or_else(|| places.get(&key).copied()).unwrap_or_else(|| {
+        let other = |at: &usize| deal.steam_appid.is_some() && found[*at].steam_appid.is_some();
+        let named = places.get(&key).copied().filter(|at| !other(at));
+        let at = found.iter().position(same).or(named).unwrap_or_else(|| {
             places.insert(key, found.len());
             found.push(Found { title: deal.title.clone(), steam_appid: deal.steam_appid, ..Found::default() });
             found.len() - 1
@@ -108,15 +128,17 @@ fn join(term: &str, local: Vec<Item>, mut abroad: Vec<Deal>, home: bool) -> Vec<
         }
     }
     let wanted = match_key(term);
+    let extras = is_extra(term, None);
     found.sort_by_key(|found| {
         let key = match_key(&found.title);
-        if key == wanted {
+        let place = if key == wanted {
             0
         } else if key.starts_with(&wanted) {
             1
         } else {
             2
-        }
+        };
+        (place > 0 && !extras && is_extra(&found.title, found.facts.as_ref()), place)
     });
     found.truncate(RESULTS * 2);
     found
@@ -362,6 +384,29 @@ mod tests {
         let steam = found[0].local.as_ref().unwrap();
         assert_eq!((steam.now(), steam.url.ends_with("dealID=Steam")), (eur(612), true));
         assert!(found[2].local.is_none());
+    }
+
+    #[test]
+    fn a_remake_does_not_take_the_prices_of_the_old_game() {
+        let remake = Item { coming: true, ..item(9, "Hades", None) };
+        let abroad = vec![dollars("Hades", "GOG", 7.0, None), dollars("Hades", "Fanatical", 5.0, Some(1))];
+        let found = join("hades", vec![remake, item(1, "Hades™", Some(price(612, 2450)))], abroad, false);
+        assert!(found[0].abroad.is_empty() && found[0].coming);
+        assert_eq!((found.len(), found[1].abroad.len()), (2, 2));
+    }
+
+    #[test]
+    fn games_stand_before_their_music() {
+        let mut music = item(3, "Hades Original Soundtrack", Some(price(799, 799)));
+        music.facts.kind = Kind::Other;
+        let local =
+            || vec![music.clone(), item(1, "Hades", Some(price(612, 2450))), item(4, "Shades", Some(price(100, 100)))];
+        let abroad = || vec![dollars("Hades - OST", "GOG", 1.0, None), dollars("Ghost of Hades", "GOG", 2.0, None)];
+        let titles = |term: &str| -> Vec<String> {
+            join(term, local(), abroad(), false).into_iter().map(|found| found.title).collect()
+        };
+        assert_eq!(titles("hades"), ["Hades", "Shades", "Ghost of Hades", "Hades Original Soundtrack", "Hades - OST"]);
+        assert_eq!(titles("hades original soundtrack")[0], "Hades Original Soundtrack");
     }
 
     #[test]

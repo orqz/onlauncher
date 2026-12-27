@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 const LARGEST: u64 = 32 << 20;
 /// Backups made by onlauncher itself that are kept.
 const KEPT: usize = 10;
-const VERSION: u32 = 1;
+/// The first ones had no `sum`.
+const VERSION: u32 = 2;
+/// Stands in the file while its sum is taken.
+const NO_SUM: &str = "0000000000000000";
 
 /// Everything that is about games. Holds no keys, accounts or other settings.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -20,6 +23,9 @@ pub struct Backup {
     pub onlauncher: u32,
     /// Unix seconds.
     pub made: u64,
+    /// Tells a damaged file, which may well be readable but wrong.
+    #[serde(default)]
+    pub sum: String,
     #[serde(default)]
     pub shelves: BTreeMap<String, Shelf>,
     #[serde(default)]
@@ -37,6 +43,7 @@ impl Backup {
         Self {
             onlauncher: VERSION,
             made: now(),
+            sum: NO_SUM.into(),
             shelves: config.shelves.clone(),
             finished: config.finished.clone(),
             opinions: config.opinions.clone(),
@@ -55,10 +62,18 @@ impl Backup {
     }
 
     pub fn read(path: &Path) -> Result<Self, String> {
-        let backup: Self = serde_json::from_slice(&read(path)?)
-            .map_err(|_| "This file is not a backup of your library.".to_owned())?;
+        let bytes = read(path)?;
+        let backup: Self =
+            serde_json::from_slice(&bytes).map_err(|_| "This backup is damaged. Nothing was changed.".to_owned())?;
         if backup.onlauncher > VERSION {
             return Err("This backup comes from a newer onlauncher.".into());
+        }
+        if backup.onlauncher != 1 {
+            let text = String::from_utf8_lossy(&bytes);
+            let empty = text.replacen(&line(&backup.sum), &line(NO_SUM), 1);
+            if backup.sum != sum(&empty) {
+                return Err("This backup is damaged. Nothing was changed.".into());
+            }
         }
         Ok(backup)
     }
@@ -76,24 +91,59 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     if bytes.len() as u64 > LARGEST { Err("That file is too large.".into()) } else { Ok(bytes) }
 }
 
+fn sum(text: &str) -> String {
+    format!("{:016x}", crate::meta::hash(text))
+}
+
+/// How the sum stands in the file.
+fn line(sum: &str) -> String {
+    format!("\"sum\": \"{sum}\"")
+}
+
 fn dir() -> PathBuf {
     data_dir().join("backups")
 }
 
-/// Keeps the library as it is now, for before something large is changed. Old ones make way.
-pub fn back_up(config: &Config) -> Result<PathBuf, String> {
-    let path = back_up_in(&dir(), config)?;
-    for old in backups_in(&dir()).into_iter().skip(KEPT) {
+/// Keeps the library as it is now, for before something large is changed. Old ones make way, but not `needed`.
+pub fn back_up(config: &Config, needed: Option<&Path>) -> Result<PathBuf, String> {
+    back_up_and_tidy(&dir(), config, needed)
+}
+
+fn back_up_and_tidy(dir: &Path, config: &Config, needed: Option<&Path>) -> Result<PathBuf, String> {
+    let path = back_up_in(dir, config)?;
+    let spared = |old: &PathBuf| *old != path && Some(old.as_path()) != needed;
+    for old in backups_in(dir).into_iter().skip(KEPT).filter(spared) {
         let _ = fs::remove_file(old);
     }
     Ok(path)
 }
 
+/// The settings with all their copies, and every backup, as they are on the disk. None if one can't be read.
+pub(super) fn all_texts(dir: &Path) -> Option<Vec<Vec<u8>>> {
+    let list = |dir: &Path| match dir.read_dir() {
+        Ok(files) => files.map(|file| Some(file.ok()?.path())).collect::<Option<Vec<_>>>(),
+        Err(error) => (error.kind() == std::io::ErrorKind::NotFound).then(Vec::new),
+    };
+    let mut files = list(dir)?;
+    files.retain(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("config.")));
+    files.extend(list(&dir.join("backups"))?);
+    files.iter().map(|path| fs::read(path).ok()).collect()
+}
+
 /// Writes a backup to a folder of the user's choice.
 pub fn back_up_in(dir: &Path, config: &Config) -> Result<PathBuf, String> {
-    let bytes =
-        serde_json::to_vec_pretty(&Backup::of(config)).map_err(|_| "The backup could not be written.".to_owned())?;
-    save(dir, "onlauncher library", "json", &bytes)
+    let sorry = || "The backup could not be written.".to_owned();
+    let backup = Backup::of(config);
+    let empty = serde_json::to_string_pretty(&backup).map_err(|_| sorry())?;
+    let sum = sum(&empty);
+    let text = empty.replacen(&line(NO_SUM), &line(&sum), 1);
+    let path = save(dir, "onlauncher library", "json", text.as_bytes())?;
+    // One that can't be read again would only be found out when it is needed.
+    if Backup::read(&path) != Ok(Backup { sum, ..backup }) {
+        let _ = fs::remove_file(&path);
+        return Err(sorry());
+    }
+    Ok(path)
 }
 
 /// Newest first.
@@ -341,6 +391,45 @@ mod tests {
             assert!(Backup::read(&dir.file(name, text.as_bytes())).is_err(), "{name}");
         }
         assert!(Backup::read(&dir.0).is_err());
+    }
+
+    #[test]
+    fn the_backup_in_use_outlives_the_tidying() {
+        let dir = TempDir::new("backup-needed");
+        let made: Vec<_> = (0..KEPT as u64)
+            .map(|at| {
+                let path = back_up_in(&dir.0, &rated()).unwrap();
+                let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 + at);
+                let file = fs::File::options().write(true).open(&path).unwrap();
+                file.set_modified(time).unwrap();
+                path
+            })
+            .collect();
+        back_up_and_tidy(&dir.0, &rated(), Some(&made[0])).unwrap();
+        assert!(made[0].is_file());
+        back_up_and_tidy(&dir.0, &rated(), None).unwrap();
+        assert!(!made[0].exists() && !made[1].exists() && made[2].exists());
+        assert_eq!(backups_in(&dir.0).len(), KEPT);
+    }
+
+    #[test]
+    fn no_damage_goes_unnoticed() {
+        let dir = TempDir::new("backup-damage");
+        let path = back_up_in(&dir.0, &rated()).unwrap();
+        let good = fs::read(&path).unwrap();
+        for at in 0..good.len() {
+            for bit in 0..8 {
+                let mut bad = good.clone();
+                bad[at] ^= 1 << bit;
+                fs::write(&path, &bad).unwrap();
+                assert!(Backup::read(&path).is_err(), "bit {bit} of byte {at}");
+            }
+        }
+        fs::write(&path, &good[..good.len() / 2]).unwrap();
+        assert!(Backup::read(&path).is_err());
+        // Those from before there was a sum.
+        let old = dir.file("old.json", br#"{"onlauncher":1,"made":1,"favourites":["a"]}"#);
+        assert!(Backup::read(&old).is_ok_and(|backup| backup.favourites.contains("a")));
     }
 
     #[test]

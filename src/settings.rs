@@ -3,6 +3,7 @@ use crate::{
     sheet::Page,
     sound::Cue,
     state::{Action, App, Tab},
+    words,
     worker::{Msg, Worker},
     writing::Blank,
 };
@@ -471,8 +472,13 @@ impl Settings {
         (self.inside, self.asked, self.field) = (false, None, None);
     }
 
-    fn save_soon(&mut self, seconds: f32) {
+    pub fn save_soon(&mut self, seconds: f32) {
         self.unsaved = Some(seconds);
+    }
+
+    /// Whether a change still waits to be saved. The caller saves it.
+    pub fn take_unsaved(&mut self) -> bool {
+        self.unsaved.take().is_some()
     }
 
     fn link(&self, config: &Config, service: Service) -> Link {
@@ -525,7 +531,10 @@ impl Settings {
             Item::Buttons => Control::Button("Change"),
             Item::Test => Control::Button("Try"),
             Item::Lock => Control::Button("Lock"),
-            Item::Language => Control::List(config.comfort.language.name().into()),
+            Item::Language => Control::List(match config.comfort.language {
+                Language::Automatic => "Automatic".into(),
+                chosen => words::name(chosen.name()),
+            }),
             Item::Tone => Control::List(match config.sound.tone {
                 Tone::Usual => "Usual".into(),
                 Tone::Deep => "Deep".into(),
@@ -622,7 +631,7 @@ impl Settings {
                 Language::Automatic => (
                     format!(
                         "{}, from this computer",
-                        Language::Automatic.or_system().unwrap_or(Language::English).name()
+                        words::name(Language::Automatic.or_system().unwrap_or(Language::English).name())
                     ),
                     false,
                 ),
@@ -1135,6 +1144,7 @@ impl App {
         }
         self.config.country = next;
         // Prices are in the money of the old country.
+        self.countries += 1;
         self.deals = None;
         self.market.forget();
         self.offers.clear();

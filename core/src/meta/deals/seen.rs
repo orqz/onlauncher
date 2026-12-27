@@ -25,7 +25,7 @@ pub struct History {
 
 impl History {
     pub fn load(appid: u32, currency: &str) -> Self {
-        read_own::<Seen>(&file()).remove(&key(appid, currency)).unwrap_or_default()
+        saved::load::<Seen>(&file(), None).remove(&key(appid, currency)).unwrap_or_default()
     }
 
     /// When the first price was seen.
@@ -84,7 +84,7 @@ pub fn histories(currency: &str) -> HashMap<u32, History> {
         let (id, code) = key.strip_prefix("steam:")?.split_once(':')?;
         (code == currency).then_some((id.parse().ok()?, history))
     };
-    read_own::<Seen>(&file()).into_iter().filter_map(of).collect()
+    saved::load::<Seen>(&file(), None).into_iter().filter_map(of).collect()
 }
 
 type Seen = BTreeMap<String, History>;
@@ -102,7 +102,7 @@ fn key(appid: u32, currency: &str) -> String {
 pub(super) fn note(items: &[Item]) {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
-    let mut seen: Seen = read_own(&file());
+    let mut seen: Seen = saved::load(&file(), None);
     add_all(&mut seen, items);
     // A full disk should not hide a good answer.
     let _ = write_own(&file(), &seen);

@@ -38,7 +38,8 @@ impl Reminder {
     }
 }
 
-fn spoken(time: Duration) -> String {
+/// A time in words, in hours and minutes.
+pub fn spoken(time: Duration) -> String {
     let minutes = time.as_secs() / 60;
     let count = |number: u64, word: &str| format!("{number} {word}{}", if number == 1 { "" } else { "s" });
     match (minutes / 60, minutes % 60) {

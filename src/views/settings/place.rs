@@ -33,6 +33,7 @@ pub struct Layout {
     pub panel: Vec2,
     /// Left end and width of the picture that shows the overlay, if there is room for it.
     pub preview: Option<(f32, f32)>,
+    pub text: theme::TextSize,
 }
 
 impl Layout {
@@ -44,7 +45,14 @@ impl Layout {
         let start = left + panel + if wide { 48.0 } else { 24.0 };
         let end = screen.x - INSET - 46.0 - if faces { 98.0 } else { 0.0 };
         let width = (end - start).min(810.0);
-        Self { screen, unit, card, panel: Vec2::new(left, panel), preview: (width >= 320.0).then_some((start, width)) }
+        Self {
+            screen,
+            unit,
+            card,
+            panel: Vec2::new(left, panel),
+            preview: (width >= 320.0).then_some((start, width)),
+            text: default(),
+        }
     }
 
     pub fn card(&self, section: Section) -> Rect {
@@ -59,7 +67,7 @@ impl Layout {
     }
 
     pub fn panel(&self, settings: &Settings) -> Rect {
-        let rows = settings.items().into_iter().map(height).sum::<f32>() + RIM * 2.0;
+        let rows = settings.items().into_iter().map(|item| self.height(settings, item)).sum::<f32>() + RIM * 2.0;
         let height = if settings.field.is_some() { FIELD } else { rows };
         let top = ((self.screen.y - height) / 2.0).max(LEAST.min(self.screen.y - height - INSET - 20.0));
         rect(self.panel.x, top, self.panel.y, height)
@@ -67,8 +75,24 @@ impl Layout {
 
     /// A row, measured from the panel.
     pub fn row(&self, settings: &Settings, item: Item) -> Rect {
-        let above = settings.items().into_iter().take_while(|other| *other != item).map(height).sum::<f32>();
-        rect(RIM, RIM + above, self.panel.y - RIM * 2.0, height(item))
+        let above = settings
+            .items()
+            .into_iter()
+            .take_while(|other| *other != item)
+            .map(|item| self.height(settings, item))
+            .sum::<f32>();
+        rect(RIM, RIM + above, self.panel.y - RIM * 2.0, self.height(settings, item))
+    }
+
+    /// Rows with large letters are higher, as long as all of them fit.
+    fn height(&self, settings: &Settings, item: Item) -> f32 {
+        if item == Item::Numbers {
+            return NUMBERS;
+        }
+        let items = settings.items();
+        let numbers = items.iter().filter(|item| **item == Item::Numbers).count() as f32;
+        let free = self.screen.y - LEAST - INSET - 20.0 - RIM * 2.0 - numbers * NUMBERS;
+        (self.text.of(1.0) * ROW).min(free / (items.len() as f32 - numbers)).max(ROW).floor()
     }
 
     pub fn stop(&self, stop: Stop) -> Rect {
@@ -92,10 +116,6 @@ impl Layout {
     }
 }
 
-pub fn height(item: Item) -> f32 {
-    if item == Item::Numbers { NUMBERS } else { ROW }
-}
-
 /// A number in the overlay's row of them, measured from the row.
 pub fn chip(at: usize) -> Rect {
     let first = at / LINE * LINE;
@@ -115,8 +135,8 @@ mod tests {
     #[test]
     fn everything_fits_on_every_screen() {
         for screen in [(2580.0, 1080.0), (1920.0, 1080.0), (1728.0, 1080.0), (1500.0, 1080.0), (1500.0, 1200.0)] {
-            for faces in [false, true] {
-                let layout = Layout::new(Vec2::from(screen), 1.0, faces);
+            for (faces, text) in [(false, 0), (true, 0), (true, 2)] {
+                let layout = Layout { text: theme::TextSize(text), ..Layout::new(Vec2::from(screen), 1.0, faces) };
                 let right = layout.preview.map_or(layout.panel.x + layout.panel.y, |(left, width)| left + width);
                 assert!(right <= screen.0 - INSET - 46.0, "{layout:?}");
                 for section in Section::ALL {

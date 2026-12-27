@@ -6,7 +6,7 @@ mod field;
 mod friends_see;
 mod place;
 mod preview;
-mod row;
+pub(super) mod row;
 
 use super::{Draw, Screen, Slide, unit};
 use crate::{
@@ -120,7 +120,11 @@ fn shadow() -> Image {
 }
 
 fn shade(boot: Res<Boot>, screens: Query<(&Screen, &Slide)>, mut shades: Query<&mut Fade, With<Shade>>) {
-    let seen = screens.iter().find(|(screen, _)| **screen == Screen::Settings).map_or(0.0, |(_, slide)| slide.seen());
+    let seen = screens
+        .iter()
+        .filter(|(screen, _)| matches!(screen, Screen::Settings | Screen::Options))
+        .map(|(_, slide)| slide.seen())
+        .fold(0.0, f32::max);
     for mut fade in &mut shades {
         fade.set_if_neq(Fade(if boot.ready() { seen } else { 0.0 }));
     }
@@ -139,10 +143,11 @@ fn measure(
     window: Single<&Window>,
     scale: Res<UiScale>,
     friends: Res<Friends>,
+    text: Res<theme::TextSize>,
     measured: Option<ResMut<Measured>>,
     mut commands: Commands,
 ) {
-    let now = Layout::new(window.size() / scale.0, unit(&window, &scale), friends.connected);
+    let now = Layout { text: *text, ..Layout::new(window.size() / scale.0, unit(&window, &scale), friends.connected) };
     match measured {
         Some(mut measured) if measured.0 != now => measured.0 = now,
         Some(_) => {}
@@ -264,7 +269,11 @@ fn update(
     let Some((screen, _)) = screens.iter().find(|(_, s)| **s == Screen::Settings) else { return };
     let panel = layout.panel(settings);
     let (in_panel, focus) = layout.focus(settings);
-    let fresh = memory.layout != Some(layout);
+    // Other letters change the rows, but build nothing new.
+    let fresh = memory.layout.is_none_or(|old| Layout { text: layout.text, ..old } != layout);
+    if !fresh {
+        memory.layout = Some(layout);
+    }
     if fresh {
         commands.entity(screen).despawn_related::<Children>();
         *memory = Memory { layout: Some(layout), ..default() };
@@ -395,8 +404,14 @@ fn update(
     // Every row goes to its place.
     for twin in &mut memory.twins {
         let (Spots::Row(item), Some(top)) = (twin.at, &mut twin.top) else { continue };
-        top.follow(layout.row(settings, item).min.y, still.feel(Feel::NORMAL), dt);
+        let place = layout.row(settings, item);
+        top.follow(place.min.y, still.feel(Feel::NORMAL), dt);
         for part in [twin.light, twin.dark] {
+            if let Ok(mut node) = nodes.get_mut(part)
+                && node.height != px(place.height())
+            {
+                node.height = px(place.height());
+            }
             let at = Vec2::new(place::RIM, top.at);
             match poses.get_mut(part) {
                 Ok(mut pose) if pose.at != at => pose.at = at,
@@ -554,15 +569,10 @@ fn card(commands: &mut Commands, parent: Entity, layout: &Layout, section: Secti
         ))
         .id();
     let sign = commands.spawn((icon(picture, 36.0, ink), ChildOf(tile))).id();
-    let column = Node {
-        justify_content: JustifyContent::FlexStart,
-        ..centered(at(108.0, 0.0, layout.card - 108.0 - PAD / 2.0, CARD))
-    };
-    commands.spawn((column, Pickable::IGNORE, ChildOf(parent))).with_child(label(
-        words,
-        25.0,
-        if dark { 700 } else { 600 },
-        ink,
-    ));
+    let room = layout.card - 108.0 - PAD / 2.0;
+    let column = Node { justify_content: JustifyContent::FlexStart, ..centered(at(108.0, 0.0, room, CARD)) };
+    commands
+        .spawn((column, Pickable::IGNORE, ChildOf(parent)))
+        .with_child((label(words, 25.0, if dark { 700 } else { 600 }, ink), theme::Within(room)));
     [tile, sign]
 }

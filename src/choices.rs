@@ -7,10 +7,11 @@ use crate::{
     sound::Cue,
     state::{Action, App, Tab},
     stock::now,
+    worker::Worker,
     writing::Blank,
 };
 use onlauncher_core::{
-    Collection, Shelf, Sort,
+    Collection, Game, Shelf, Sort,
     library::{
         care::{self, Broken},
         own_art,
@@ -69,6 +70,14 @@ pub enum Job {
     ChangeRule(u32),
     MoveCollection(u32, isize),
     Delete(u32),
+    /// Starts it although its saves could not be copied.
+    PlayAnyway(Box<Game>),
+    // About the PC.
+    Updates,
+    /// Goes to the page of a game.
+    Page(String),
+    /// Asks a program to close, once the user is sure.
+    Close(String, bool),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -120,6 +129,16 @@ impl App {
         let at = entries.iter().position(|entry| entry.mark == Mark::On).unwrap_or(0);
         self.choices = Some(Choices { title, entries, at, games });
         self.cue = Some(Cue::Open);
+    }
+
+    /// The copy of the saves that the user wants before each start could not be made.
+    pub fn ask_to_play(&mut self, game: Game, reason: String) {
+        let entries = vec![
+            entry("Play anyway", Icon::Play, Job::PlayAnyway(Box::new(game))),
+            entry("Don't play", Icon::Close, Job::Nothing),
+        ];
+        self.open_choices("Your saves could not be copied".into(), entries, vec![]);
+        self.fail(reason);
     }
 
     /// The shelves and collections for the game in focus, or for all that are chosen.
@@ -257,7 +276,7 @@ impl App {
         self.open_choices(name, entries, vec![]);
     }
 
-    pub fn act_choices(&mut self, action: Action) {
+    pub fn act_choices(&mut self, action: Action, worker: &Worker) {
         let Some(choices) = &mut self.choices else { return };
         let last = choices.entries.len().saturating_sub(1);
         let before = choices.at;
@@ -270,17 +289,17 @@ impl App {
                 self.cue = Some(Cue::Back);
                 return;
             }
-            Action::Accept => return self.press_entry(),
+            Action::Accept => return self.press_entry(worker),
             Action::Choose(at) => {
                 choices.at = at.min(last);
-                return self.press_entry();
+                return self.press_entry(worker);
             }
             _ => return,
         }
         self.cue = Some(if choices.at == before { Cue::Edge } else { Cue::Move });
     }
 
-    fn press_entry(&mut self) {
+    fn press_entry(&mut self, worker: &Worker) {
         let Some(choices) = self.choices.take() else { return };
         let Some(chosen) = choices.entries.get(choices.at).cloned() else { return };
         let games = || choices.games.iter().map(String::as_str);
@@ -303,7 +322,7 @@ impl App {
                     library.sort_in(id, games(), true);
                     self.save();
                     self.sort_grid();
-                    self.say(format!("Added to {name}"));
+                    self.say(format!("Added to {}", crate::words::name(&name)));
                     self.name_collection(id);
                 }
             }
@@ -386,6 +405,16 @@ impl App {
             Job::Tables => self.offer_tables(),
             Job::Ratings(path, replace) => self.take_ratings(path, replace),
             Job::Nothing => {}
+            Job::PlayAnyway(game) => self.begin(*game, true, worker),
+            Job::Updates => self.offer_updates(),
+            Job::Page(id) => {
+                if let Some(at) = self.games.iter().position(|game| game.id == id) {
+                    self.open_tab(Tab::Library, worker);
+                    self.bring(at);
+                    self.open_page();
+                }
+            }
+            Job::Close(program, sure) => self.close_program(program, sure, worker),
             Job::ChooseGames(id) => self.choose_games(Some(id.map_or(Into::New, Into::Known))),
             Job::FillsItself => {
                 self.set_filter(Filter::All);

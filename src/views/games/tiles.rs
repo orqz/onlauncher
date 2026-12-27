@@ -390,8 +390,10 @@ fn words(
                 ));
             }
             commands.spawn((node, Pickable::IGNORE, ChildOf(parent))).with_children(|row| {
-                row.spawn((name, Pickable::IGNORE))
-                    .with_child((label(tile.name.as_str(), 27.0, 700, ink), Cut::new(tile.name.as_str())));
+                row.spawn((name, Pickable::IGNORE)).with_child((
+                    label(crate::words::name(&tile.name), 27.0, 700, ink),
+                    Cut::new(crate::words::name(&tile.name)),
+                ));
                 row.spawn(label(count, 21.0, 500, soft));
             });
         }

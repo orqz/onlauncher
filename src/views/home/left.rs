@@ -11,7 +11,7 @@ use crate::{
         Count, Drawn, Exit, Fade, Fit, Flow, Icon, Paint, Picture, Pose, Word, filling, label, light_up, main_button,
         picture, pill, second_button, tag,
     },
-    state::{Action, App, Button, Zone},
+    state::{Action, App, Button, Zone, hours},
     theme::{self, text},
     views::{
         GameLogo, PlayButton,
@@ -23,6 +23,8 @@ use bevy::{prelude::*, text::LineHeight};
 use onlauncher_core::{Game, Source};
 
 pub const EDGE: f32 = SIDE + 150.0;
+/// Width of Play and the button next to it, with the longest words in them.
+pub const BUTTONS: f32 = 640.0;
 const BOTTOM: f32 = INSET + 62.0;
 const BUTTON: f32 = 86.0;
 /// The circle in the main button: its size, and how far from the left it is.
@@ -52,21 +54,21 @@ pub struct Buttons {
 pub fn buttons(
     time: Res<Time>,
     app: Res<App>,
-    trip: Res<Trip>,
-    screens: Query<(Entity, &Screen)>,
+    (trip, stage, layout): (Res<Trip>, Res<Stage>, Res<Layout>),
+    screens: Query<(Entity, &Screen, &Slide)>,
     children: Query<&Children>,
     mut drawn: Query<&mut Drawn>,
     mut words: Query<&mut Word>,
     mut paints: Query<&mut Paint>,
-    mut fades: Query<&mut Fade>,
+    mut fades: Query<(&mut Fade, &mut Visibility)>,
     mut plays: Query<(&mut Pose, &mut Outline, &ComputedNode, &mut PlayButton)>,
     mut fills: Query<&mut Pose, Without<Outline>>,
     mut commands: Commands,
     mut memory: Local<Buttons>,
 ) {
     let memory = &mut *memory;
+    let Some((screen, _, slide)) = screens.iter().find(|(_, s, _)| **s == Screen::Front) else { return };
     let Some([row, play, second]) = memory.parts else {
-        let Some((screen, _)) = screens.iter().find(|(_, s)| **s == Screen::Front) else { return };
         let node = Node {
             position_type: PositionType::Absolute,
             left: px(EDGE),
@@ -101,11 +103,18 @@ pub fn buttons(
 
     let dt = time.delta_secs().min(0.05);
     memory.here.follow(app.front_game().is_some() as u8 as f32, Feel::NORMAL, dt);
-    if let Ok(mut fade) = fades.get_mut(row) {
-        fade.set_if_neq(Fade(memory.here.at));
+    let beside = layout.beside(stage.friends);
+    if let Ok((mut fade, mut visibility)) = fades.get_mut(row) {
+        fade.set_if_neq(Fade(memory.here.at * beside));
+        // Nobody presses what can't be seen.
+        visibility.set_if_neq(if beside > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
     }
     let focus = |zone, button| {
-        let here = if app.page_open { app.button() == Some(button) } else { app.zone == zone && !app.menu };
+        let here = match app.page_open {
+            _ if app.options.is_some() => false,
+            true => app.button() == Some(button),
+            false => app.zone == zone && !app.menu,
+        };
         here as u8 as f32
     };
     memory.play.follow(focus(Zone::Play, Button::Play), Feel::POP, dt);
@@ -115,7 +124,7 @@ pub fn buttons(
         let wanted = Pose { scale: Vec2::splat(1.0 + 0.04 * memory.play.at), ..*pose };
         pose.set_if_neq(wanted);
         let empty = 1.0 - memory.filled.at.clamp(0.0, 1.0);
-        let color = theme::WHITE.with_alpha(memory.play.at.clamp(0.0, 1.0) * memory.here.at * empty);
+        let color = theme::WHITE.with_alpha(memory.play.at.clamp(0.0, 1.0) * memory.here.at * empty * slide.seen());
         if outline.color != color {
             outline.color = color;
         }
@@ -163,15 +172,16 @@ struct Group {
     parts: Vec<Entity>,
     /// Holds the tag. Always there, so that nothing moves without one.
     head: Entity,
+    /// The block with the logo or the title in it, and the logo.
+    name: Entity,
     logo: Option<Entity>,
+    title: String,
     /// Game id, or a message in place of a game.
     about: String,
     tag: Option<String>,
     /// Where the description goes once it is known.
     waiting: Option<Entity>,
-    stats: Entity,
-    /// Labels of the numbers that are there.
-    known: Vec<String>,
+    facts: Facts,
 }
 
 #[derive(Default)]
@@ -193,6 +203,7 @@ pub fn words(
     screens: Query<(Entity, &Screen, &Slide)>,
     mut art: ResMut<Art>,
     mut flows: Query<&mut Flow>,
+    mut fades: Query<&mut Fade>,
     mut pictures: Query<&mut Picture>,
     mut commands: Commands,
     mut memory: Local<Words>,
@@ -233,6 +244,10 @@ pub fn words(
         memory.old.push((group.root, if seen { 1.0 } else { 0.0 }));
     }
 
+    if let Some(mut fade) = memory.group.as_ref().and_then(|group| fades.get_mut(group.root).ok()) {
+        fade.set_if_neq(Fade(layout.beside(stage.friends)));
+    }
+
     // Logos of the games next to this one, so that they are there in time.
     if app.settle > 0.2 {
         for near in [app.selected.wrapping_sub(1), app.selected + 1, app.selected + 2] {
@@ -247,14 +262,7 @@ pub fn words(
         if app.settle > 0.07 {
             memory.width = width;
             let logo = game.and_then(|game| app.logo(game)).filter(|path| !art.failed(path));
-            let size = logo
-                .as_ref()
-                .and_then(|path| images.get(&art.get(path, LOGO_PIXELS, &worker)?))
-                .map(|image| image.size_f32())
-                .filter(|size| size.min_element() > 0.0);
-            let room = Vec2::new(LOGO.x.min(width), LOGO.y);
-            let height = size.map_or(room.y, |size| size.y * (room / size).min_element());
-            let logo = logo.map(|path| (path, room, height));
+            let logo = logo.map(|path| measured(path, width, &mut art, &images, &worker));
             memory.group = Some(spawn(&mut commands, screen, &app, &friends, about, logo, travel, width));
         }
         return;
@@ -268,13 +276,14 @@ pub fn words(
     {
         group.waiting = None;
         if !details.description.is_empty() {
-            let text =
-                commands.spawn((description(&details.description, 105, width), Flow::arrive(0, travel * -0.4))).id();
+            let text = commands
+                .spawn((description(&details.description, true, 105, width), Flow::arrive(0, travel * -0.4)))
+                .id();
             commands.entity(slot).add_child(text);
             group.parts.push(text);
         }
     }
-    let tag_now = reason(&app, &friends, game);
+    let tag_now = tag_of(&app, &friends, game);
     if group.tag != tag_now {
         commands.entity(group.head).despawn_related::<Children>();
         if let Some(words) = &tag_now {
@@ -283,24 +292,64 @@ pub fn words(
         }
         group.tag = tag_now;
     }
-    if let Some(mut picture) = group.logo.and_then(|logo| pictures.get_mut(logo).ok()) {
-        let path = app.logo(game);
-        if picture.path() != path.as_ref() {
-            picture.set(path);
+    let logo = app.logo(game).filter(|path| !art.failed(path));
+    if let Some(mut picture) = group.logo.filter(|_| logo.is_some()).and_then(|logo| pictures.get_mut(logo).ok()) {
+        if picture.path() != logo.as_ref() {
+            picture.set(logo);
+        }
+    } else {
+        // A new logo takes the place of the title once it is loaded.
+        let logo = logo.filter(|path| art.get(path, LOGO_PIXELS, &worker).is_some());
+        if group.logo.is_some() != logo.is_some() || logo.is_none() && group.title != game.title {
+            let logo = logo.map(|path| measured(path, width, &mut art, &images, &worker));
+            commands.entity(group.name).despawn();
+            (group.name, group.logo) =
+                name(&mut commands, &crate::words::name(&game.title), logo, width, Flow::arrive(0, Vec2::ZERO));
+            group.title.clone_from(&game.title);
+            commands.entity(group.root).insert_children(1, &[group.name]);
+            group.parts.push(group.name);
         }
     }
-    for stat in stats(&app, game) {
-        if !group.known.contains(&stat.about) {
-            group.known.push(stat.about.clone());
-            let part = commands.spawn((Node::default(), Flow::arrive(1, travel * -0.4), Pickable::IGNORE)).id();
-            number(&mut commands, part, stat);
-            commands.entity(group.stats).add_child(part);
-            group.parts.push(part);
-        }
-    }
+    let new = group.facts.show(&mut commands, stats(&app, game), |_| Flow::arrive(1, travel * -0.4));
+    group.parts.extend(new);
 }
 
 type Logo = (std::path::PathBuf, Vec2, f32);
+
+/// The space that a logo may take, and its height in there.
+fn measured(path: std::path::PathBuf, width: f32, art: &mut Art, images: &Assets<Image>, worker: &Worker) -> Logo {
+    let size = art.get(&path, LOGO_PIXELS, worker).and_then(|image| images.get(&image)).map(|image| image.size_f32());
+    let room = Vec2::new(LOGO.x.min(width), LOGO.y);
+    let height =
+        size.filter(|size| size.min_element() > 0.0).map_or(room.y, |size| size.y * (room / size).min_element());
+    (path, room, height)
+}
+
+/// The logo of a game, or its title without one.
+fn name(commands: &mut Commands, title: &str, logo: Option<Logo>, width: f32, flow: Flow) -> (Entity, Option<Entity>) {
+    let block = |height: Val| Node { margin: px(26).vertical(), height, align_items: AlignItems::FlexEnd, ..default() };
+    match logo {
+        Some((path, room, height)) => {
+            // Letters in logos have some space around them, so this looks lined up.
+            let node = Node { margin: px(-4).left(), ..default() };
+            let part = commands.spawn((block(px(height)), flow, Pickable::IGNORE)).id();
+            let shown = picture(Some(path), LOGO_PIXELS, Fit::Within(room), node);
+            (part, Some(commands.spawn((shown, GameLogo, Pose::default(), ChildOf(part))).id()))
+        }
+        None => {
+            let (name, size) = fit(title, width, &[(84.0, 2), (66.0, 2), (52.0, 3)]);
+            let words = (text(name, size, 800, Color::NONE), LineHeight::RelativeToFont(1.04), Paint(theme::WHITE));
+            let room = Node { max_width: px(width), ..default() };
+            (
+                commands
+                    .spawn((block(Val::Auto), flow, Pickable::IGNORE))
+                    .with_child((words, room, GameLogo, Recedes))
+                    .id(),
+                None,
+            )
+        }
+    }
+}
 
 fn spawn(
     commands: &mut Commands,
@@ -327,34 +376,17 @@ fn spawn(
     // The words before need a moment to leave.
     let arrive = |order: usize| Flow::arrive(order + 2, -travel);
 
-    let words = game.and_then(|game| reason(app, friends, game));
+    let words = game.and_then(|game| tag_of(app, friends, game));
     let head = commands
         .spawn((Node { height: px(41), ..default() }, Recedes, Exit::towards(0, AWAY), Pickable::IGNORE, ChildOf(root)))
         .id();
     if let Some(words) = &words {
         parts.push(commands.spawn((big_tag(words), arrive(0), ChildOf(head))).id());
     }
-    let block = |height: Val| Node { margin: px(26).vertical(), height, align_items: AlignItems::FlexEnd, ..default() };
-    let mut picture_at = None;
-    let title = match logo {
-        Some((path, room, height)) => {
-            // Letters in logos have some space around them, so this looks lined up.
-            let node = Node { margin: px(-4).left(), ..default() };
-            let part = commands.spawn((block(px(height)), arrive(1), Pickable::IGNORE, ChildOf(root))).id();
-            let shown = picture(Some(path), LOGO_PIXELS, Fit::Within(room), node);
-            picture_at = Some(commands.spawn((shown, GameLogo, Pose::default(), ChildOf(part))).id());
-            part
-        }
-        None => {
-            let name = game.map_or(about.to_owned(), |game| crate::words::name(&game.title));
-            let (name, size) = fit(&name, width, &[(84.0, 2), (66.0, 2), (52.0, 3)]);
-            let words = (text(name, size, 800, Color::NONE), LineHeight::RelativeToFont(1.04), Paint(theme::WHITE));
-            let room = Node { max_width: px(width), ..default() };
-            let block = (block(Val::Auto), arrive(1), Pickable::IGNORE, ChildOf(root));
-            commands.spawn(block).with_child((words, room, GameLogo, Recedes)).id()
-        }
-    };
-    parts.push(title);
+    let title = game.map_or(about.to_owned(), |game| crate::words::name(&game.title));
+    let (name, picture_at) = name(commands, &title, logo, width, arrive(1));
+    commands.entity(root).add_child(name);
+    parts.push(name);
 
     let details = game.and_then(|game| app.detail(game));
     let failed = game.is_some_and(|game| matches!(app.details.get(&game.id), Some(Some(Err(_)))));
@@ -367,7 +399,7 @@ fn spawn(
     if !about_it.is_empty() {
         let slot =
             commands.spawn((Node::default(), Recedes, Exit::towards(2, AWAY), Pickable::IGNORE, ChildOf(root))).id();
-        let part = (description(about_it, 160, width), arrive(2), ChildOf(slot));
+        let part = (description(about_it, game.is_some(), 160, width), arrive(2), ChildOf(slot));
         parts.push(commands.spawn(part).id());
     } else if game.is_some() && details.is_none() && !failed {
         // Keeps two lines free, so that nothing jumps when they are known.
@@ -377,24 +409,28 @@ fn spawn(
 
     let row = Node { height: px(40), column_gap: px(36), align_items: AlignItems::Center, ..default() };
     let row = commands.spawn((row, Recedes, Exit::towards(3, AWAY), Pickable::IGNORE, ChildOf(root))).id();
-    let mut known = vec![];
-    for (order, stat) in game.map(|game| stats(app, game)).unwrap_or_default().into_iter().enumerate() {
-        known.push(stat.about.clone());
-        let part = commands.spawn((Node::default(), arrive(3 + order), Pickable::IGNORE, ChildOf(row))).id();
-        number(commands, part, stat);
-        parts.push(part);
-    }
-    Group { root, parts, head, logo: picture_at, about: about.into(), tag: words, waiting, stats: row, known }
+    let mut facts = Facts::new(row);
+    parts
+        .extend(facts.show(commands, game.map(|game| stats(app, game)).unwrap_or_default(), |order| arrive(3 + order)));
+    let title = game.map(|game| game.title.clone()).unwrap_or_default();
+    Group { root, parts, head, name, logo: picture_at, title, about: about.into(), tag: words, waiting, facts }
+}
+
+/// The time played stands below in large numbers, so the tag is for something else.
+fn tag_of(app: &App, friends: &Friends, game: &Game) -> Option<String> {
+    reason(app, friends, game).filter(|words| Some(words) != hours(game).as_ref())
 }
 
 fn big_tag(words: &str) -> impl Bundle {
     tag(words, 21.0, theme::WHITE, theme::OUTLINE)
 }
 
-fn description(words: &str, most: usize, width: f32) -> impl Bundle {
+/// `theirs` is for words from a store, which stay as they are.
+fn description(words: &str, theirs: bool, most: usize, width: f32) -> impl Bundle {
     // The space is for this many letters at full width.
     let most = (most as f32 * (width / 700.0).min(1.0)) as usize;
     let words = crate::views::page::shorten(words, most);
+    let words = if theirs { crate::words::name(&words) } else { words };
     (
         text(words, 27.0, 500, Color::NONE),
         LineHeight::RelativeToFont(1.45),
@@ -404,10 +440,46 @@ fn description(words: &str, most: usize, width: f32) -> impl Bundle {
 }
 
 /// A number, or a word, and what it says.
+#[derive(Clone, PartialEq, Debug)]
 pub struct Stat {
     pub number: Option<(u32, &'static str)>,
     pub word: String,
     pub about: String,
+}
+
+/// A row of facts that follows what is known.
+pub struct Facts {
+    row: Entity,
+    shown: Vec<(Stat, Entity)>,
+}
+
+impl Facts {
+    pub fn new(row: Entity) -> Self {
+        Self { row, shown: vec![] }
+    }
+
+    /// Takes away what is no longer true and adds what is new, which it returns. The rest stays as it is.
+    pub fn show(&mut self, commands: &mut Commands, now: Vec<Stat>, flow: impl Fn(usize) -> Flow) -> Vec<Entity> {
+        self.shown.retain(|(stat, part)| {
+            let stays = now.contains(stat);
+            if !stays {
+                commands.entity(*part).despawn();
+            }
+            stays
+        });
+        let mut new = vec![];
+        for (at, stat) in now.into_iter().enumerate() {
+            if self.shown.iter().any(|(shown, _)| *shown == stat) {
+                continue;
+            }
+            let part = commands.spawn((Node::default(), flow(at), Pickable::IGNORE)).id();
+            number(commands, part, stat.clone());
+            commands.entity(self.row).insert_children(at, &[part]);
+            self.shown.insert(at.min(self.shown.len()), (stat, part));
+            new.push(part);
+        }
+        new
+    }
 }
 
 pub fn stats(app: &App, game: &Game) -> Vec<Stat> {
@@ -432,10 +504,22 @@ pub fn stats(app: &App, game: &Game) -> Vec<Stat> {
         Some(minutes @ 1..60) => Some(stat(minutes, " min", "played")),
         Some(minutes) => Some(stat(minutes / 60, " h", "played")),
     };
-    [played, score, beat].into_iter().flatten().collect()
+    let update = app.update_of(game).map(|update| {
+        let about = match (update.bytes, update.begun) {
+            (Some(_), false) => "update waiting",
+            (Some(_), true) => "left to update",
+            (None, false) => "waiting",
+            (None, true) => "started",
+        };
+        let word = update.bytes.map_or("Update".into(), onlauncher_core::library::suggest::size);
+        Stat { number: None, word, about: about.into() }
+    });
+    // The row has room for three, and this one matters when Play is pressed.
+    let beat = beat.filter(|_| update.is_none());
+    [played, update, score, beat].into_iter().flatten().collect()
 }
 
-pub fn number(commands: &mut Commands, part: Entity, stat: Stat) {
+fn number(commands: &mut Commands, part: Entity, stat: Stat) {
     commands
         .entity(part)
         .insert(Node { column_gap: px(9), align_items: AlignItems::Baseline, ..default() })
@@ -455,4 +539,67 @@ pub fn number(commands: &mut Commands, part: Entity, stat: Stat) {
             }
             row.spawn(label(stat.about, 23.0, 500, theme::SOFT));
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use onlauncher_core::library::Update;
+
+    #[test]
+    fn an_update_takes_the_place_of_the_story() {
+        let mut app = crate::state::yours_tests::page(onlauncher_core::achievements::Achievements::None, 0);
+        let game = app.game().unwrap().clone();
+        let said = |app: &App| {
+            stats(app, &game).into_iter().map(|stat| format!("{} {}", stat.about, stat.word)).collect::<Vec<_>>()
+        };
+        let before = said(&app);
+        let mut world = World::new();
+        let row = world.spawn(Node::default()).id();
+        let mut facts = Facts::new(row);
+        let mut on_screen = |app: &App| {
+            facts.show(&mut world.commands(), stats(app, &game), |_| Flow::arrive(0, Vec2::ZERO));
+            world.flush();
+            world.get::<Children>(row).map_or(0, |children| children.len())
+        };
+        let usual = on_screen(&app);
+        for (bytes, begun, words) in [
+            (Some(1_200_000_000), false, "update waiting 1.2 GB"),
+            (Some(400_000_000), true, "left to update 400 MB"),
+            (None, false, "waiting Update"),
+        ] {
+            app.updates.waiting.insert(game.id.clone(), Update { bytes, begun });
+            assert!(said(&app).iter().any(|stat| stat == words), "{:?}", said(&app));
+            assert_eq!(on_screen(&app), said(&app).len());
+        }
+        app.updates.waiting.clear();
+        assert_eq!(said(&app), before);
+        assert_eq!(on_screen(&app), usual, "an update that is done leaves nothing behind");
+    }
+
+    #[test]
+    fn facts_are_replaced_when_they_change() {
+        let word = |word: &str, about: &str| Stat { number: None, word: word.into(), about: about.into() };
+        let hours = |hours| Stat { number: Some((hours, " h")), word: String::new(), about: "played".into() };
+        let mut world = World::new();
+        let row = world.spawn(Node::default()).id();
+        let mut facts = Facts::new(row);
+        let mut show = |now: &[Stat]| {
+            let new = facts.show(&mut world.commands(), now.to_vec(), |_| Flow::arrive(0, Vec2::ZERO)).len();
+            world.flush();
+            let parts: Vec<Entity> = world.get::<Children>(row).map(|children| children.to_vec()).unwrap_or_default();
+            assert_eq!(parts, facts.shown.iter().map(|(_, part)| *part).collect::<Vec<_>>());
+            assert_eq!(facts.shown.iter().map(|(stat, _)| stat.clone()).collect::<Vec<_>>(), now);
+            (new, parts)
+        };
+        let (score, friend) = (word("90", "Metacritic"), word("Anna", "is playing"));
+        let (new, before) = show(&[word("Not played", "yet"), score.clone()]);
+        assert_eq!(new, 2);
+        // The number comes in the place of the words, and the score does not move.
+        let (new, after) = show(&[hours(1), score.clone(), friend]);
+        assert_eq!((new, after[1]), (2, before[1]));
+        assert_eq!(show(&[hours(2), score.clone()]).0, 1);
+        assert_eq!(show(&[hours(2), score]).0, 0);
+        assert_eq!(show(&[]).0, 0);
+    }
 }

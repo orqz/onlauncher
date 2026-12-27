@@ -85,6 +85,9 @@ pub struct Memory {
     selected: usize,
     /// How the first cards come in, until all of them are there.
     entry: Option<Entry>,
+    /// How far the whole row has gone down, from 0 to 1, to make room for covers.
+    gone: Spring,
+    leaving: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -133,6 +136,30 @@ pub fn update(
 
     // Covers take its place.
     let away = app.market.covers();
+    if away != memory.leaving && memory.parts.is_some() {
+        memory.leaving = away;
+        // What falls is no longer the list that a click would count in.
+        for card in &memory.cards {
+            match away {
+                true => _ = commands.entity(card.top).insert(Pickable::IGNORE),
+                false => _ = commands.entity(card.top).remove::<Pickable>(),
+            }
+        }
+    }
+    memory.gone.follow(away as u8 as f32, still.feel(if away { Feel::from(16.0) } else { Feel::from(12.0) }), dt);
+    if let Some(parts) = memory.parts.as_ref().filter(|_| away || memory.gone.at != 0.0) {
+        let down = Vec2::new(0.0, snap(AWAY * memory.gone.at.max(0.0), layout.unit));
+        for part in [parts.glass, parts.light, parts.top] {
+            put(&mut commands, &mut poses, part, Pose { at: down, ..default() });
+        }
+        if away && memory.gone.at < 0.98 {
+            if let Ok(old) = poses.get(parts.plate) {
+                let at = Vec2::new(old.at.x, down.y);
+                put(&mut commands, &mut poses, parts.plate, Pose { at, ..default() });
+            }
+            return;
+        }
+    }
     let count = if away { 0 } else { app.sale().len() };
     if count == 0 {
         for card in memory.cards.drain(..) {
@@ -162,6 +189,9 @@ pub fn update(
     }
 
     let fresh = memory.parts.is_none();
+    if fresh {
+        (memory.gone, memory.leaving) = (Spring::rest(0.0), false);
+    }
     // Cards take over from the stand-ins where they are.
     let in_place = resized || !memory.blanks.is_empty();
     if fresh {
@@ -281,7 +311,12 @@ pub fn update(
     // Wider at speed, the way it goes.
     let along = (speed.abs() / 14_000.0).min(0.09);
     let shape = Vec2::new(1.0 + along, 1.0 - along * 0.35) * give;
-    put(&mut commands, &mut poses, parts.plate, Pose { at: Vec2::new(x, plate_rise), scale: shape, ..default() });
+    put(
+        &mut commands,
+        &mut poses,
+        parts.plate,
+        Pose { at: Vec2::new(x, plate_rise + AWAY * memory.gone.at.max(0.0)), scale: shape, ..default() },
+    );
     show(&mut commands, &mut fades, parts.plate, memory.here.at);
     layout.middle = Vec2::new(LEFT + x + CARD.x / 2.0, top + (CARD.y - GROW) / 2.0);
 }

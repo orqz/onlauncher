@@ -4,7 +4,7 @@ use crate::{
     backdrop::INSET,
     input::Click,
     motion::{Feel, Spring, Still, snap, stretch},
-    parts::{self, Covered, Flow, Icon, Inside, Paint, Pose, Press, at, dark_pill, icon, label, plate},
+    parts::{self, Covered, Fade, Flow, Icon, Inside, Paint, Pose, Press, at, dark_pill, icon, label, plate},
     state::{
         Action, App,
         market::{self, Kind, Part},
@@ -19,6 +19,8 @@ const BAR: f32 = 76.0;
 const PADDING: f32 = 6.0;
 const HEIGHT: f32 = BAR - 2.0 * PADDING;
 const GAP: f32 = 16.0;
+/// Over this width words fade out at an end of the pill behind which there are more.
+const FADE: f32 = 90.0;
 /// Width of the profile, which stands at the right end.
 const PROFILE: f32 = 356.0;
 /// Below this width the two buttons are only icons.
@@ -39,6 +41,8 @@ struct Parts {
     pill: Entity,
     /// Everything in the pill, which moves when it is wider than there is room.
     inner: Entity,
+    /// Cover the ends where there is more.
+    ends: [Entity; 2],
     plate: Entity,
     items: Vec<Entity>,
     buttons: [Entity; 2],
@@ -70,6 +74,8 @@ pub fn update(
     mut nodes: Query<&mut Node>,
     mut poses: Query<&mut Pose>,
     mut paints: Query<&mut Paint>,
+    fades: Query<&Fade>,
+    mut ends: Query<&mut BackgroundGradient>,
     mut commands: Commands,
     mut memory: Local<Memory>,
 ) {
@@ -165,6 +171,17 @@ pub fn update(
     {
         plate.width = px(memory.width.at);
     }
+    let seen = fades.get(parts.root).map_or(1.0, |fade| fade.0);
+    let beyond = [memory.scroll.at, x - room - memory.scroll.at];
+    for (side, (end, beyond)) in parts.ends.into_iter().zip(beyond).enumerate() {
+        let Ok(mut gradient) = ends.get_mut(end) else { continue };
+        let dark = |part: f32| ColorStop::auto(theme::PILL.with_alpha(part * seen * (beyond / FADE).clamp(0.0, 1.0)));
+        let stops = vec![dark(0.0), dark(0.75), dark(1.0)];
+        let wanted = if side == 0 { LinearGradient::to_left(stops) } else { LinearGradient::to_right(stops) }.into();
+        if *gradient != wanted {
+            *gradient = wanted;
+        }
+    }
     let shape = stretch(memory.x.speed()).yx() * (0.95 + 0.05 * memory.focus.at) * memory.open.at;
     home::put(&mut commands, &mut poses, parts.plate, Vec2::new(memory.x.at, 0.0), shape);
     home::put(&mut commands, &mut poses, parts.inner, Vec2::new(-memory.scroll.at, 0.0), Vec2::ONE);
@@ -214,6 +231,22 @@ fn spawn(commands: &mut Commands, root: Entity, shown: &Shown) -> Parts {
     let dark = commands.spawn((dark, Covered(plate), Pickable::IGNORE, ChildOf(inner))).id();
     layer(commands, dark, true);
 
+    let round = px(HEIGHT / 2.0);
+    let ends =
+        [(Val::Px(0.0), Val::Auto, BorderRadius::left(round)), (Val::Auto, Val::Px(0.0), BorderRadius::right(round))]
+            .map(|(left, right, border_radius)| {
+                let node = Node {
+                    position_type: PositionType::Absolute,
+                    left,
+                    right,
+                    border_radius,
+                    top: px(0),
+                    width: px(FADE),
+                    height: px(HEIGHT),
+                    ..default()
+                };
+                commands.spawn((node, BackgroundGradient::default(), Pickable::IGNORE, ChildOf(clip))).id()
+            });
     let term = shown.search.as_deref().map(|term| {
         let short: String = term.chars().take(18).collect();
         crate::words::name(&if short.len() < term.len() { format!("{}…", short.trim_end()) } else { short })
@@ -266,5 +299,5 @@ fn spawn(commands: &mut Commands, root: Entity, shown: &Shown) -> Parts {
             small,
         ),
     };
-    Parts { root, pill, inner, plate, items, buttons: [search, filter] }
+    Parts { root, pill, inner, ends, plate, items, buttons: [search, filter] }
 }

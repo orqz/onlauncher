@@ -217,7 +217,7 @@ fn spawn(commands: &mut Commands, viewer: Entity, motion: &Motion, first: Option
     };
     let card = commands.spawn((node(), BackgroundColor(Color::NONE), Paint(EMPTY), Fade(1.0), rest())).id();
     let (pose, layout, _, parent) = rest();
-    let poster = picture(first, pixels(motion.room.small(0), motion.unit), Fit::Cover(SHAPE), node());
+    let poster = picture(first, (super::place::SMALL.x * motion.unit).ceil() as u32, Fit::Cover(SHAPE), node());
     let poster = commands.spawn((poster, pose, layout, Fade(1.0), parent)).id();
     let screen = ImageNode { image_mode: NodeImageMode::Stretch, color: Color::NONE, ..default() };
     let screen = commands.spawn((screen, node(), Paint(Color::WHITE), Fade(0.0), rest())).id();

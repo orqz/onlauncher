@@ -3,7 +3,7 @@
 use crate::{
     data_dir,
     meta::write_atomic,
-    play::hyprland::{Hyprland, Window},
+    play::hyprland::{Hyprland, Screen, Window},
 };
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
@@ -21,8 +21,8 @@ struct Trip {
     game: Option<Window>,
     /// It filled the screen in front of the other window.
     lifted: Option<Window>,
-    /// The special workspaces that were open.
-    specials: Vec<String>,
+    /// What every monitor showed.
+    screens: Vec<Screen>,
 }
 
 impl Visit {
@@ -37,25 +37,27 @@ impl Visit {
 
 #[cfg(target_os = "linux")]
 impl Visit {
-    /// Brings Discord forward. It has to be open already.
-    pub fn discord() -> Result<Self, String> {
+    /// Brings Discord forward. It has to be open already. `programs` are those of the game, to find the way back.
+    pub fn discord(programs: &[u32]) -> Result<Self, String> {
         let gone = "Discord is not open.";
         let desktop = Hyprland::find().ok_or(gone)?;
         let windows = desktop.known_windows();
         let discord =
             windows.iter().filter(|window| is_discord(window)).min_by_key(|window| window.rank).ok_or(gone)?;
         let other = |window: &&Window| window.address != discord.address;
-        let game = windows.iter().filter(other).find(|window| window.rank == 0).cloned();
+        let theirs = |window: &&Window| programs.iter().any(|program| u64::from(*program) == window.pid);
+        let game = windows.iter().filter(theirs).min_by_key(|window| (window.fullscreen == 0, window.rank));
+        let game = game.or_else(|| windows.iter().filter(other).find(|window| window.rank == 0)).cloned();
         let covers = |window: &&Window| window.fullscreen > 0 && window.workspace == discord.workspace;
         let lifted = windows.iter().filter(other).find(covers).cloned();
-        let specials = desktop.open_specials();
+        let screens = desktop.screens();
         if let Some(lifted) = &lifted {
             // Written first, so that nothing is lost when onlauncher ends before the way back.
             remember(&desktop, lifted);
             desktop.set_fullscreen(&lifted.address, 0);
         }
         desktop.focus(&discord.address);
-        let visit = Self { trip: Some(Trip { game, lifted, specials }) };
+        let visit = Self { trip: Some(Trip { game, lifted, screens }) };
         // Whatever is typed must not end up in the game.
         let there = |window: &Window| window.rank == 0 && window.address == discord.address;
         if !desktop.known_windows().iter().any(there) {
@@ -68,8 +70,14 @@ impl Visit {
     /// Back to where the user was.
     pub fn back(self) {
         let (Some(trip), Some(desktop)) = (self.trip, Hyprland::find()) else { return };
-        for special in desktop.open_specials().iter().filter(|name| !trip.specials.contains(name)) {
-            desktop.toggle_special(special);
+        for now in desktop.screens() {
+            let Some(before) = trip.screens.iter().find(|before| before.name == now.name) else { continue };
+            if let Some(special) = now.special.as_ref().filter(|_| before.special != now.special) {
+                desktop.toggle_special(special);
+            }
+            if before.workspace != now.workspace {
+                desktop.show_workspace(before);
+            }
         }
         if let Some(lifted) = &trip.lifted {
             fill_again(&desktop, lifted);

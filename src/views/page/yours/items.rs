@@ -1,5 +1,6 @@
 //! What belongs on the third part right now, and where. Nothing is drawn here.
 use super::{super::words::shorten, place::Plan, words};
+use crate::words::name;
 use crate::{
     parts::Icon,
     state::{App, Spot},
@@ -73,8 +74,8 @@ const DAY: f32 = 150.0;
 /// What a caption says about an achievement.
 pub fn caption(app: &App, at: usize) -> (String, String) {
     let Some(one) = app.achieved().get(at) else { return (String::new(), String::new()) };
-    let about = if one.hidden && !one.unlocked { "Hidden".into() } else { one.description.clone() };
-    (one.name.clone(), about)
+    let about = if one.hidden && !one.unlocked { "Hidden".into() } else { name(&one.description) };
+    (name(&one.name), about)
 }
 
 /// The words in the place of the note.
@@ -85,7 +86,7 @@ pub fn note(app: &App, room: f32, size: f32) -> String {
     }
     // A note from elsewhere may be longer than two lines.
     let most = (2.0 * room / (size * 0.54)) as usize;
-    format!("“{}”", shorten(&words, most.saturating_sub(4)))
+    name(&format!("“{}”", shorten(&words, most.saturating_sub(4))))
 }
 
 /// In the order in which they are made, so what is seen first comes first.
@@ -147,7 +148,7 @@ fn achievements(app: &App, game: &Game, plan: &Plan, today: Date, items: &mut Ve
             for (at, tag, spot, right) in cards {
                 let Some(at) = at else { continue };
                 let words = if right { rare(at) } else { date(at) };
-                let card = Item::Card { at, tag, name: all[at].name.clone(), words, tight: plan.tight };
+                let card = Item::Card { at, tag, name: name(&all[at].name), words, tight: plan.tight };
                 put(items, 1, card, plan.card(right, icons), Some(spot));
             }
             for (order, &at) in summary.icons.iter().enumerate() {

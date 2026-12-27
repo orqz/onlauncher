@@ -12,7 +12,7 @@ use crate::{
     parts::{Covered, Fade, Fit, Icon, Line, Paint, Picture, Pose, Press, at, icon, label, picture, plate, tag},
     state::{Action, App, Tab},
     theme,
-    views::{Screen, Slide, home},
+    views::{Portal, Screen, Slide, home, portal::Slot},
 };
 use bevy::{prelude::*, text::LineHeight};
 use onlauncher_core::Game;
@@ -104,7 +104,7 @@ pub fn update(
     screens: Query<(Entity, &Screen, &Slide)>,
     sizes: Query<&ComputedNode>,
     mut app: ResMut<App>,
-    mut flight: ResMut<Flight>,
+    (mut flight, mut portal): (ResMut<Flight>, ResMut<Portal>),
     mut stage: ResMut<Stage>,
     mut bottom: ResMut<Bottom>,
     mut poses: Query<&mut Pose>,
@@ -334,6 +334,13 @@ pub fn update(
         }
     }
 
+    let chosen = IVec2::new(layout.column(selected) as i32, layout.row(selected) as i32);
+    if app.tab == Tab::Search
+        && let Some(game) = app.grid.shown.get(selected).map(|&at| &app.games[at])
+    {
+        let place = Rect::from_center_size(target(selected), layout.card);
+        portal.starts_at(Slot { place, radius: RADIUS, cover: app.cover(game).map(|path| (path, layout.pixels())) });
+    }
     flight.carried.clear();
     let settled = 1.0 - (Vec2::new(memory.way[0].at, memory.way[1].at).length() / 80.0).min(1.0);
     let glide = still.feel(if landing { Feel::from(15.0) } else { Feel::NORMAL });
@@ -378,7 +385,10 @@ pub fn update(
         }
 
         let corner = card.drawn.center() - layout.card / 2.0 - INSET;
-        home::put(&mut commands, &mut poses, card.root, corner, size);
+        // A game that opens makes room for itself.
+        let side = IVec2::new(layout.column(index) as i32, layout.row(index) as i32) - chosen;
+        let aside = portal.push(Screen::Search, side);
+        home::put(&mut commands, &mut poses, card.root, corner + aside, size);
         // Covers go before they get below the filters.
         let hidden = match card.leaving || home.is_some() {
             true => 0.0,
@@ -452,6 +462,7 @@ pub fn update(
     fade(&mut commands, &mut fades, plate, shown);
     bottom.0 = layout.top + rows as f32 * layout.pitch.y - GAP - view + push;
     if open {
+        stage.card = (base * scale / 2.0).extend(32.0);
         stage.origin = middle;
     }
 }

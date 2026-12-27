@@ -1,10 +1,9 @@
 //! Measures how long a game is played, and writes it down while it runs.
 use super::{Part, PlaySession, append, now, read_playing};
-use crate::model::{Game, data_dir, saved, write_private};
+use crate::model::{Game, data_dir, saved};
 use crate::play::{Stage, TOO_SHORT};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -158,19 +157,7 @@ struct State {
 impl Journal {
     /// Sessions that a crash cut short are found here and go to the history with the next write.
     fn open(dir: PathBuf) -> Self {
-        let path = dir.join(super::PLAYING);
-        let over = match fs::read(&path) {
-            Ok(bytes) => read_playing(&bytes).unwrap_or_else(|| {
-                let _ = fs::copy(&path, saved::spare(&path, Some(&bytes)));
-                vec![]
-            }),
-            Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    let _ = fs::rename(&path, saved::spare(&path, None));
-                }
-                vec![]
-            }
-        };
+        let over = read_playing(&dir);
         Self { dir, state: Mutex::new(State { over, ..State::default() }) }
     }
 
@@ -210,10 +197,9 @@ impl Journal {
         let path = self.dir.join(super::PLAYING);
         let unfinished: Vec<_> = state.live.values().flatten().chain(&state.over).collect();
         if unfinished.is_empty() {
-            let _ = fs::remove_file(path);
-        } else if let Ok(bytes) = serde_json::to_vec(&unfinished) {
-            let new = path.with_extension("json.tmp");
-            let _ = write_private(&new, &bytes).and_then(|()| saved::replace(&path, &new));
+            saved::remove(&path);
+        } else if let Ok(list) = unfinished.into_iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>() {
+            let _ = saved::save(&path, &list);
         }
     }
 }
@@ -366,5 +352,19 @@ mod tests {
         play(&mut Recorder::new(journal, &game("a")).unwrap(), 0, 30);
         assert_eq!(fs::read(dir.0.join("playing.broken-1.json")).unwrap(), b"[{\"id\":");
         assert_eq!(History::load_from(&dir.0).sessions("a").len(), 1);
+    }
+
+    #[test]
+    fn a_crash_and_damage_cost_no_more_than_a_minute() {
+        let dir = TempDir::new("record-both");
+        let journal = Journal::open(dir.0.clone());
+        let session =
+            |seconds| PlaySession { id: "a".into(), title: "A".into(), parts: vec![Part { start: NOON, seconds }] };
+        journal.keep(session(600));
+        journal.keep(session(660));
+        fs::write(dir.0.join(PLAYING), "[{\"id\":").unwrap();
+        // The next start.
+        assert_eq!(Journal::open(dir.0.clone()).state().over, [session(600)]);
+        assert_eq!(History::load_from(&dir.0).seconds("a"), 600);
     }
 }

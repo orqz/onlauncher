@@ -23,6 +23,7 @@
 //! Amounts in different currencies are never compared: [`Money`] has no order between them.
 use super::*;
 use crate::history::{Date, now};
+use crate::model::saved;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -42,13 +43,14 @@ mod wish;
 pub use find::{Found, Prices, feed, pictures, places, prices_of, search};
 pub use free::{Gift, gifts, weekends};
 pub use itad::{Bundle, Tier, check as check_itad, ready as itad_ready};
-pub use judge::{Advice, Known, Lowest, Mark, Set, Verdict, hours_per_unit, mark, sets};
+pub use judge::{Advice, Known, Lowest, Mark, Set, Verdict, hours_per_unit, mark, sets_with};
 pub use keys::{KEY_SITES_NOTE, KeySites, Link, bundle_pages, check as check_gg_deals, ready as key_sites_ready};
 pub use pick::{Context, Filter, GENRES, Mine, Order, Row, Taste, arrange, more_for, rows, surprise, taste};
 pub use rates::{Rates, rates};
 pub use sales::{Sale, next_sale, running};
 pub use seen::{History, Point, histories};
 pub use steam::{Answer, Choice, Item, Price, ask};
+pub(super) use steam::{currency, parse_price};
 pub use watch::{Notice, check};
 pub use wish::{Standing, Totals, Wish, Wishes, from_steam};
 
@@ -255,18 +257,8 @@ pub fn age(seen: u64, now: u64) -> String {
     }
 }
 
-/// Reads a file of the user's. One that cannot be understood is kept under another name.
-fn read_own<T: Default + serde::de::DeserializeOwned>(path: &Path) -> T {
-    let Ok(bytes) = fs::read(path) else { return T::default() };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        let _ = fs::rename(path, crate::model::saved::spare(path, Some(&bytes)));
-        T::default()
-    })
-}
-
-fn write_own(path: &Path, value: &impl Serialize) -> Result<(), String> {
-    let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
-    write_atomic(path, &bytes).map_err(|_| "This could not be saved. Is the disk full?".into())
+fn write_own<T: Default + Serialize + serde::de::DeserializeOwned>(path: &Path, value: &T) -> Result<(), String> {
+    saved::save(path, value).map_err(|_| "This could not be saved. Is the disk full?".into())
 }
 
 #[cfg(test)]
@@ -337,8 +329,23 @@ mod tests {
     fn a_broken_file_is_kept() {
         let dir = crate::emulators::host::TempDir::new("deals-own");
         let path = dir.file("wishes.json", b"{ nonsense");
-        assert_eq!(read_own::<Wishes>(&path).list.len(), 0);
+        assert_eq!(saved::load::<Wishes>(&path, None).list.len(), 0);
         assert_eq!(fs::read(dir.0.join("wishes.broken-1.json")).unwrap(), b"{ nonsense");
+    }
+
+    #[test]
+    fn a_broken_wishlist_goes_back_one_change() {
+        let dir = crate::emulators::host::TempDir::new("deals-back");
+        let path = dir.0.join("wishes.json");
+        let mut wishes = Wishes::default();
+        for title in ["Quail Quest", "Cake"] {
+            wishes.add(title, None);
+            write_own(&path, &wishes).unwrap();
+        }
+        assert_eq!(saved::load::<Wishes>(&path, None), wishes);
+        fs::write(&path, "{ nonsense").unwrap();
+        let back: Wishes = saved::load(&path, None);
+        assert_eq!(back.list.iter().map(|wish| &*wish.title).collect::<Vec<_>>(), ["Quail Quest"]);
     }
 
     /// Prints what real answers turn into. Its cache is in the temporary folder, like in every test.
@@ -370,7 +377,7 @@ mod tests {
                 prices.choices.iter().map(|c| &c.title).collect::<Vec<_>>()
             );
             let item = ask(&[id], "PT", HOUR).items.remove(&id).unwrap();
-            for set in sets(&item, &BTreeSet::new(), "PT").unwrap() {
+            for set in judge::sets(&item, &BTreeSet::new(), "PT").unwrap() {
                 println!("  {} {} {}", set.title, set.price, set.words());
             }
         }

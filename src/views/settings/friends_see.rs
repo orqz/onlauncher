@@ -107,7 +107,7 @@ fn looks(app: &App, sight: &Sight) -> Option<Looks> {
     let game = app.games.iter().find(|game| game.id == *id);
     let art =
         game.filter(|_| shown.as_ref().is_some_and(|shown| shown.picture.is_some())).and_then(|game| app.cover(game));
-    Some(Looks { shown, art, caption: format!("While you play {}", short(title, 28)) })
+    Some(Looks { shown, art, caption: format!("While you play {}", crate::words::name(&short(title, 28))) })
 }
 
 fn art_size(width: f32) -> f32 {
@@ -176,7 +176,7 @@ fn profile(card: &mut ChildSpawnerCommands, shown: &Shown, art: Option<PathBuf>,
     // Wide letters take about 17 units at this size, and there is place for two lines.
     let title = short(&shown.title, (room / 17.0 * 1.8) as usize);
     card.spawn((column(at(left, PAD + HEAD, room, size)), Pickable::IGNORE)).with_children(|column| {
-        column.spawn(super::row::lines_of(&title, 28.0, 700, theme::WHITE));
+        column.spawn(super::row::lines_of(&crate::words::name(&title), 28.0, 700, theme::WHITE));
         if let Some(line) = &shown.line {
             column.spawn(label(line.as_str(), 21.0, 500, theme::MUTED));
         }

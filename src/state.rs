@@ -1,9 +1,12 @@
 //! What is on screen and what each button does. No drawing here.
 mod browse;
 pub mod market;
+mod more;
+mod own;
 mod page;
 pub mod prices;
 mod scout;
+mod updates;
 mod watch;
 mod yours;
 
@@ -11,9 +14,11 @@ use crate::{
     choices::{Choices, Removed},
     friends::Panel,
     grid::{self, Grid, Part},
+    options::{self, Options},
     owned::Stores,
     picker::Picker,
     quick::{self, Quick},
+    review::Review,
     settings::{self, Settings},
     sift,
     sound::Cue,
@@ -27,14 +32,20 @@ use bevy::{
     prelude::*,
 };
 pub use browse::{Browse, Choice, Known};
+#[cfg(test)]
+pub use more::tests as more_tests;
+pub use more::{Found, LINKS, Piece, date, day};
 use onlauncher_core::{
     history::History,
     letters::Layout,
+    library::Refused,
     meta::SharpArt,
     pad::{self, Brand},
     play::Session,
     *,
 };
+#[cfg(test)]
+pub use own::tests as own_tests;
 pub use page::{Below, Button, Page, Strip};
 use std::{
     path::{Path, PathBuf},
@@ -100,6 +111,8 @@ pub enum Action {
     /// A filter or a letter in All games was clicked.
     Filter(usize),
     Key(usize),
+    /// Searches again for something from before.
+    Past(usize),
     /// So was something in the panel with filters, a collection, an entry of the list over everything, or something
     /// in "What should I play?".
     Sift(sift::Spot),
@@ -121,12 +134,18 @@ pub enum Action {
     Prices,
     /// So was something in its third part.
     Yours(Spot),
+    /// Or in its fourth.
+    Piece(Piece),
     /// A button next to the list of folders was clicked.
     Side(usize),
     /// Something in the settings was clicked.
     Set(settings::Spot),
     /// Opens You, or goes back from there.
     You,
+    /// Opens the year in review.
+    Review,
+    /// One of its pages was clicked.
+    Turn(usize),
     /// A day in the chart was clicked.
     Day(usize),
     /// Opens or closes the filters.
@@ -139,6 +158,8 @@ pub enum Action {
     Options,
     /// Opens or closes the quick menu.
     Quick,
+    /// Something in them was clicked.
+    Option(options::Spot),
     /// Something in the quick menu was clicked.
     QuickAt(quick::Spot),
     /// A row of a page like that was clicked.
@@ -266,6 +287,8 @@ pub struct App {
     /// How many of `games` are installed.
     pub installed: usize,
     pub stores: Stores,
+    /// Counts how often the country changed, so that late prices of another one can be told apart.
+    pub countries: u64,
     pub stock: Stock,
     /// What was played through onlauncher, read again with the library.
     pub history: History,
@@ -284,8 +307,17 @@ pub struct App {
     pub can_connect: bool,
     pub friends: Panel,
     pub quick: Quick,
+    /// The game that a shortcut asked for, by id or title.
+    pub wanted: Option<String>,
+    /// Those of the game in focus, while they are open.
+    pub options: Option<Options>,
+    /// Ids of games whose saves are being copied or put back, also after their options were closed.
+    pub saving: Vec<String>,
+    pub updates: updates::Updates,
     /// "What should I play?", over whatever screen it was asked on.
     pub picker: Option<Picker>,
+    /// The year in review, over You.
+    pub review: Option<Review>,
     /// A list over everything else.
     pub choices: Option<Choices>,
     /// Can still be brought back.
@@ -308,6 +340,7 @@ pub struct App {
     pub loading: bool,
     pub scan: Scan,
     pub config: Config,
+    pub saver: crate::saving::Saver,
     pub details: HashMap<String, Option<Result<Details, String>>>,
     /// Sharper pictures than the ones on disk, by game id.
     pub sharp: HashMap<String, SharpArt>,
@@ -379,6 +412,7 @@ impl Default for App {
             games: vec![],
             installed: 0,
             stores: default(),
+            countries: 0,
             stock: default(),
             history: default(),
             grid: default(),
@@ -392,7 +426,12 @@ impl Default for App {
             can_connect: false,
             friends: default(),
             quick: default(),
+            wanted: None,
+            options: None,
+            saving: vec![],
+            updates: default(),
             picker: None,
+            review: None,
             choices: None,
             removed: None,
             writing: None,
@@ -424,6 +463,7 @@ impl Default for App {
             locked: false,
             rows: browse::places(&config),
             config,
+            saver: default(),
             row: 0,
             question: None,
             answer: 0,
@@ -463,6 +503,7 @@ impl App {
     /// The games to choose from on this screen, as indices into `games`, and which one is selected.
     pub fn current(&self) -> (&[usize], usize) {
         match self.tab {
+            _ if self.review.is_some() => self.review.as_ref().map_or((&[], 0), |review| (&review.art, review.at)),
             _ if self.picker.is_some() => (self.picker.as_ref().map_or(&[], |picker| picker.won()), 0),
             // The art behind the collections is that of the selected one.
             Tab::Search if self.grid.in_tiles() => {
@@ -524,7 +565,7 @@ impl App {
     /// How far the backdrop recedes behind the current screen.
     pub fn dim(&self) -> f32 {
         match self.tab {
-            _ if self.picker.is_some() => 0.0,
+            _ if self.picker.is_some() || self.review.is_some() => 0.0,
             // The grid needs a calm background, while a row of games shows their art. The others blur it themselves.
             Tab::Search if !self.page_open && !self.grid.is_row() => 0.7,
             // The art itself is the light here.
@@ -535,7 +576,7 @@ impl App {
 
     /// The game that the left side of the home screen and the page are about.
     pub fn front_game(&self) -> Option<&Game> {
-        if self.page_open { self.game() } else { self.home_game() }
+        if self.page_open || self.options.is_some() { self.game() } else { self.home_game() }
     }
 
     /// Selects any game at home. One that is no pick joins them for now.
@@ -554,7 +595,9 @@ impl App {
     /// A game is in focus, so that buttons can do something with it.
     pub fn on_game(&self) -> bool {
         let here = match self.tab {
-            _ if self.shop.sheet.is_some()
+            _ if self.review.is_some()
+                || self.options.is_some()
+                || self.shop.sheet.is_some()
                 || self.menu
                 || self.launching
                 || self.viewing
@@ -564,7 +607,7 @@ impl App {
                 false
             }
             _ if self.picker.is_some() => true,
-            Tab::Library | Tab::Search | Tab::You if self.page_open => !self.in_part_of_yours(),
+            Tab::Library | Tab::Search | Tab::You if self.page_open => !self.in_part_of_yours() && !self.is_reading(),
             Tab::Library => !self.friends.open && !matches!(self.zone, Zone::All | Zone::Friends | Zone::Profile),
             Tab::Search => self.grid.part == Part::Games,
             Tab::You => self.you.part == you::Part::Games,
@@ -601,7 +644,11 @@ impl App {
 
     /// Going back from here would quit.
     pub fn at_root(&self) -> bool {
-        let over = self.covered() || self.choices.is_some() || self.picker.is_some() || self.shop.sheet.is_some();
+        let over = self.covered()
+            || self.options.is_some()
+            || self.choices.is_some()
+            || self.picker.is_some()
+            || self.shop.sheet.is_some();
         !over
             && self.tab == Tab::Library
             && !self.page_open
@@ -669,10 +716,12 @@ impl App {
         if let Some(words) = self.sorted_by(game) {
             return Some(words);
         }
+        if let Some(words) = self.price_news(game) {
+            return Some(words);
+        }
         let words = self.tags.get(&game.id).copied().or(shelf);
-        let hours = || game.playtime.filter(|time| *time >= 60).map(|time| format!("{} h played", time / 60));
         let console = || (game.source == Source::Emulated).then(|| game.platform.clone());
-        words.map(String::from).or_else(hours).or_else(console)
+        words.map(String::from).or_else(|| hours(game)).or_else(console)
     }
 
     pub fn favourite(&self, game: &Game) -> bool {
@@ -713,8 +762,15 @@ impl App {
         if cfg!(test) {
             return;
         }
-        if let Err(error) = self.config.save() {
-            self.fail(format!("Couldn't save your settings: {error}"));
+        self.saver.save(&self.config);
+    }
+
+    pub fn check_saving(&mut self) {
+        if let Some(error) = self.saver.problem() {
+            match Config::closed() {
+                Some(why) => self.fail(why),
+                None => self.fail(format!("Couldn't save your settings: {error}")),
+            }
         }
     }
 
@@ -723,22 +779,25 @@ impl App {
             Msg::History(history) => {
                 self.receive_history(history);
                 self.page.yours.ask_again();
+                self.page.own.ask_again();
             }
             Msg::Library(games) => {
                 self.needs.clear();
+                self.updates_are_old();
                 self.scan = if self.scan == Scan::Again { Scan::Due } else { Scan::Idle };
                 self.loading = self.scan == Scan::Due;
                 self.fill(Some(games), None);
+                self.keep_options();
             }
             Msg::Found(found, round) => self.learn_found(*found, round),
             Msg::Owned(owned, number) => self.receive_owned(owned, number),
             Msg::Installing(Err(error)) => return self.fail(error),
             Msg::Installing(Ok(())) => return,
             Msg::Details(id, result) => {
-                self.details.insert(id, Some(result));
+                self.keep_button(|app| drop(app.details.insert(id, Some(result))));
             }
             Msg::Offers(id, result) => {
-                self.offers.insert(id, Some(result));
+                self.keep_button(|app| drop(app.offers.insert(id, Some(result))));
             }
             Msg::Beat(id, beat) => {
                 // Its card comes before the offers, and the focus stays on the one it is on.
@@ -749,8 +808,18 @@ impl App {
             Msg::Needs(id, needs) => {
                 self.needs.insert(id, needs);
             }
-            Msg::Achievements(id, answer) => self.page.yours.learn(id, answer),
+            Msg::Achievements(id, answer) => self.learn_achievements(id, answer),
             Msg::Pictures(pictures) => self.page.yours.learn_pictures(pictures),
+            Msg::More(id, found) => self.learn_more(id, found),
+            Msg::Own(id, shots, count) => self.learn_own(id, shots, count),
+            Msg::Updates(waiting) => self.updates.waiting = waiting,
+            Msg::Options(id, news) => self.hear_options(&id, news),
+            Msg::Priced(msg, number) => {
+                if number == self.countries {
+                    self.receive(*msg);
+                }
+                return;
+            }
             Msg::Deals(result) => {
                 self.deals = Some(result);
                 (self.deal, self.deal_button, self.settle) = (0, false, 0.0);
@@ -771,10 +840,18 @@ impl App {
             Msg::Market(news) => return self.hear_market(news),
             Msg::Layout(layout) => self.layout = layout,
             Msg::Crashed => return self.crashed(),
-            Msg::Launched(_, Err(error)) => {
+            Msg::Saved(saved) => return self.hear_saved(saved),
+            Msg::Launched(game, Err(refused)) => {
+                if self.playing.as_ref().is_some_and(|id| *id != game.id) {
+                    // Another game was started since, which matters more.
+                    return;
+                }
                 self.playing = None;
                 self.land();
-                return self.fail(error);
+                return match refused {
+                    Refused::Saves(reason) => self.ask_to_play(game, reason),
+                    Refused::Failed(reason) => self.fail(reason),
+                };
             }
             Msg::Launched(game, Ok(session)) => {
                 self.started = Some((game, session));
@@ -795,15 +872,18 @@ impl App {
         self.offers.values_mut().filter(|o| o.is_none()).for_each(|o| *o = Some(Err(sorry.into())));
         self.deals.get_or_insert_with(|| Err(sorry.into()));
         self.page.yours.give_up();
+        self.page.more.give_up();
         self.fail(sorry);
     }
 
     /// Looks up the selected game once the selection has rested on it.
     pub fn fetch(&mut self, worker: &Worker) {
-        if self.scan == Scan::Due {
+        if self.scan == Scan::Due && self.playing.is_none() {
             self.rescan(worker);
         }
         self.look_around(worker);
+        self.fetch_options(worker);
+        self.look_for_updates(worker);
         self.study(worker);
         if self.settle < 0.25 {
             return;
@@ -819,10 +899,10 @@ impl App {
         }
         if self.page_open && !self.offers.contains_key(&game.id) {
             self.offers.insert(game.id.clone(), None);
-            let (game, config) = (game.clone(), self.config.clone());
+            let (game, config, number) = (game.clone(), self.config.clone(), self.countries);
             worker.run(move || {
                 let offers = meta::offers_in(&game, &meta::price_country(&config));
-                Msg::Offers(game.id, offers)
+                Msg::Priced(Msg::Offers(game.id, offers).into(), number)
             });
         }
         if self.page_open && !self.beat.contains_key(&game.id) {
@@ -843,6 +923,8 @@ impl App {
         }
         if self.page_open {
             self.fetch_yours(&game, worker);
+            self.fetch_more(&game, worker);
+            self.fetch_pictures_of(&game, worker);
         }
     }
 
@@ -864,7 +946,7 @@ impl App {
             if action == Action::Back {
                 self.land();
                 self.cue = Some(Cue::Back);
-                if let Some(title) = self.game().map(|game| game.title.clone()) {
+                if let Some(title) = self.game().map(|game| crate::words::name(&game.title)) {
                     self.hold(format!("Still starting {title}"));
                 }
             }
@@ -899,7 +981,7 @@ impl App {
                 self.friends.open,
                 self.page_open,
                 self.shop.sheet.is_some(),
-                self.viewing || self.trailer.is_some() || self.listing(),
+                self.viewing || self.trailer.is_some() || self.listing() || self.is_reading(),
             ),
             shop: self.shop.sheet.as_ref().map(|s| (s.part, s.button, s.row, s.point, s.wished.is_some())),
             market: self.market.spot(),
@@ -924,7 +1006,8 @@ impl App {
             _ if self.sheet.is_some() => return self.act_sheet(action),
             Action::Help => return self.open_sheet(crate::sheet::Page::Keys),
             Action::Quick => return self.toggle_quick(),
-            _ if self.choices.is_some() => return self.act_choices(action),
+            _ if self.choices.is_some() => return self.act_choices(action, worker),
+            _ if self.review.is_some() && !matches!(action, Action::Open(_)) => return self.act_review(action),
             Action::PutOn if self.on_game() => return self.offer_lists(),
             Action::Picker if self.shop.sheet.is_none() => return self.open_picker(),
             _ if self.picker.is_some()
@@ -939,6 +1022,7 @@ impl App {
             {
                 return self.act_grid(action, worker);
             }
+            Action::TabStep(_) if self.is_reading() || self.options.is_some() => return,
             Action::Open(tab) => return self.open_tab(tab, worker),
             Action::TabStep(_) if self.market_holds_tabs() => {}
             Action::TabStep(step) => {
@@ -950,12 +1034,16 @@ impl App {
                 let next = (at + step).rem_euclid(Tab::ALL.len() as i32) as usize;
                 return self.open_tab(Tab::ALL[next], worker);
             }
-            Action::Menu => {
+            Action::Menu if self.options.is_none() => {
                 self.menu = true;
                 return;
             }
-            Action::You if self.tab != Tab::You || self.page_open => return self.open_you(),
-            Action::Search if self.tab != Tab::Search || self.page_open => self.open_tab(Tab::Search, worker),
+            Action::You if self.tab != Tab::You || self.page_open || self.options.is_some() => return self.open_you(),
+            Action::Search if self.tab != Tab::Search || self.page_open || self.options.is_some() => {
+                self.open_tab(Tab::Search, worker)
+            }
+            _ if self.options.is_some() => return self.act_options(action, worker),
+            Action::Options if options::fits(self.tab) && self.on_game() => return self.open_options(worker),
             _ if self.menu => return self.act_menu(action, worker),
             _ => {}
         }
@@ -988,8 +1076,9 @@ impl App {
             return;
         }
         self.close_friends();
+        self.options = None;
         self.leave_yours();
-        self.picker = None;
+        (self.picker, self.review) = (None, None);
         self.close_prices();
         self.tab = tab;
         self.page_open = false;
@@ -1008,8 +1097,11 @@ impl App {
 
     fn load_deals(&mut self, worker: &Worker) {
         self.deals = None;
-        let config = self.config.clone();
-        worker.run(move || Msg::Deals(meta::deals::feed(&meta::price_country(&config)).map(|(deals, _)| deals)));
+        let (config, number) = (self.config.clone(), self.countries);
+        worker.run(move || {
+            let deals = meta::deals::feed(&meta::price_country(&config)).map(|(deals, _)| deals);
+            Msg::Priced(Msg::Deals(deals).into(), number)
+        });
     }
 
     fn act_library(&mut self, action: Action, worker: &Worker) {
@@ -1107,6 +1199,30 @@ impl App {
         }
     }
 
+    /// Starts what a shortcut asked for, once the games are known.
+    pub fn start_wanted(&mut self, worker: &Worker) {
+        if self.launching {
+            return;
+        }
+        let Some(wanted) = &self.wanted else { return };
+        match library::pick(&self.games, wanted) {
+            Ok(game) => {
+                let id = game.id.clone();
+                let at = self.games.iter().position(|game| game.id == id).unwrap_or(0);
+                self.wanted = None;
+                self.open_tab(Tab::Library, worker);
+                self.bring(at);
+                self.start(worker);
+            }
+            // It may still be found.
+            Err(_) if self.scan != Scan::Idle => {}
+            Err(problem) => {
+                self.wanted = None;
+                self.fail(problem);
+            }
+        }
+    }
+
     pub fn play(&mut self, worker: &Worker) {
         if self.game().cloned().is_some_and(|game| self.keeps_from_playing(&game)) {
             return;
@@ -1117,6 +1233,23 @@ impl App {
         let Some(game) = self.game() else { return };
         // The copy the user wants to play, if several stores have it.
         let game = self.stock.entries.to_start(game, &self.config).clone();
+        self.begin(game, false, worker);
+    }
+
+    /// The saves are being copied or put back, so the game has to wait. Says so.
+    pub fn keeps_saves(&mut self, id: &str) -> bool {
+        let busy = self.playing.as_deref() != Some(id) && self.saving.iter().any(|other| other == id);
+        if busy {
+            self.fail("The saves of this game are being copied. Try again in a moment");
+        }
+        busy
+    }
+
+    /// Every way to start a game ends here. With `anyway` it starts without a copy of its saves.
+    pub fn begin(&mut self, game: Game, anyway: bool, worker: &Worker) {
+        if self.keeps_saves(&game.id) {
+            return;
+        }
         self.launching = true;
         self.toast = None;
         self.cue = Some(Cue::Launch);
@@ -1139,8 +1272,9 @@ impl App {
         let config = self.config.clone();
         worker.run(move || {
             // Only this answer ends the way into a game, so it has to come.
-            let started = catch(|| library::launch(&game, &config));
-            let session = started.unwrap_or_else(|| Err("The game could not be started".into())).map(Box::new);
+            let started = catch(|| library::launch(&game, &config, anyway));
+            let sorry = || Err(Refused::Failed("The game could not be started".into()));
+            let session = started.unwrap_or_else(sorry).map(Box::new);
             Msg::Launched(game, session)
         });
     }
@@ -1233,6 +1367,11 @@ pub fn home() -> PathBuf {
     data_dir().parent().map(PathBuf::from).unwrap_or_default()
 }
 
+/// "12 h played", from one hour on.
+pub fn hours(game: &Game) -> Option<String> {
+    game.playtime.filter(|time| *time >= 60).map(|time| format!("{} h played", time / 60))
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -1259,6 +1398,57 @@ pub mod tests {
         assert!(!app.quit);
         go(&mut app, &worker, &[Action::Back]);
         assert!(app.quit);
+    }
+
+    #[test]
+    fn a_failed_copy_of_the_saves_asks_before_the_game_starts() {
+        let worker = Worker::default();
+        let refuse = |app: &mut App| {
+            (app.playing, app.launching) = (Some("a".into()), true);
+            app.receive(Msg::Launched(game("a", 0, 0), Err(Refused::Saves("Cake cannot be read.".into()))));
+            assert!(app.playing.is_none() && !app.launching && app.choices.is_some());
+        };
+        let mut app = App { config: default(), ..default() };
+        app.receive(Msg::Library(vec![game("a", 0, 0)]));
+        refuse(&mut app);
+        app.act(Action::Back, &worker);
+        assert!(app.choices.is_none() && app.playing.is_none());
+        refuse(&mut app);
+        // One press is enough.
+        app.act(Action::Accept, &worker);
+        assert!(app.choices.is_none() && app.launching);
+        assert_eq!(app.playing.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_game_waits_for_its_saves_however_it_is_started() {
+        let worker = Worker::default();
+        let mut app = App { config: default(), ..default() };
+        app.receive(Msg::Library(vec![game("a", 0, 0), game("b", 0, 0)]));
+        let at = app.games.iter().position(|game| game.id == "a").unwrap();
+        app.bring(at);
+        app.saving = vec!["a".into()];
+        let waits = |app: &mut App| {
+            assert!(!app.launching && app.playing.is_none());
+            assert!(app.toast.take().is_some_and(|(words, _)| words.contains("being copied")));
+        };
+        app.act(Action::Play, &worker);
+        waits(&mut app);
+        app.open_page();
+        app.act(Action::Accept, &worker);
+        waits(&mut app);
+        assert!(app.page_open);
+        // A shortcut, `--play` and another onlauncher all come this way.
+        app.wanted = Some("a".into());
+        app.scan = Scan::Idle;
+        app.start_wanted(&worker);
+        waits(&mut app);
+        app.begin(game("a", 0, 0), true, &worker);
+        waits(&mut app);
+        // The other one does not have to wait.
+        app.wanted = Some("b".into());
+        app.start_wanted(&worker);
+        assert_eq!((app.launching, app.playing.as_deref()), (true, Some("b")));
     }
 
     #[test]
@@ -1340,6 +1530,17 @@ pub mod tests {
         assert_eq!((app.shown[0], app.tag(&app.games[1]).as_deref()), (1, Some("Last played")));
         app.tags.clear();
         assert_eq!(app.tag(&app.games[1]).as_deref(), Some("12 h played"));
+    }
+
+    #[test]
+    fn a_shortcut_waits_until_its_game_is_known() {
+        let mut app = App { config: default(), scan: Scan::Running, wanted: Some("cake".into()), ..default() };
+        let worker = Worker::default();
+        app.start_wanted(&worker);
+        assert!(app.wanted.is_some() && app.toast.is_none());
+        app.scan = Scan::Idle;
+        app.start_wanted(&worker);
+        assert!(app.wanted.is_none() && app.toast.is_some() && app.playing.is_none());
     }
 
     #[test]
@@ -1461,7 +1662,7 @@ pub mod tests {
             ],
         );
         app.launching = true;
-        app.receive(Msg::Launched(game("0", 0, 0), Err("no".into())));
+        app.receive(Msg::Launched(game("0", 0, 0), Err(Refused::Failed("no".into()))));
         assert_eq!(app.cue.take(), Some(Cue::Error));
         assert!(!app.launching);
 

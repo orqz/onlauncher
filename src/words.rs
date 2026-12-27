@@ -11,14 +11,19 @@ use std::{
     },
 };
 
-const FILES: [&str; 3] = [
+const FILES: [&str; 4] = [
     include_str!("../assets/words/texts.txt"),
     include_str!("../assets/words/problems.txt"),
     include_str!("../assets/words/countries.txt"),
+    include_str!("../assets/words/steam.txt"),
 ];
 
-/// Descriptions of games are longer, and nobody translated those.
+/// In bytes. Descriptions of games are longer, and nobody translated those.
 const LONGEST: usize = 420;
+/// The same for lists, such as the languages of a game.
+const LONGEST_LIST: usize = 2000;
+/// So many places are tried for one text. What needs more is no text of this app and stays as it is.
+const MOST_TRIES: u32 = 500;
 
 /// Around names that belong to a game or a person. They are never translated and never seen.
 const OPEN: char = '\u{2068}';
@@ -43,6 +48,12 @@ pub fn say(words: &str) -> String {
         0 => bare(words),
         at => again(words, at),
     }
+}
+
+/// The same in the language of a column, as tests share the chosen one.
+#[cfg(test)]
+pub fn say_in(words: &str, at: usize) -> String {
+    if at == 0 { bare(words) } else { TABLE.say(words, at) }
 }
 
 fn again(words: &str, at: usize) -> String {
@@ -101,6 +112,8 @@ struct Table {
     whole: HashMap<String, Vec<String>>,
     /// Those with holes, the longest first because they say the most.
     lines: Vec<Line>,
+    /// For every first byte of a text, the lines that can begin with it.
+    begin: Vec<Vec<usize>>,
 }
 
 fn holes(text: &str) -> (Vec<String>, Vec<Hole>) {
@@ -138,57 +151,123 @@ impl Table {
             }
         }
         lines.sort_by_key(|line| std::cmp::Reverse(line.around.iter().map(String::len).sum::<usize>()));
-        Self { whole, lines }
+        let begins = |byte: u8| {
+            let like = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line): &(usize, &Line)| line.around[0].bytes().next().is_none_or(|first| first == byte));
+            like.map(|(at, _)| at).collect()
+        };
+        let begin = (0..=u8::MAX).map(begins).collect();
+        Self { whole, lines, begin }
     }
 
     fn say(&self, words: &str, at: usize) -> String {
-        self.known(words, at).unwrap_or_else(|| bare(words))
+        Search { table: self, at, tries: MOST_TRIES, seen: HashMap::new() }.known(words).unwrap_or_else(|| bare(words))
     }
 
-    /// None when nothing in the table is like it.
-    fn known(&self, words: &str, at: usize) -> Option<String> {
-        if words.is_empty() || words.len() > LONGEST || is_name(words) && !words[OPEN.len_utf8()..].contains(OPEN) {
+    /// The lines that can begin with these words, the longest first.
+    fn like(&self, words: &str) -> impl Iterator<Item = &Line> {
+        let begun = words.bytes().next().and_then(|first| self.begin.get(usize::from(first)));
+        begun.into_iter().flatten().filter_map(|&at| self.lines.get(at))
+    }
+
+    /// "English, French, Klingon", where most of the parts are known.
+    fn list(&self, words: &str, at: usize) -> Option<String> {
+        if words.len() > LONGEST_LIST {
             return None;
         }
-        self.line(words, at).or_else(|| number(words, at)).or_else(|| {
-            // Several sentences or facts that were put together.
+        let parts: Vec<&str> = words.split(", ").collect();
+        let known = parts.iter().filter(|part| self.whole.contains_key(**part)).count();
+        if parts.len() < 3 || known * 2 <= parts.len() || parts[0].contains(": ") {
+            return None;
+        }
+        let said = parts
+            .iter()
+            .map(|part| self.whole.get(*part).and_then(|texts| texts.get(at)).cloned().unwrap_or_else(|| bare(part)));
+        Some(said.collect::<Vec<_>>().join(", "))
+    }
+}
+
+/// Looks up one text. It remembers every piece of it and gives up after so many tries, so no text takes long.
+struct Search<'a> {
+    table: &'a Table,
+    at: usize,
+    tries: u32,
+    /// Pieces that were looked up already: where they are, how long they are, and what they became.
+    seen: HashMap<(usize, usize), Option<String>>,
+}
+
+impl Search<'_> {
+    /// None when nothing in the table is like it.
+    fn known(&mut self, words: &str) -> Option<String> {
+        if words.is_empty() || is_name(words) && !words[OPEN.len_utf8()..].contains(OPEN) {
+            return None;
+        }
+        let place = (words.as_ptr() as usize, words.len());
+        if let Some(said) = self.seen.get(&place) {
+            return said.clone();
+        }
+        let said = self.list(words).or_else(|| if words.len() > LONGEST { None } else { self.piece(words) });
+        self.seen.insert(place, said.clone());
+        said
+    }
+
+    fn list(&mut self, words: &str) -> Option<String> {
+        // Longer ones take longer.
+        self.may_try(1 + words.len() as u32 / 32).then(|| self.table.list(words, self.at))?
+    }
+
+    fn piece(&mut self, words: &str) -> Option<String> {
+        self.line(words).or_else(|| number(words, self.at)).or_else(|| {
+            // Several sentences or facts that were put together. The end belongs to the first one.
             for (between, end) in [("  ·  ", ""), (" › ", ""), (". ", "."), (", ", "")] {
-                let Some((first, rest)) = words.split_once(between) else { continue };
-                let first = format!("{first}{end}");
-                let pieces = (self.known(&first, at), self.known(rest, at));
+                let Some(first) = words.find(between).map(|at| at + end.len()) else { continue };
+                let (gap, end) = (&between[end.len()..], first + between.len() - end.len());
+                let (first, rest) = (&words[..first], &words[end..]);
+                let pieces = (self.known(first), self.known(rest));
                 // With a comma it may as well be a name or a title.
                 if pieces.0.is_some() && pieces.1.is_some() || between != ", " && pieces != (None, None) {
-                    let gap = &between[end.len()..];
                     return Some(format!(
                         "{}{gap}{}",
-                        pieces.0.unwrap_or_else(|| bare(&first)),
+                        pieces.0.unwrap_or_else(|| bare(first)),
                         pieces.1.unwrap_or_else(|| bare(rest))
                     ));
                 }
             }
-            let sentence = self.line(words.strip_suffix('.')?, at)?;
+            let sentence = self.line(words.strip_suffix('.')?)?;
             Some(if sentence.ends_with('.') { sentence } else { sentence + "." })
         })
     }
 
-    fn line(&self, words: &str, at: usize) -> Option<String> {
-        if let Some(texts) = self.whole.get(words) {
-            return texts.get(at).cloned();
+    /// False when it takes too long.
+    fn may_try(&mut self, times: u32) -> bool {
+        self.tries = self.tries.saturating_sub(times);
+        self.tries > 0
+    }
+
+    fn line(&mut self, words: &str) -> Option<String> {
+        if let Some(texts) = self.table.whole.get(words) {
+            return texts.get(self.at).cloned();
         }
-        if let Some(date) = self.date(words, at) {
+        if !self.may_try(1) {
+            return None;
+        }
+        if let Some(date) = self.date(words) {
             return Some(date);
         }
-        self.lines.iter().find_map(|line| {
+        let table = self.table;
+        table.like(words).find_map(|line| {
             let first = line.around.first()?;
             if !words.starts_with(first.as_str()) || !words.ends_with(line.around.last()?.as_str()) {
                 return None;
             }
             let mut found = vec![];
-            if !self.fill(&words[first.len()..], &line.holes, &line.around[1..], at, &mut found) {
+            if !self.fill(&words[first.len()..], &line.holes, &line.around[1..], &mut found) {
                 return None;
             }
             // The holes of a kind have the same order in every language.
-            let (around, holes) = holes(line.texts.get(at)?);
+            let (around, holes) = holes(line.texts.get(self.at)?);
             let mut text = around[0].clone();
             for (hole, after) in holes.iter().zip(&around[1..]) {
                 let next = found.iter().position(|(kind, _)| kind == hole)?;
@@ -200,46 +279,52 @@ impl Table {
     }
 
     /// Finds what is in the holes. The same words may be in a name, so every place gets a try.
-    fn fill(&self, words: &str, holes: &[Hole], after: &[String], at: usize, found: &mut Vec<(Hole, String)>) -> bool {
+    fn fill(&mut self, words: &str, holes: &[Hole], after: &[String], found: &mut Vec<(Hole, String)>) -> bool {
         let (Some(&hole), Some(next)) = (holes.first(), after.first()) else { return words.is_empty() };
-        let last = holes.len() == 1;
-        let ends: Vec<usize> = match last {
-            true => words.strip_suffix(next.as_str()).map(str::len).into_iter().collect(),
-            false => words.match_indices(next.as_str()).map(|(end, _)| end).collect(),
-        };
-        ends.into_iter().any(|end| {
-            let inside = &words[..end];
-            let text = match hole {
-                _ if inside.is_empty() => None,
-                Hole::Name => Some(bare(inside)),
-                Hole::Number => number(inside, at),
-                Hole::Words if is_name(inside) => Some(bare(inside)),
-                Hole::Words if inside.contains(". ") => None,
-                Hole::Words => self.known(inside, at),
+        let mut from = 0;
+        loop {
+            // The last one goes up to the end.
+            let end = match holes.len() {
+                1 => words.strip_suffix(next.as_str()).map(str::len).filter(|_| from == 0),
+                _ => words.get(from..).and_then(|rest| rest.find(next.as_str())).map(|at| from + at),
             };
-            let Some(text) = text else { return false };
-            found.push((hole, text));
-            let fits = self.fill(&words[end + next.len()..], &holes[1..], &after[1..], at, found);
-            if !fits {
+            let Some(end) = end.filter(|_| self.may_try(1)) else { return false };
+            if let Some(text) = self.hole(hole, &words[..end]) {
+                found.push((hole, text));
+                if self.fill(&words[end + next.len()..], &holes[1..], &after[1..], found) {
+                    return true;
+                }
                 found.pop();
             }
-            fits
-        })
+            from = end + next.len().max(1);
+        }
+    }
+
+    fn hole(&mut self, hole: Hole, inside: &str) -> Option<String> {
+        match hole {
+            _ if inside.is_empty() => None,
+            Hole::Name => Some(bare(inside)),
+            Hole::Number => number(inside, self.at),
+            Hole::Words if is_name(inside) => Some(bare(inside)),
+            // These would be two texts, and lists have a way of their own.
+            Hole::Words if inside.contains(". ") || inside.matches(", ").count() > 3 => self.list(inside),
+            Hole::Words => self.known(inside),
+        }
     }
 
     /// "12 December 2026" and "5 Dec, 2026". Without a year they are lines of the table.
-    fn date(&self, words: &str, at: usize) -> Option<String> {
+    fn date(&mut self, words: &str) -> Option<String> {
         let (day, year) = words.rsplit_once(' ')?;
         if year.len() != 4 || !year.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
         let day = day.trim_end_matches(',');
-        let (number, month) = day.split_once(' ')?;
+        let (number, _) = day.split_once(' ')?;
         if number.len() > 2 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
         // Spanish says "12 de diciembre de 2026", and so does the day without a year.
-        let day = self.line(&format!("{number} {month}"), at)?;
+        let day = self.line(day)?;
         let gap = if day.contains(" de ") { " de " } else { " " };
         Some(format!("{day}{gap}{year}"))
     }
@@ -257,8 +342,9 @@ fn number(words: &str, at: usize) -> Option<String> {
         Some(rest) => (&words[..words.len() - rest.len()], rest),
         None => ("", words),
     };
-    // Lengths of time have no other way to be written.
-    if words.contains(':') && words.bytes().all(|byte| byte.is_ascii_digit() || byte == b':') {
+    // Lengths of time and "5:24 AM" have no other way to be written.
+    let time = words.strip_suffix(" AM").or_else(|| words.strip_suffix(" PM")).unwrap_or(words);
+    if time.contains(':') && time.bytes().all(|byte| byte.is_ascii_digit() || byte == b':') {
         return Some(words.to_owned());
     }
     if let Some((hours, minutes)) = words.split_once(" h ")

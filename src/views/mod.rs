@@ -3,17 +3,22 @@ mod add;
 mod choices;
 mod deals;
 mod games;
-mod home;
+pub mod home;
 pub mod launch;
+mod marks;
+mod options;
 mod page;
 pub mod parts;
 mod picker;
+mod portal;
 pub mod quick;
+mod review;
 mod rows;
 mod saver;
 mod settings;
 mod sheet;
 mod shell;
+mod toast;
 pub mod writing;
 mod you;
 
@@ -24,6 +29,7 @@ use crate::{
     state::{App, Tab},
 };
 use bevy::prelude::*;
+pub use portal::Portal;
 
 /// Systems that draw the current state. Input runs before this, `parts::Animate` after.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +43,8 @@ pub enum Screen {
     /// moves nothing there.
     Front,
     Page,
+    /// Those of one game.
+    Options,
     Search,
     Deals,
     /// Everything about the price of one game.
@@ -46,13 +54,15 @@ pub enum Screen {
     You,
     /// "What should I play?"
     Picker,
+    Review,
 }
 
 impl Screen {
-    pub const ALL: [Screen; 10] = [
+    pub const ALL: [Screen; 12] = [
         Screen::Library,
         Screen::Front,
         Screen::Page,
+        Screen::Options,
         Screen::Search,
         Screen::Deals,
         Screen::Price,
@@ -60,12 +70,15 @@ impl Screen {
         Screen::Settings,
         Screen::You,
         Screen::Picker,
+        Screen::Review,
     ];
 
     pub fn of(app: &App) -> Self {
         match app.tab {
             _ if app.shop.sheet.is_some() => Screen::Price,
+            _ if app.review.is_some() => Screen::Review,
             _ if app.picker.is_some() => Screen::Picker,
+            Tab::Library | Tab::Search | Tab::You if app.options.is_some() => Screen::Options,
             Tab::Library | Tab::Search | Tab::You if app.page_open => Screen::Page,
             Tab::Library => Screen::Library,
             Tab::Search => Screen::Search,
@@ -77,10 +90,10 @@ impl Screen {
     }
 
     /// Place in the menu, from top to bottom. The profile is above it.
-    fn order(self) -> i32 {
+    pub fn order(self) -> i32 {
         match self {
-            Screen::You => -1,
-            Screen::Library | Screen::Front | Screen::Page | Screen::Picker => 0,
+            Screen::You | Screen::Review => -1,
+            Screen::Library | Screen::Front | Screen::Page | Screen::Options | Screen::Picker => 0,
             Screen::Search => 1,
             Screen::Deals | Screen::Price => 2,
             Screen::Add => 3,
@@ -90,7 +103,7 @@ impl Screen {
 
     /// Whether this one is shown while `current` is open.
     fn shown_on(self, current: Screen) -> bool {
-        self == current || self == Screen::Front && matches!(current, Screen::Library | Screen::Page)
+        self == current || self == Screen::Front && matches!(current, Screen::Library | Screen::Page | Screen::Options)
     }
 }
 
@@ -130,10 +143,12 @@ pub fn plugin(app: &mut bevy::app::App) {
         deals::plugin,
         add::plugin,
         settings::plugin,
+        options::plugin,
         parts::plugin,
     ))
     .add_plugins((
         shell::plugin,
+        toast::plugin,
         launch::plugin,
         writing::plugin,
         quick::plugin,
@@ -141,9 +156,10 @@ pub fn plugin(app: &mut bevy::app::App) {
         sheet::plugin,
         you::plugin,
     ))
-    .add_plugins((picker::plugin, choices::plugin))
+    .add_plugins((picker::plugin, choices::plugin, review::plugin))
     .add_systems(Startup, setup)
-    .add_systems(Update, (switch, power_on).in_set(Draw));
+    .init_resource::<Portal>()
+    .add_systems(Update, (portal::advance, switch, power_on, marks::mark).chain().in_set(Draw));
 }
 
 /// True when a value is not what it was the last time. Compare what is shown, so that a tree of nodes
@@ -165,6 +181,7 @@ fn setup(mut commands: Commands) {
     for screen in Screen::ALL {
         commands.spawn((
             screen,
+            GlobalZIndex(0),
             Slide::default(),
             Pose::default(),
             Fade(0.0),
@@ -180,29 +197,29 @@ fn switch(
     app: Res<App>,
     still: Res<Still>,
     stage: Res<Stage>,
-    mut screens: Query<(&Screen, &mut Slide, &mut Node, &mut Pose, &mut Fade)>,
+    portal: Res<Portal>,
+    mut screens: Query<(&Screen, &mut Slide, &mut Node, &mut Pose, &mut Fade, &mut GlobalZIndex)>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let current = Screen::of(&app);
     // How much of the home screen was here a moment ago.
     let home =
         screens.iter().find(|(screen, ..)| **screen == Screen::Library).map_or(0.0, |(_, slide, ..)| slide.seen());
-    for (&screen, mut slide, mut node, mut pose, mut fade) in &mut screens {
+    for (&screen, mut slide, mut node, mut pose, mut fade, mut layer) in &mut screens {
         let slide = &mut *slide;
         let on = screen.shown_on(current);
         let wanted = match (screen, current) {
             _ if still.0 || on => Vec2::ZERO,
             // The home screen makes way for the game that opens on top of it.
-            (Screen::Library, Screen::Page) => Vec2::new(460.0, 0.0),
+            (Screen::Library, Screen::Page | Screen::Options) => Vec2::new(460.0, 0.0),
             // It opens on top of them.
             (Screen::Page | Screen::Front | Screen::Library, Screen::Price) | (Screen::Price, Screen::Page) => {
                 Vec2::ZERO
             }
             // Here the covers do all the moving.
-            (Screen::Library | Screen::Front, Screen::Search) | (Screen::Search, Screen::Library | Screen::Page) => {
-                Vec2::ZERO
-            }
-            (Screen::You, Screen::Page) => Vec2::ZERO,
+            (Screen::Library | Screen::Front, Screen::Search)
+            | (Screen::Search, Screen::Library | Screen::Page | Screen::Options) => Vec2::ZERO,
+            (Screen::You, Screen::Page | Screen::Options) => Vec2::ZERO,
             _ => Vec2::new(0.0, (screen.order() - current.order()).signum() as f32 * 420.0),
         };
         let feel = Feel::from(16.0);
@@ -219,6 +236,18 @@ fn switch(
             _ => Feel::GONE,
         };
         slide.seen.follow(on as u8 as f32, feel, dt);
+        // A game that opens pushes the screen it is on aside, and what belongs to the game comes on top of it.
+        if let Some((around, seen)) = portal.around() {
+            if screen == around {
+                *slide = Slide { place: default(), seen: Spring::rest(seen) };
+            } else if portal.is_moving()
+                && (screen == Screen::Page || screen == Screen::Front && around == Screen::Search)
+            {
+                *slide = Slide { place: default(), seen: Spring::rest(portal.inside()) };
+            }
+        }
+        let above = portal.is_moving() && matches!(screen, Screen::Front | Screen::Page);
+        layer.set_if_neq(GlobalZIndex(if above { 2 } else { 0 }));
 
         let display = if on || slide.seen.at >= 0.01 { Display::Flex } else { Display::None };
         if node.display != display {

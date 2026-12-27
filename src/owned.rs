@@ -68,7 +68,7 @@ impl App {
         let Some(game) = self.game().cloned() else { return };
         self.cue = Some(Cue::Choose);
         self.stores.installing = true;
-        self.say(format!("Opening {} to install {}", game.source.label(), game.title));
+        self.say(format!("Opening {} to install {}", game.source.label(), crate::words::name(&game.title)));
         worker.run(move || Msg::Installing(owned::install(&OwnedGame { game })));
     }
 

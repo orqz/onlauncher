@@ -21,6 +21,10 @@ const LINE: f32 = 26.0;
 /// The first shelf.
 const SHELVES: usize = 3;
 
+/// The pill itself.
+#[derive(Component)]
+pub struct Bar;
+
 struct Parts {
     root: Entity,
     plate: Entity,
@@ -72,7 +76,7 @@ pub fn update(
                 let node =
                     Node { padding: px(PADDING).all(), overflow: Overflow::clip(), ..at(theme::EDGE, TOP, 0.0, BAR) };
                 let pill =
-                    (dark_pill(Node { width: auto(), ..node }), Flow::arrive(0, away), ZIndex(1), ChildOf(screen));
+                    (dark_pill(Node { width: auto(), ..node }), Flow::arrive(0, away), Bar, ZIndex(1), ChildOf(screen));
                 commands.spawn(pill).id()
             }
         };

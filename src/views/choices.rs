@@ -100,6 +100,8 @@ fn update(app: Res<App>, window: Single<&Window>, scale: Res<UiScale>, mut kit: 
         let corner = (screen - size) / 2.0;
         let node = Node { border_radius: BorderRadius::all(px(44)), ..at(corner.x, corner.y, size.x, size.y) };
         let root = kit.commands.spawn((panel(node), Flow::arrive(0, from), GlobalZIndex(22))).id();
+        // Words may lie right below it, and even the usual pill lets white ones through.
+        kit.commands.entity(root).insert(Paint(theme::PILL.with_alpha(1.0)));
         let inner = WIDTH - 2.0 * PADDING;
         let node = Node {
             align_items: AlignItems::Center,

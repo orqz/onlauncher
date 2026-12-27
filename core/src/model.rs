@@ -75,7 +75,7 @@ pub enum LaunchTarget {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Game {
     /// Stable across scans, e.g. `steam:359550`.
     pub id: String,
@@ -438,6 +438,18 @@ pub fn data_dir() -> PathBuf {
     PathBuf::from(home.unwrap_or_default()).join(".onlauncher")
 }
 
+const SETTINGS: saved::Words = saved::Words {
+    older: "Your settings were damaged. They are back as they were before the last change.",
+    missing: "Your settings were missing. They are back as they were before the last change.",
+    lost: "Some of your settings were damaged and are gone. The damaged file is kept.",
+    closed: "Your settings can't be read right now. Nothing you change is saved.",
+};
+
+/// A sentence about a damaged file, once for each.
+pub fn damage() -> Option<&'static str> {
+    saved::news()
+}
+
 impl Config {
     /// How a game is started, which is the usual way unless the user chose something.
     pub fn start(&self, id: &str) -> StartOptions {
@@ -453,14 +465,20 @@ impl Config {
     }
 
     pub fn load() -> Self {
-        saved::load(&data_dir().join("config.json"))
+        saved::load(&Self::file(), Some(&SETTINGS))
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(data_dir())?;
-        let tmp = data_dir().join("config.json.tmp");
-        write_private(&tmp, &serde_json::to_vec_pretty(self)?)?;
-        saved::replace(&data_dir().join("config.json"), &tmp)
+        saved::save(&Self::file(), self)
+    }
+
+    /// Says why nothing is saved, if the settings could not be read.
+    pub fn closed() -> Option<&'static str> {
+        saved::is_closed(&Self::file()).then_some(SETTINGS.closed)
+    }
+
+    fn file() -> PathBuf {
+        data_dir().join("config.json")
     }
 }
 

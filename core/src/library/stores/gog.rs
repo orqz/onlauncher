@@ -2,6 +2,7 @@
 use super::pc_game;
 use super::registry::{self, Hive};
 use crate::model::*;
+use std::path::PathBuf;
 
 const GAMES: &str = r"SOFTWARE\WOW6432Node\GOG.com\Games";
 
@@ -24,6 +25,16 @@ fn game(id: &str, value: impl Fn(&str) -> Option<String>) -> Option<Game> {
     let mut game = pc_game(format!("gog:{id}"), value("gameName")?, Source::Gog, launch);
     game.install_dir = value("path").map(Into::into);
     Some(game)
+}
+
+/// The folder a game is started in. Those that run in DOSBox look for their files from there.
+pub fn working_dir(game: &str) -> Option<PathBuf> {
+    let id = game.strip_prefix("gog:")?;
+    start_dir(|name| registry::text(Hive::LocalMachine, &format!(r"{GAMES}\{id}"), name))
+}
+
+fn start_dir(value: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    value("workingDir").map(|dir| dir.trim_matches('"').into())
 }
 
 /// Splits at spaces outside double quotes. Backslashes are kept, as they are
@@ -60,9 +71,11 @@ mod tests {
             ("gameName", "Old Quest"),
             ("exe", r"D:\GOG\Old Quest\dosbox.exe"),
             ("path", r"D:\GOG\Old Quest"),
+            ("workingDir", r"D:\GOG\Old Quest\DOSBOX"),
             ("launchParam", r#"-conf "..\old quest.conf" -exit"#),
         ];
         let game = game("77", lookup(&values)).unwrap();
+        assert_eq!(start_dir(lookup(&values)), Some(r"D:\GOG\Old Quest\DOSBOX".into()));
         assert_eq!(game.id, "gog:77");
         assert_eq!(game.title, "Old Quest");
         assert_eq!(game.install_dir, Some(r"D:\GOG\Old Quest".into()));

@@ -154,7 +154,7 @@ impl Yours {
         self.current = None;
     }
 
-    pub fn learn(&mut self, id: String, answer: Achievements) {
+    fn learn(&mut self, id: String, answer: Achievements) {
         self.known.insert(id, answer);
     }
 
@@ -513,6 +513,28 @@ impl App {
         self.page.yours.list = Some(List { filter, shown, at, above: false });
     }
 
+    /// Places in an open list belong to the old answer, so it is made again around the same achievement.
+    pub(super) fn learn_achievements(&mut self, id: String, answer: Achievements) {
+        let here = self.game().is_some_and(|game| game.id == id);
+        let old = self.page.yours.list.clone().filter(|_| here);
+        let chosen = old.as_ref().and_then(|list| Some(self.achieved().get(*list.shown.get(list.at)?)?.name.clone()));
+        self.page.yours.learn(id, answer);
+        let Some(old) = old else { return };
+        if self.achieved().is_empty() {
+            self.page.yours.list = None;
+            return;
+        }
+        let now = chosen.and_then(|name| self.achieved().iter().position(|one| one.name == name));
+        self.open_list(old.filter, now);
+        if let Some(list) = &mut self.page.yours.list {
+            // It may be gone from "Locked", and then the one that took its place is the closest.
+            if !now.is_some_and(|now| list.shown.contains(&now)) {
+                list.at = old.at.min(list.shown.len().saturating_sub(1));
+            }
+            list.above = old.above || list.shown.is_empty();
+        }
+    }
+
     /// How many achievements each filter has.
     pub fn list_counts(&self) -> [usize; 3] {
         let all = self.achieved();
@@ -838,6 +860,36 @@ pub mod tests {
         assert_eq!(app.page.yours.list.as_ref().map(|list| (list.filter, list.at)), Some((super::Filter::All, 22)));
         assert_eq!(app.list_counts(), [32, 12, 20]);
         assert_eq!(go(&mut app, &[Back]), Some(Spot::Rarest));
+        assert!(!app.listing());
+    }
+
+    #[test]
+    fn a_new_answer_keeps_the_open_list_right() {
+        use Action::*;
+        let mut app = page(Achievements::Known(many()), 0);
+        let named = |app: &App| {
+            let list = app.page.yours.list.as_ref().unwrap();
+            app.achieved()[list.shown[list.at]].name.clone()
+        };
+        // The last locked one gets unlocked, and moves to the front.
+        let mut after = many();
+        let mut new = after.pop().unwrap();
+        new.unlocked = true;
+        after.insert(0, new);
+        go(&mut app, &[Yours(Spot::All), PageStep(2), Right, Right]);
+        assert_eq!(named(&app), "l2");
+        app.receive(Msg::Achievements("steam:7".into(), Achievements::Known(after.clone())));
+        assert_eq!(named(&app), "l2");
+        let shown = &app.page.yours.list.as_ref().unwrap().shown;
+        assert!(shown.len() == 19 && shown.iter().all(|at| !app.achieved()[*at].unlocked));
+        // The one in focus leaves the filter: the next one takes its place.
+        let two = after.iter().position(|one| one.name == "l2").unwrap();
+        after[two].unlocked = true;
+        app.receive(Msg::Achievements("steam:7".into(), Achievements::Known(after)));
+        assert_eq!(named(&app), "l3");
+        app.receive(Msg::Achievements("steam:8".into(), Achievements::Private));
+        assert!(app.listing());
+        app.receive(Msg::Achievements("steam:7".into(), Achievements::Private));
         assert!(!app.listing());
     }
 

@@ -12,6 +12,12 @@ pub fn now(clock: Clock) -> String {
     clock.text(hour as u32, minute as u32, *TWELVE)
 }
 
+/// The time it was at a moment in Unix seconds.
+pub fn at(clock: Clock, time: u64) -> String {
+    let (hour, minute) = onlauncher_core::history::time_of_day(time);
+    clock.text(hour, minute, *TWELVE)
+}
+
 pub fn hour() -> u32 {
     local().0 as u32
 }

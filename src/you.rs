@@ -66,6 +66,8 @@ impl View {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Part {
     Bar,
+    /// The button that opens the year in review.
+    Year,
     /// The bars of the chart.
     Days,
     #[default]
@@ -202,6 +204,8 @@ pub struct You {
     pub place: usize,
     /// How many games are on each shelf, in the order of `View::ALL`.
     pub counts: [usize; 3],
+    /// The year that can be looked back on.
+    pub year: Option<i32>,
     /// Goes up whenever the screen opens.
     pub visits: u32,
     /// Something was pressed without a pointer.
@@ -241,7 +245,8 @@ impl App {
             self.you.from = Some((self.tab, page));
         }
         self.close_friends();
-        self.picker = None;
+        self.options = None;
+        (self.picker, self.review) = (None, None);
         self.settings.leave();
         (self.tab, self.menu, self.page_open, self.viewing) = (Tab::You, false, false, false);
         (self.you.part, self.you.day, self.you.selected) = (Part::Games, None, 0);
@@ -268,6 +273,10 @@ impl App {
         let count =
             |view: View| counts.iter().find(|(shelf, _)| Some(*shelf) == view.shelf()).map_or(0, |(_, count)| *count);
         self.you.counts = [View::Playing, View::Backlog, View::Finished].map(count);
+        self.you.year = self.year_to_review();
+        if self.you.part == Part::Year && self.you.year.is_none() {
+            self.you.part = Part::Games;
+        }
         self.you.report = self.you.view.period().map(|period| {
             let report = Report::new(&self.history, period, Date::playing());
             Report { steam: self.steam_before(), ..report }
@@ -392,6 +401,7 @@ impl App {
         let mut to = at;
         match (action, self.you.part) {
             (Action::You, _) => return self.leave_you(),
+            (Action::Review, _) | (Action::Accept, Part::Year) => return self.open_review(),
             (Action::Filter(index), _) => {
                 if let Some(view) = View::ALL.get(index) {
                     self.show_view(*view);
@@ -414,7 +424,14 @@ impl App {
 
             (Action::Left, Part::Bar) if self.you.view.place() == 0 => self.menu = true,
             (Action::Left, Part::Bar) => return self.step_view(-1),
+            (Action::Right, Part::Bar)
+                if self.you.view == View::ALL[View::ALL.len() - 1] && self.you.year.is_some() =>
+            {
+                self.you.part = Part::Year
+            }
             (Action::Right, Part::Bar) => return self.step_view(1),
+            (Action::Left, Part::Year) => self.you.part = Part::Bar,
+            (Action::Down | Action::Back, Part::Year) => self.you.part = Part::Games,
             (Action::Down | Action::Accept | Action::Back, Part::Bar) => self.you.part = Part::Games,
 
             (Action::Left, Part::Days) if day == 0 => self.menu = true,
@@ -442,7 +459,7 @@ impl App {
                 match self.you.item() {
                     Some(item) if item.game.is_some() => self.open_page(),
                     Some(item) => {
-                        let title = item.title.clone();
+                        let title = crate::words::name(&item.title);
                         self.say(format!("{title} is not in your library any more"));
                     }
                     // The button in the place of an empty shelf.

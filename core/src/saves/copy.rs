@@ -1,6 +1,6 @@
 //! Copies files and folders without following links.
 use std::fs::{self, File, FileType, Metadata, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -24,6 +24,55 @@ impl Size {
         }
         Ok(())
     }
+}
+
+/// What is in each file: the number of its place, its path below that, and a sum of its contents. Only finds damage,
+/// so it does not have to withstand somebody who wants to fool it.
+pub type Sums = Vec<(usize, String, u64)>;
+
+/// Reads all of it, and hands on each part.
+fn read(source: &mut File, mut each: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<(u64, u64)> {
+    let mut part = vec![0; 1 << 16];
+    // FNV-1a, in which every changed byte changes the result.
+    let (mut sum, mut length) = (0xcbf2_9ce4_8422_2325_u64, 0);
+    loop {
+        let read = match source.read(&mut part) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            read => read?,
+        };
+        if read == 0 {
+            return Ok((sum, length));
+        }
+        sum = part[..read].iter().fold(sum, |sum, byte| (sum ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3));
+        length += read as u64;
+        each(&part[..read])?;
+    }
+}
+
+fn sum_of(path: &Path) -> io::Result<u64> {
+    let mut file = open(path)?;
+    // From the drive, not from what is still in memory.
+    #[cfg(target_os = "linux")]
+    // SAFETY: the file is open for as long as this takes, and only a hint is given.
+    unsafe {
+        libc::posix_fadvise(std::os::fd::AsRawFd::as_raw_fd(&file), 0, 0, libc::POSIX_FADV_DONTNEED);
+    }
+    Ok(read(&mut file, |_| Ok(()))?.0)
+}
+
+/// Adds the sums of everything below `place`.
+pub fn add_sums(place: &Path, number: usize, sums: &mut Sums) -> Result<(), String> {
+    walk(place, &mut |path, about| {
+        if about.is_file() {
+            let sum = sum_of(path).map_err(|_| format!("{} cannot be read.", path.display()))?;
+            sums.push((number, below(path, place), sum));
+        }
+        Ok(())
+    })
+}
+
+fn below(path: &Path, place: &Path) -> String {
+    path.strip_prefix(place).unwrap_or(path).to_string_lossy().into_owned()
 }
 
 /// Windows has more kinds of links than the usual one, and all of them count.
@@ -116,8 +165,9 @@ pub fn changed(place: &Path) -> Option<u64> {
     newest
 }
 
-/// Copies a file or folder to a place where nothing is yet, with the times games sort their saves by.
-pub fn copy(from: &Path, to: &Path, size: &mut Size) -> Result<(), String> {
+/// Copies a file or folder to a place where nothing is yet, with the times games sort their saves by. Each copy is
+/// read again and compared.
+pub fn copy(from: &Path, to: &Path, number: usize, size: &mut Size, sums: &mut Sums) -> Result<(), String> {
     walk(from, &mut |path, about| {
         let below = path.strip_prefix(from).unwrap_or(Path::new(""));
         let target = if below.as_os_str().is_empty() { to.to_owned() } else { to.join(below) };
@@ -126,15 +176,16 @@ pub fn copy(from: &Path, to: &Path, size: &mut Size) -> Result<(), String> {
             return fs::create_dir(&target).map_err(failed);
         }
         size.add(about.len())?;
-        copy_file(path, &target).map_err(failed)
+        sums.push((number, self::below(path, from), copy_file(path, &target).map_err(failed)?));
+        Ok(())
     })
 }
 
-fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+fn copy_file(from: &Path, to: &Path) -> io::Result<u64> {
     let mut source = open(from)?;
     let mut target = OpenOptions::new().write(true).create_new(true).open(to)?;
     let about = source.metadata()?;
-    let copied = io::copy(&mut source, &mut target)?;
+    let (sum, copied) = read(&mut source, |part| target.write_all(part))?;
     if copied != about.len() {
         // The game is writing it right now.
         return Err(io::ErrorKind::Interrupted.into());
@@ -148,7 +199,12 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     if let Ok(time) = about.modified() {
         target.set_modified(time)?;
     }
-    target.sync_all()
+    target.sync_all()?;
+    drop(target);
+    if sum_of(to)? != sum {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(sum)
 }
 
 /// Whether a place still holds what is in its copy.
@@ -186,13 +242,18 @@ fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
 }
 
 /// Puts a copy in the place of what is there, which must be backed up by now. The new files are complete before the
-/// old ones move, and the old ones return if that fails.
-pub fn replace(copy: &Path, place: &Path) -> Result<(), String> {
+/// old ones move, and the old ones return if that fails. `known` are the sums of all copies, if there are any.
+pub fn replace(copy: &Path, place: &Path, number: usize, known: Option<&Sums>) -> Result<(), String> {
     let failed = |_| format!("{} could not be replaced.", place.display());
     let above = place.parent().ok_or("This place has no folder.")?;
     fs::create_dir_all(above).map_err(failed)?;
     let (new, old) = (free_name(place, "new"), free_name(place, "old"));
-    let copied = self::copy(copy, &new, &mut Size::default());
+    let mut sums = Sums::new();
+    let mut copied = self::copy(copy, &new, number, &mut Size::default(), &mut sums);
+    sums.sort();
+    if known.is_some_and(|known| !known.iter().filter(|sum| sum.0 == number).eq(&sums)) {
+        copied = copied.and(Err(format!("{} could not be replaced.", place.display())));
+    }
     if copied.is_err() {
         remove(&new);
         return copied;

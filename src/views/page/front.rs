@@ -2,16 +2,16 @@
 //! row, where the logo and Play stand above the second part.
 use super::{
     Motion, Nodes,
-    place::{EDGE, HEAD, TOP, early},
+    place::{BESIDE, EDGE, HEAD, Room, TOP, early},
 };
 use crate::{
     art::Art,
     backdrop::INSET,
     input::Click,
     motion::{Feel, Spring},
-    parts::{Drawn, Fade, Flow, Icon, Paint, Pose, Press, Word, light_up, second_button},
+    parts::{Drawn, Fade, Flow, Icon, Inside, Paint, Pose, Press, Word, icon, light_up, pill, second_button},
     state::{Action, App, Button},
-    theme::{self, text},
+    theme::{self, English, text},
     views::{GameLogo, PlayButton, home::words::fit},
 };
 use bevy::{prelude::*, text::LineHeight};
@@ -42,12 +42,30 @@ const TITLE: f32 = 440.0;
 /// How far the rest moves up while it fades.
 const AWAY: f32 = 300.0;
 
-/// Shelf, trailer and prices.
+/// Whether there is no room for the word of the last button next to all screenshots.
+fn is_long(app: &App, shelf: &str, room: Room) -> bool {
+    let words = app.buttons().into_iter().map(|button| match button {
+        Button::Play => "Play",
+        Button::Favourite => "Favourite",
+        Button::Shelf => shelf,
+        Button::Trailer => "Trailer",
+        Button::Prices => "Prices",
+        Button::Options => "Options",
+    });
+    // Close enough for every language.
+    let wide = |words: &str| crate::words::say(words).chars().count() as f32 * 14.0 + 78.0;
+    EDGE + words.map(wide).sum::<f32>() + BESIDE > room.shots(0.0).1.x
+}
+
+/// Shelf, trailer, prices and options.
 #[derive(Default)]
 pub struct Extra {
     shelf: Option<(Entity, Spring)>,
     trailer: Option<(Entity, Spring)>,
     prices: Option<(Entity, Spring)>,
+    options: Option<(Entity, Spring)>,
+    /// The options are only an icon.
+    short: bool,
 }
 
 pub fn buttons(
@@ -76,25 +94,55 @@ pub fn buttons(
     });
     let trailer = app.buttons().contains(&Button::Trailer).then_some("Trailer").filter(|_| game.is_some());
     let prices = app.buttons().contains(&Button::Prices).then_some("Prices").filter(|_| game.is_some());
-    let Extra { shelf: first, trailer: second, prices: third } = &mut *extra;
+    let Extra { shelf: first, trailer: second, prices: third, options: fourth, short } = &mut *extra;
+    let long = is_long(&app, shelf.unwrap_or_default(), motion.room);
+    // When that changes the old one goes first.
+    let same = *short == long || fourth.is_none();
+    *short = long;
+    let options = app.buttons().contains(&Button::Options).then_some("Options").filter(|_| game.is_some() && same);
     let all = [
         (first, shelf, Icon::Shelf, Button::Shelf, Action::Shelf),
         (second, trailer, Icon::Trailer, Button::Trailer, Action::Trailer),
         (third, prices, Icon::Deals, Button::Prices, Action::Prices),
+        (fourth, options, Icon::Settings, Button::Options, Action::Options),
     ];
+    let mut new = false;
     for (order, (slot, name, picture, button, action)) in all.into_iter().enumerate() {
         match (&mut *slot, name) {
             (None, Some(name)) => {
                 let arrive = Flow::arrive(5 + order * 2, Vec2::new(-40.0, 0.0));
-                let mut button = commands.spawn((second_button(name, picture), Click(action), arrive, ChildOf(*row)));
-                // Their round ends show only in focus, so without this the words stand too far apart.
-                button.entry::<Node>().and_modify(|mut node| node.margin = px(-20).left());
-                let node = button.id();
+                let node = if button == Button::Options && long {
+                    let node = Node {
+                        width: px(66),
+                        height: px(66),
+                        margin: px(-12).left(),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        flex_shrink: 0.0,
+                        ..default()
+                    };
+                    let inside = (icon(picture, 32.0, theme::WHITE), Inside);
+                    let button = (
+                        pill(node, theme::WHITE.with_alpha(0.0)),
+                        Press::default(),
+                        Click(action),
+                        arrive,
+                        ChildOf(*row),
+                    );
+                    commands.spawn(button).with_child(inside).id()
+                } else {
+                    let mut button =
+                        commands.spawn((second_button(name, picture), Click(action), arrive, ChildOf(*row)));
+                    // Their round ends show only in focus, so without this the words stand too far apart.
+                    button.entry::<Node>().and_modify(|mut node| node.margin = px(-20).left());
+                    button.id()
+                };
                 *slot = Some((node, Spring::default()));
+                new = true;
             }
             (Some((entity, _)), None) => {
                 if let Ok(mut flow) = flows.get_mut(*entity) {
-                    flow.leave(2 - order, Vec2::new(-40.0, 0.0));
+                    flow.leave(3 - order, Vec2::new(-40.0, 0.0));
                 }
                 // It goes from where it stands, although the words before it change their width.
                 if let (Ok((button, place, pose)), Ok((all, start, _))) = (areas.get(*entity), areas.get(*row))
@@ -137,6 +185,10 @@ pub fn buttons(
             (None, None) => {}
         }
     }
+    // The others can come later, when more is known about the game, but stand before it.
+    if new && let Some((options, _)) = extra.options {
+        commands.entity(*row).insert_child(usize::MAX, options);
+    }
 }
 
 /// Play is see-through while something is missing, and installs what is not there yet.
@@ -145,7 +197,7 @@ pub fn ready(
     app: Res<App>,
     play: Option<Single<(Entity, &Children, &PlayButton)>>,
     parts: Query<&Children>,
-    mut texts: Query<&mut Text>,
+    mut texts: Query<(&mut Text, &mut English)>,
     mut drawn: Query<&mut Drawn>,
     mut paints: Query<&mut Paint>,
     mut missing: Local<f32>,
@@ -161,8 +213,9 @@ pub fn ready(
     if app.page_open && *installs != now {
         *installs = now;
         for part in parts.iter_descendants(button) {
-            if let Ok(mut word) = texts.get_mut(part) {
-                word.0 = if now { "Install" } else { "Play" }.into();
+            if let Ok((mut word, mut english)) = texts.get_mut(part) {
+                english.0 = if now { "Install" } else { "Play" }.into();
+                word.0 = crate::words::say(&english.0);
             } else if let Ok(mut icon) = drawn.get_mut(part) {
                 icon.set(if now { Icon::Download } else { Icon::Play });
             }
@@ -184,7 +237,7 @@ pub fn title(
     mut commands: Commands,
     mut shown: Local<Option<(String, Entity)>>,
 ) {
-    let game = app.game().filter(|_| app.page_open);
+    let game = app.game().filter(|_| app.page_open || app.options.is_some());
     let Some(game) = game else { return };
     let has_logo = app.logo(game).is_some_and(|path| !art.failed(&path));
     let wanted = (!has_logo).then_some(&game.title);
@@ -271,6 +324,7 @@ pub fn travel(
         visibility.set_if_neq(if motion.play() == 0.0 { Visibility::Hidden } else { Visibility::Inherited });
         if let Ok((row, place)) = areas.get(parent.parent()) {
             let (center, room) = area(row, place, unit);
+            motion.buttons = center.x + room.x / 2.0 - INSET;
             let size = node.size / unit;
             let small = HEAD / size.y.max(1.0);
             let from = Vec2::new(center.x - room.x / 2.0 + size.x / 2.0, center.y);
@@ -296,5 +350,24 @@ pub fn travel(
         fade.set_if_neq(seen);
         // What can't be seen can't be clicked either.
         visibility.set_if_neq(if seen.0 == 0.0 { Visibility::Hidden } else { Visibility::Inherited });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_is_still_known_in_english() {
+        let state = crate::state::yours_tests::page(onlauncher_core::achievements::Achievements::None, 0);
+        let mut app = crate::views::parts::tests::stage(state, crate::views::Screen::Page);
+        app.add_systems(Update, ready);
+        app.world_mut().spawn(PlayButton::default()).with_child(text("Play", 26.0, 700, theme::DARK));
+        for (installed, word) in [(0, "Install"), (1, "Play")] {
+            app.world_mut().resource_mut::<App>().installed = installed;
+            app.update();
+            let (said, english) = app.world_mut().query::<(&Text, &English)>().single(app.world()).unwrap();
+            assert_eq!((said.0.as_str(), english.0.as_str()), (crate::words::say(word).as_str(), word));
+        }
     }
 }

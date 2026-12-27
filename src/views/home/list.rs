@@ -15,7 +15,7 @@ use crate::{
     },
     state::{Action, App, PICKS, Tab, Zone},
     theme,
-    views::{Slide, games::Flight, parts::Cut},
+    views::{Portal, Slide, games::Flight, parts::Cut, portal::Slot},
 };
 use bevy::prelude::*;
 use onlauncher_core::Game;
@@ -37,6 +37,7 @@ const STEP: f32 = 0.03;
 
 struct Row {
     id: String,
+    title: String,
     tag: Option<String>,
     index: usize,
     glass: Entity,
@@ -86,7 +87,7 @@ pub fn update(
     layout: Res<Layout>,
     glass: Res<Glass>,
     screens: Query<(Entity, &Screen, &Slide)>,
-    mut flight: ResMut<Flight>,
+    (mut flight, mut portal): (ResMut<Flight>, ResMut<Portal>),
     mut stage: ResMut<Stage>,
     mut poses: Query<&mut Pose>,
     mut fades: Query<&mut Fade>,
@@ -179,13 +180,14 @@ pub fn update(
         let game = &app.games[app.shown[index]];
         let words = reason(&app, &friends, game);
         let old = memory.rows.iter().position(|row| row.id == game.id);
-        if old.is_some_and(|at| memory.rows[at].tag == words) {
+        if old.is_some_and(|at| memory.rows[at].tag == words && memory.rows[at].title == game.title) {
             continue;
         }
         let (glass_card, light, top, [cover, frame]) =
             row(&mut commands, &glass, parts, &layout, game, words.as_deref(), index);
         let mut new = Row {
             id: game.id.clone(),
+            title: game.title.clone(),
             tag: words,
             index,
             glass: glass_card,
@@ -225,6 +227,9 @@ pub fn update(
 
     flight.spots.clear();
     let corner = Vec2::new(layout.left, layout.top) + slide.place();
+    let pushed = |row: f32| portal.push(Screen::Library, IVec2::new(0, row.signum() as i32 * (row != 0.0) as i32));
+    put(&mut commands, &mut poses, parts.button, pushed(1.0), Vec2::ONE);
+    let mut slot = None;
     let mut plate_aside = AWAY;
     let mut give = 1.0;
     for row in &mut memory.rows {
@@ -258,8 +263,9 @@ pub fn update(
             give = poses.get(row.top).map_or(1.0, |pose| pose.press);
             size = poses.get(parts.plate).map_or(1.0, |pose| pose.press);
         }
+        let aside = pushed(row.index as f32 - app.selected as f32);
         for part in [row.glass, row.light, row.top] {
-            put(&mut commands, &mut poses, part, place, Vec2::splat(size));
+            put(&mut commands, &mut poses, part, place + aside, Vec2::splat(size));
         }
         if let Ok(press) = poses.get(row.top).map(|pose| pose.press) {
             for part in [row.glass, row.light] {
@@ -276,6 +282,11 @@ pub fn update(
                 .spots
                 .insert(row.id.clone(), Rect::from_corners(corner + place + 12.0, corner + place + 12.0 + COVER));
         }
+        if row.index == app.selected && !row.leaving {
+            let cover = game.and_then(|game| app.cover(game)).map(|path| (path, 200));
+            let corner = corner + place + 12.0;
+            slot = Some(Slot { place: Rect::from_corners(corner, corner + COVER), radius: 16.0, cover });
+        }
         let seen = Fade(if flight.carried.contains(&row.id) { 0.0 } else { 1.0 });
         if let Ok(mut fade) = fades.get_mut(row.frame) {
             fade.set_if_neq(seen);
@@ -291,12 +302,19 @@ pub fn update(
         }
     }
 
+    if let Some(slot) = slot.filter(|_| app.tab == Tab::Library) {
+        portal.starts_at(slot);
+    }
+    // The glass fades beyond the ends of the list, which are pushed away with it.
+    stage.list += Vec2::new(portal.push(Screen::Library, IVec2::NEG_Y).y, portal.push(Screen::Library, IVec2::Y).y);
+
     let y = snap((plate - scroll) * PITCH, layout.unit);
     let speed = (memory.plate.speed() - memory.scroll.speed()) * PITCH;
     put(&mut commands, &mut poses, parts.plate, Vec2::new(plate_aside - OUT, y), stretch(speed) * give);
     let card = corner + Vec2::new(plate_aside - OUT, y);
     flight.plate = Rect::from_corners(card, card + Vec2::new(layout.width + OUT, CARD));
     if app.tab == Tab::Library {
+        stage.card = Vec3::new((layout.width + OUT) / 2.0, CARD / 2.0, 26.0);
         stage.origin = Vec2::new(layout.left - OUT + (layout.width + OUT) / 2.0, layout.top + y + CARD / 2.0);
     }
 }

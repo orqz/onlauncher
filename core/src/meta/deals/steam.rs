@@ -120,7 +120,7 @@ pub fn ask(ids: &[u32], country: &str, max_age: Duration) -> Answer {
         known.extend(fresh.into_iter().map(|item| (item.id, item)));
         tidy(&mut known, time);
         // Without the file the next question is only slower.
-        let _ = write_own(&path, &known);
+        let _ = serde_json::to_vec(&known).map(|bytes| write_atomic(&path, &bytes));
     }
     let items = ids.iter().filter_map(|id| Some((*id, known.remove(id)?))).collect();
     Answer { items, problem }
@@ -188,7 +188,7 @@ fn parse_bundle(raw: &Value, currency: &str, time: u64) -> Option<(Price, Vec<It
 }
 
 /// What the prices of a country are in. The store answer above does not say it outright.
-pub(super) fn currency(country: &str) -> Result<String, String> {
+pub(crate) fn currency(country: &str) -> Result<String, String> {
     let name = format!("currency-{country}.json");
     let url = format!("{STEAM}/api/appdetails?appids={PRICED}&cc={country}&filters=price_overview");
     let raw = cached_json(&name, WEEK, &url, |v| parse_currency(v).is_some())?;
@@ -287,7 +287,7 @@ fn moment(value: &Value) -> Option<u64> {
 }
 
 /// None without a price, or with one in another currency than expected.
-fn parse_price(option: &Value, currency: &str) -> Option<Price> {
+pub(crate) fn parse_price(option: &Value, currency: &str) -> Option<Price> {
     // Countries do join the euro, and the currency was looked up days ago.
     let written = option["formatted_final_price"].as_str().unwrap_or_default();
     if written.contains('€') != (currency == "EUR") {

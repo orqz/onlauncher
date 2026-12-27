@@ -1,0 +1,63 @@
+# What Steam says about a game. The same format as texts.txt.
+Single-player | Alleen | Einzelspieler | Un joueur | Un jugador | Ένας παίκτης
+Multi-player | Multiplayer | Mehrspieler | Multijoueur | Multijugador | Πολλοί παίκτες
+PvP | PvP | PvP | JcJ | JcJ | PvP
+Online PvP | Online PvP | Online-PvP | JcJ en ligne | JcJ en línea | PvP σε σύνδεση
+LAN PvP | LAN-PvP | LAN-PvP | JcJ en LAN | JcJ en LAN | PvP σε LAN
+Shared/Split Screen PvP | PvP op één scherm | PvP an einem Bildschirm | JcJ en écran partagé | JcJ a pantalla compartida | PvP στην ίδια οθόνη
+Online Co-op | Online co-op | Online-Koop | Coop en ligne | Cooperativo en línea | Co-op σε σύνδεση
+LAN Co-op | LAN-co-op | LAN-Koop | Coop en LAN | Cooperativo en LAN | Co-op σε LAN
+Shared/Split Screen Co-op | Co-op op één scherm | Koop an einem Bildschirm | Coop en écran partagé | Cooperativo a pantalla compartida | Co-op στην ίδια οθόνη
+MMO | MMO | MMO | MMO | MMO | MMO
+Cross-Platform Multiplayer | Multiplayer tussen platforms | Plattformübergreifend | Multijoueur multiplateforme | Multijugador entre plataformas | Παιχνίδι μεταξύ πλατφορμών
+Remote Play Together | Remote Play Together | Remote Play Together | Remote Play Together | Remote Play Together | Remote Play Together
+OS | Systeem | System | Système | Sistema | Σύστημα
+Processor | Processor | Prozessor | Processeur | Procesador | Επεξεργαστής
+Graphics | Videokaart | Grafikkarte | Carte graphique | Tarjeta gráfica | Κάρτα γραφικών
+DirectX | DirectX | DirectX | DirectX | DirectX | DirectX
+Broadband Internet connection | Breedbandinternet | Breitband-Internet | Internet haut débit | Internet de banda ancha | Γρήγορο internet
+Storage | Opslag | Speicherplatz | Espace disque | Almacenamiento | Χώρος
+{n} available space | {n} vrije ruimte | {n} frei | {n} d'espace libre | {n} de espacio libre | {n} ελεύθερος χώρος
+Hard Drive | Harde schijf | Festplatte | Disque dur | Disco duro | Σκληρός δίσκος
+Hard Disk Space | Schijfruimte | Speicherplatz | Espace disque | Espacio en disco | Χώρος στον δίσκο
+Video Card | Videokaart | Grafikkarte | Carte graphique | Tarjeta gráfica | Κάρτα γραφικών
+Sound Card | Geluidskaart | Soundkarte | Carte son | Tarjeta de sonido | Κάρτα ήχου
+VR Support | VR-ondersteuning | VR-Unterstützung | Prise en charge VR | Compatible con RV | Υποστήριξη VR
+Additional Notes | Verder nog | Außerdem | À savoir aussi | Notas | Σημειώσεις
+English | Engels | Englisch | anglais | inglés | Αγγλικά
+French | Frans | Französisch | français | francés | Γαλλικά
+Italian | Italiaans | Italienisch | italien | italiano | Ιταλικά
+German | Duits | Deutsch | allemand | alemán | Γερμανικά
+Spanish - Spain | Spaans (Spanje) | Spanisch (Spanien) | espagnol (Espagne) | español (España) | Ισπανικά (Ισπανία)
+Spanish - Latin America | Spaans (Latijns-Amerika) | Spanisch (Lateinamerika) | espagnol (Amérique latine) | español (Latinoamérica) | Ισπανικά (Λατινική Αμερική)
+Arabic | Arabisch | Arabisch | arabe | árabe | Αραβικά
+Bulgarian | Bulgaars | Bulgarisch | bulgare | búlgaro | Βουλγαρικά
+Catalan | Catalaans | Katalanisch | catalan | catalán | Καταλανικά
+Croatian | Kroatisch | Kroatisch | croate | croata | Κροατικά
+Czech | Tsjechisch | Tschechisch | tchèque | checo | Τσεχικά
+Danish | Deens | Dänisch | danois | danés | Δανικά
+Dutch | Nederlands | Niederländisch | néerlandais | neerlandés | Ολλανδικά
+Finnish | Fins | Finnisch | finnois | finés | Φινλανδικά
+Greek | Grieks | Griechisch | grec | griego | Ελληνικά
+Hebrew | Hebreeuws | Hebräisch | hébreu | hebreo | Εβραϊκά
+Hindi | Hindi | Hindi | hindi | hindi | Χίντι
+Hungarian | Hongaars | Ungarisch | hongrois | húngaro | Ουγγρικά
+Indonesian | Indonesisch | Indonesisch | indonésien | indonesio | Ινδονησιακά
+Japanese | Japans | Japanisch | japonais | japonés | Ιαπωνικά
+Korean | Koreaans | Koreanisch | coréen | coreano | Κορεατικά
+Norwegian | Noors | Norwegisch | norvégien | noruego | Νορβηγικά
+Polish | Pools | Polnisch | polonais | polaco | Πολωνικά
+Portuguese | Portugees | Portugiesisch | portugais | portugués | Πορτογαλικά
+Portuguese - Portugal | Portugees (Portugal) | Portugiesisch (Portugal) | portugais (Portugal) | portugués (Portugal) | Πορτογαλικά (Πορτογαλία)
+Portuguese - Brazil | Portugees (Brazilië) | Portugiesisch (Brasilien) | portugais (Brésil) | portugués (Brasil) | Πορτογαλικά (Βραζιλία)
+Romanian | Roemeens | Rumänisch | roumain | rumano | Ρουμανικά
+Russian | Russisch | Russisch | russe | ruso | Ρωσικά
+Serbian | Servisch | Serbisch | serbe | serbio | Σερβικά
+Simplified Chinese | Vereenvoudigd Chinees | Chinesisch (vereinfacht) | chinois simplifié | chino simplificado | Απλοποιημένα κινέζικα
+Traditional Chinese | Traditioneel Chinees | Chinesisch (traditionell) | chinois traditionnel | chino tradicional | Παραδοσιακά κινέζικα
+Slovak | Slowaaks | Slowakisch | slovaque | eslovaco | Σλοβακικά
+Swedish | Zweeds | Schwedisch | suédois | sueco | Σουηδικά
+Thai | Thais | Thailändisch | thaï | tailandés | Ταϊλανδικά
+Turkish | Turks | Türkisch | turc | turco | Τουρκικά
+Ukrainian | Oekraïens | Ukrainisch | ukrainien | ucraniano | Ουκρανικά
+Vietnamese | Vietnamees | Vietnamesisch | vietnamien | vietnamita | Βιετναμέζικα

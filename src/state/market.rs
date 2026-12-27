@@ -16,7 +16,7 @@ use onlauncher_core::{
     },
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
     time::Duration,
 };
@@ -111,10 +111,16 @@ pub enum Line {
     Saving,
     Rating,
     Genre,
+    /// Only for a search, as the rows are from one store.
+    Store,
     Linux,
     Controller,
+    /// No music, videos or extras.
+    Games,
     Owned,
     Order,
+    /// Opens a good one of what is left.
+    Surprise,
     Clear,
 }
 
@@ -167,15 +173,18 @@ pub struct Market {
     pub made_up: bool,
 }
 
-const LINES: [Line; 9] = [
+const LINES: [Line; 12] = [
     Line::Price,
     Line::Saving,
     Line::Rating,
     Line::Genre,
+    Line::Store,
     Line::Linux,
     Line::Controller,
+    Line::Games,
     Line::Owned,
     Line::Order,
+    Line::Surprise,
     Line::Clear,
 ];
 const ORDERS: [(Order, &str); 6] = [
@@ -198,8 +207,22 @@ const UNDO: f32 = 5.0;
 pub type Spot = (Part, usize, Option<usize>, bool, bool, Filter);
 
 impl Market {
-    pub fn lines() -> impl Iterator<Item = Line> {
-        LINES.into_iter().filter(|line| *line != Line::Linux || cfg!(target_os = "linux"))
+    pub fn lines(&self) -> Vec<Line> {
+        let several = self.stores().len() > 1;
+        let has = |line: &Line| match line {
+            Line::Linux => cfg!(target_os = "linux"),
+            Line::Store => several,
+            _ => true,
+        };
+        LINES.into_iter().filter(has).collect()
+    }
+
+    /// Every store that sells something of what the search found.
+    fn stores(&self) -> Vec<String> {
+        let found = self.search.iter().filter_map(|search| search.found.as_ref()?.as_ref().ok()).flatten();
+        let names: BTreeSet<&String> =
+            found.flat_map(|found| found.local.iter().chain(&found.abroad)).map(|deal| &deal.store).collect();
+        names.into_iter().cloned().collect()
     }
 
     pub fn kind(&self) -> Kind {
@@ -255,9 +278,10 @@ impl Market {
             }
             Line::Linux => Look::Switch(filter.linux),
             Line::Controller => Look::Switch(filter.controller),
+            Line::Games => Look::Switch(filter.hide_dlc),
             Line::Owned => Look::Switch(filter.hide_owned),
-            Line::Genre | Line::Order => Look::List,
-            Line::Clear => Look::Button,
+            Line::Genre | Line::Store | Line::Order => Look::List,
+            Line::Surprise | Line::Clear => Look::Button,
         }
     }
 
@@ -280,12 +304,15 @@ impl Market {
                     GENRES.iter().find(|(_, tag)| Some(*tag) == filter.genre).map(|(name, _)| (*name).to_owned());
                 ("Genre", name.unwrap_or_else(any))
             }
+            Line::Store => ("Store", filter.stores.first().cloned().unwrap_or_else(any)),
+            Line::Games => ("Games only", String::new()),
             Line::Linux => ("Runs on Linux", String::new()),
             Line::Controller => ("With controller", String::new()),
             Line::Owned => ("Hide my games", String::new()),
             Line::Order => {
                 ("Sort by", ORDERS.iter().find(|(order, _)| *order == filter.order).map_or("", |(_, name)| name).into())
             }
+            Line::Surprise => ("Surprise me", String::new()),
             Line::Clear => ("Clear", String::new()),
         }
     }
@@ -293,6 +320,7 @@ impl Market {
     /// One step in a line. False when there is nothing further that way.
     fn step(&mut self, line: Line, way: i32) -> bool {
         let before = self.filter.clone();
+        let stores = self.stores();
         let filter = &mut self.filter;
         // Goes through a list and, if it is `round`, starts again after the end.
         let next = |at: usize, count: usize| (at as i32 + way).rem_euclid(count as i32) as usize;
@@ -328,8 +356,14 @@ impl Market {
             }
             Line::Linux => filter.linux = way > 0,
             Line::Controller => filter.controller = way > 0,
+            Line::Store => {
+                let at = stores.iter().position(|store| filter.stores.contains(store)).map_or(0, |at| at + 1);
+                filter.stores =
+                    next(at, stores.len() + 1).checked_sub(1).map(|at| stores[at].clone()).into_iter().collect();
+            }
+            Line::Games => filter.hide_dlc = way > 0,
             Line::Owned => filter.hide_owned = way > 0,
-            Line::Clear => {}
+            Line::Surprise | Line::Clear => {}
         }
         self.filter != before
     }
@@ -343,14 +377,16 @@ impl Market {
             Line::Genre => filter.genre = None,
             Line::Linux => filter.linux = false,
             Line::Controller => filter.controller = false,
+            Line::Store => filter.stores.clear(),
+            Line::Games => filter.hide_dlc = false,
             Line::Owned => filter.hide_owned = false,
             Line::Order => filter.order = Order::Best,
-            Line::Clear => {}
+            Line::Surprise | Line::Clear => {}
         }
     }
 
     fn line(&self) -> Line {
-        let lines: Vec<Line> = Self::lines().collect();
+        let lines = self.lines();
         lines[self.panel.unwrap_or(0).min(lines.len() - 1)]
     }
 }
@@ -475,10 +511,13 @@ fn wished(wishes: &[Wish], order: Vec<(usize, Standing)>, items: &HashMap<u32, I
     shown
 }
 
-fn from_search(found: &[Found]) -> Vec<(Deal, Label)> {
+/// With the best price of each, or the one in the store that is asked for.
+fn from_search(found: &[Found], stores: &BTreeSet<String>) -> Vec<(Deal, Label)> {
     let one = |found: &Found| {
         let mut label = Label::default();
-        let best = found.local.as_ref().or(found.abroad.first());
+        let mut offers = found.local.iter().chain(&found.abroad);
+        let first = offers.clone().next();
+        let best = offers.find(|deal| stores.is_empty() || stores.contains(&deal.store)).or(first);
         if best.is_none() {
             let words = if found.free {
                 "Free to play"
@@ -491,7 +530,8 @@ fn from_search(found: &[Found]) -> Vec<(Deal, Label)> {
         }
         let deal = best.cloned().unwrap_or_default();
         let (title, steam_appid) = (found.title.clone(), found.steam_appid.or(deal.steam_appid));
-        (Deal { title, steam_appid, image: found.image.clone().or(deal.image.clone()), ..deal }, label)
+        let (image, facts) = (found.image.clone().or(deal.image.clone()), deal.facts.clone().or(found.facts.clone()));
+        (Deal { title, steam_appid, image, facts, ..deal }, label)
     };
     found.iter().map(one).collect()
 }
@@ -586,6 +626,10 @@ impl App {
         let focus = self.sale().get(self.deal).map(|deal| (deal.title.clone(), deal.store.clone()));
         let now = now();
         self.market.context.now = now;
+        // What can't be seen should not hide anything.
+        if self.market.stores().len() < 2 {
+            self.market.filter.stores.clear();
+        }
         self.market.context.mine = Mine::games(self.games.iter());
         let empty = vec![];
         let feed = self.deals.as_ref().and_then(|deals| deals.as_ref().ok()).unwrap_or(&empty);
@@ -634,7 +678,7 @@ impl App {
         let shown = match (&self.market.search, word.kind) {
             (Some(search), _) => {
                 let found = search.found.as_ref().and_then(|found| found.as_ref().ok());
-                Some(sieve(found.map(|found| from_search(found)).unwrap_or_default()))
+                Some(sieve(found.map(|found| from_search(found, &filter.stores)).unwrap_or_default()))
             }
             (None, Kind::Free) => Some(free),
             (None, Kind::Wishes) => wishes.map(|wishes| {
@@ -711,8 +755,13 @@ impl App {
                 self.sort_market(false);
             }
             News::Found(number, found) => {
+                let line = self.market.line();
                 let Some(search) = self.market.search.as_mut().filter(|search| search.number == number) else { return };
                 search.found = Some(found);
+                // The filters may have a line for the stores now, so the chosen one stands somewhere else.
+                if self.market.panel.is_some() {
+                    self.market.panel = self.market.lines().iter().position(|other| *other == line);
+                }
                 self.sort_market(true);
             }
             News::Pictures(found) => {
@@ -818,11 +867,16 @@ impl App {
     /// There are far more deals than anybody looks at, so only those near the selected one get their picture.
     fn fetch_deal_pictures(&mut self, worker: &Worker) {
         const AHEAD: usize = 10;
-        if self.market.picturing || self.market.covers() {
+        if self.market.picturing {
             return;
         }
-        let near = self.sale().iter().skip(self.deal.saturating_sub(3)).take(3 + AHEAD);
-        let ids: Vec<u32> = near.filter(|deal| deal.image.is_none()).filter_map(|deal| deal.steam_appid).collect();
+        let covers = self.market.covers();
+        // Among covers only for games that have none.
+        let without = |deal: &&Deal| !covers || self.deal_art(deal).is_some_and(|art| art.cover.is_none());
+        let (before, ahead) = if covers { (2 * self.market.columns, 4 * self.market.columns) } else { (3, AHEAD) };
+        let near = self.sale().iter().skip(self.deal.saturating_sub(before)).take(before + ahead);
+        let ids: Vec<u32> =
+            near.filter(|deal| deal.image.is_none()).filter(without).filter_map(|deal| deal.steam_appid).collect();
         let new: Vec<u32> = ids.into_iter().filter(|id| self.market.pictured.insert(*id)).collect();
         if !new.is_empty() {
             self.market.picturing = true;
@@ -885,8 +939,8 @@ impl App {
         match action {
             Action::View if self.market.wishes_open() => {}
             Action::View => return self.press_panel(),
-            Action::Market(press) => self.press_market(press),
-            _ if self.market.part == Part::Panel => self.act_panel(action),
+            Action::Market(press) => self.press_market(press, worker),
+            _ if self.market.part == Part::Panel => self.act_panel(action, worker),
             Action::PageStep(step) if !self.market.covers() || self.market.wishes_open() => {
                 let last = self.market.words.len().saturating_sub(1);
                 self.open_row(self.market.row.saturating_add_signed(step as isize).min(last));
@@ -902,7 +956,7 @@ impl App {
         }
     }
 
-    fn press_market(&mut self, press: Press) {
+    fn press_market(&mut self, press: Press, worker: &Worker) {
         match press {
             Press::Word(row) => {
                 (self.market.part, self.market.panel) = (Part::Games, None);
@@ -912,11 +966,11 @@ impl App {
             Press::Filter => self.press_panel(),
             Press::Line(line) => {
                 (self.market.panel, self.market.part) = (Some(line), Part::Panel);
-                self.act_panel(Action::Accept);
+                self.act_panel(Action::Accept, worker);
             }
             Press::Step(line, way) => {
                 (self.market.panel, self.market.part) = (Some(line), Part::Panel);
-                self.act_panel(if way > 0 { Action::Right } else { Action::Left });
+                self.act_panel(if way > 0 { Action::Right } else { Action::Left }, worker);
             }
             Press::Second => {
                 (self.deal_button, self.market.second) = (true, true);
@@ -943,8 +997,8 @@ impl App {
         }
     }
 
-    fn act_panel(&mut self, action: Action) {
-        let (line, last) = (self.market.line(), Market::lines().count() - 1);
+    fn act_panel(&mut self, action: Action, worker: &Worker) {
+        let (line, last) = (self.market.line(), self.market.lines().len() - 1);
         let at = self.market.panel.unwrap_or(0);
         let changed = match action {
             Action::Back => return self.press_panel(),
@@ -962,6 +1016,16 @@ impl App {
                 self.market.panel = Some((at + 1).min(last));
                 return;
             }
+            // The two buttons stand side by side.
+            Action::Left if line == Line::Clear => {
+                self.market.panel = Some(at - 1);
+                return;
+            }
+            Action::Right if line == Line::Surprise => {
+                self.market.panel = Some(at + 1);
+                return;
+            }
+            Action::Accept if line == Line::Surprise => return self.surprise(worker),
             Action::Left => self.market.step(line, -1),
             Action::Right => self.market.step(line, 1),
             Action::Accept => match self.market.look(line) {
@@ -987,6 +1051,33 @@ impl App {
                 self.cue = Some(Cue::Toggle);
             }
             self.sort_market(true);
+        }
+    }
+
+    /// Opens a good game on a good sale, one of those that fit the filters.
+    fn surprise(&mut self, worker: &Worker) {
+        let seed =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos();
+        // Not the same one twice, if there is another.
+        let tries =
+            (0..4).filter_map(|more| deals::surprise(self.sale(), &self.market.context.mine, u64::from(seed) + more));
+        let found: Vec<usize> = tries.collect();
+        match found.iter().find(|at| **at != self.deal).or(found.first()) {
+            Some(&at) => {
+                self.deal = at;
+                self.open_deal(false, worker);
+            }
+            None => self.say("No game here is both loved and at half price"),
+        }
+    }
+
+    /// Friends were seen in these games.
+    pub fn friends_play(&mut self, ids: impl Iterator<Item = u32>) {
+        let friends = &mut self.market.context.friends;
+        let before = friends.len();
+        friends.extend(ids);
+        if friends.len() != before && !self.market.words.is_empty() {
+            self.sort_market(false);
         }
     }
 
@@ -1083,7 +1174,7 @@ impl App {
             self.toast = None;
             let title = wish.1.title.clone();
             wishes.put_back(wish);
-            self.say(format!("{title} is back"));
+            self.say(format!("{} is back", crate::words::name(&title)));
         } else {
             let Some((title, appid)) = self.sale().get(self.deal).map(|deal| (deal.title.clone(), deal.steam_appid))
             else {
@@ -1091,7 +1182,7 @@ impl App {
             };
             let Some(gone) = self.shop.wishes.as_mut().and_then(|wishes| wishes.remove(&title, appid)) else { return };
             self.market.removed = Some((gone, UNDO));
-            self.say(format!("{title} is off your wishlist. The same button brings it back"));
+            self.say(format!("{} is off your wishlist. The same button brings it back", crate::words::name(&title)));
         }
         self.cue = Some(Cue::Shelf);
         self.keep_wishes();
@@ -1196,7 +1287,7 @@ mod tests {
         }
         assert_eq!(app.market.say(Line::Price, "EUR").1, "€10");
         assert_eq!(app.sale().len(), 2);
-        let controller = Market::lines().position(|line| line == Line::Controller).unwrap();
+        let controller = app.market.lines().iter().position(|line| *line == Line::Controller).unwrap();
         act(&mut app, &[Action::Market(Press::Line(controller))]);
         assert_eq!(titles(&app), ["Jam"]);
         assert_eq!((app.market.filter.count(), app.cue.take()), (2, Some(Cue::Toggle)));
@@ -1214,13 +1305,94 @@ mod tests {
 
     #[test]
     fn every_line_of_the_filters_goes_both_ways() {
-        for line in Market::lines().filter(|line| *line != Line::Clear) {
+        for line in Market::default().lines().into_iter().filter(|line| ![Line::Surprise, Line::Clear].contains(line)) {
             let mut market = Market::default();
             let first = market.filter.clone();
             let way = if line == Line::Price { -1 } else { 1 };
             assert!(market.step(line, way) && market.filter != first, "{line:?}");
             assert!(market.step(line, -way) && market.filter == first, "{line:?}");
         }
+    }
+
+    #[test]
+    fn a_line_for_the_stores_does_not_move_the_chosen_one() {
+        let mut app = shop();
+        act(&mut app, &[Action::View]);
+        app.market.search = Some(Search { term: "cake".into(), number: 7, found: None });
+        let order = |app: &App| app.market.lines().iter().position(|line| *line == Line::Order);
+        app.market.panel = order(&app);
+        let sold = |store: &str| Found {
+            local: Some(Deal { store: store.into(), ..deal("Cake", 1, 499, 50) }),
+            ..Found::default()
+        };
+        let before = app.market.panel;
+        app.hear_market(News::Found(7, Ok(vec![sold("Steam"), sold("GOG")])));
+        assert!(app.market.panel == order(&app) && app.market.panel != before);
+    }
+
+    #[test]
+    fn a_search_can_be_kept_to_one_store() {
+        let mut app = shop();
+        app.market.look_for("cake".into());
+        app.tend_market(0.1, &Worker::default());
+        assert!(!app.market.lines().contains(&Line::Store));
+        let abroad = |store: &str| Deal {
+            store: store.into(),
+            us_only: true,
+            currency: "USD".into(),
+            facts: None,
+            ..deal("Cake", 1, 300, 0)
+        };
+        let cake = Found {
+            title: "Cake".into(),
+            steam_appid: Some(1),
+            local: Some(deal("Cake", 1, 499, 50)),
+            abroad: vec![abroad("GOG")],
+            ..Found::default()
+        };
+        let music = Found { title: "Cake Soundtrack".into(), abroad: vec![abroad("Fanatical")], ..Found::default() };
+        app.answer_search(Ok(vec![cake, music]));
+        let stores = |app: &App| app.sale().iter().map(|deal| deal.store.clone()).collect::<Vec<_>>();
+        assert_eq!(stores(&app), ["Steam", "Fanatical"]);
+        act(&mut app, &[Action::View]);
+        let at = |app: &App, line| app.market.lines().iter().position(|one| *one == line).unwrap();
+        // Fanatical, then GOG.
+        let store = at(&app, Line::Store);
+        act(&mut app, &[Action::Market(Press::Line(store)), Action::Right]);
+        assert_eq!((stores(&app), app.sale()[0].us_only), (vec!["GOG".to_owned()], true));
+        act(&mut app, &[Action::Shelf]);
+        let games = at(&app, Line::Games);
+        act(&mut app, &[Action::Market(Press::Line(games))]);
+        assert_eq!(titles(&app), ["Cake"]);
+        // Without the search nothing is left of its stores.
+        act(&mut app, &[Action::Market(Press::Line(store)), Action::Back, Action::Back]);
+        assert!(app.market.search.is_none() && app.market.filter.stores.is_empty());
+    }
+
+    #[test]
+    fn a_surprise_opens_a_good_deal() {
+        let mut app = shop();
+        act(&mut app, &[Action::View]);
+        let at = app.market.lines().iter().position(|line| *line == Line::Surprise).unwrap();
+        act(&mut app, &[Action::Market(Press::Line(at))]);
+        // Nothing is rated.
+        assert!(app.shop.sheet.is_none() && app.toast.is_some());
+        app.deals.as_mut().unwrap().as_mut().unwrap()[2].steam_positive = Some(95);
+        app.sort_market(true);
+        act(&mut app, &[Action::Right]);
+        assert_eq!(app.market.line(), Line::Clear);
+        act(&mut app, &[Action::Left, Action::Accept]);
+        assert_eq!(app.shop.sheet.as_ref().unwrap().title, "Jam");
+    }
+
+    #[test]
+    fn friends_have_a_row_only_when_they_play_something_on_sale() {
+        let mut app = shop();
+        let row = |app: &App| app.market.words.iter().any(|word| word.name == "Friends play these");
+        app.friends_play([99].into_iter());
+        assert!(!row(&app));
+        app.friends_play([4].into_iter());
+        assert!(row(&app));
     }
 
     #[test]

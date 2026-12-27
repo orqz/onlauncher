@@ -28,7 +28,7 @@ use onlauncher_core::{
     capture::{self, Recording, Take},
     overlay,
     pad::{Buttons, Place},
-    play::Stopper,
+    play::{Reminder, Stopper},
     typing::{self as desk, Visit},
 };
 use pads::{Button, News, Pads};
@@ -43,6 +43,8 @@ use typing::Typing;
 const LATE: f32 = 0.5;
 /// How long a message stays.
 const NOTE: f32 = 2.6;
+/// The same for one that nobody waits for.
+const REMINDER: f32 = 8.0;
 /// How long a row is held to end a game by force.
 const HOLD: f32 = 1.2;
 /// From holding a direction until it repeats, and from one repeat to the next.
@@ -53,7 +55,7 @@ const DOT: Duration = Duration::from_secs(3);
 pub fn plugin(app: &mut bevy::app::App) {
     let (tell, said) = mpsc::channel();
     let waker = (**app.world().resource::<EventLoopProxyWrapper>()).clone();
-    app.insert_resource(Over::new(Voice { tell, waker }, said))
+    app.insert_resource(Over::new(Voice { tell, round: 0, waker }, said))
         .add_systems(Update, (tend, menu::draw).chain().after(crate::views::Draw).before(crate::parts::Animate));
 }
 
@@ -71,8 +73,15 @@ enum Said {
 
 #[derive(Clone)]
 struct Voice {
-    tell: mpsc::Sender<Said>,
+    tell: mpsc::Sender<(u64, Said)>,
+    /// Goes up when a game is over. What was asked for that one is not for the next.
+    round: u64,
     waker: EventLoopProxy<WinitUserEvent>,
+}
+
+/// Answers to what an earlier game asked are dropped. A window that made room for one is put back by `typing::tidy`.
+fn heard(said: &mpsc::Receiver<(u64, Said)>, round: u64) -> Vec<Said> {
+    said.try_iter().filter(|(asked, _)| *asked == round).map(|(_, said)| said).collect()
 }
 
 impl Voice {
@@ -80,7 +89,7 @@ impl Voice {
     fn run(&self, job: impl FnOnce() -> Said + Send + 'static) {
         let voice = self.clone();
         std::thread::spawn(move || {
-            let _ = voice.tell.send(job());
+            let _ = voice.tell.send((voice.round, job()));
             voice.wake();
         });
     }
@@ -93,6 +102,46 @@ impl Voice {
 /// Whether the keyboard on screen is drawn from here.
 pub fn is_typing(over: Res<Over>) -> bool {
     over.open.is_some()
+}
+
+/// The way to Discord, which takes a moment. There is never more than one.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum Asks {
+    #[default]
+    Nothing,
+    Wanted,
+    /// The menu was closed before it was there.
+    Unwanted,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Arrival {
+    Type,
+    /// Nobody waits for it any more.
+    Back,
+    /// The keyboard is open already, and going back would leave it writing into the game.
+    Nothing,
+}
+
+impl Asks {
+    /// Whether to set off now.
+    fn ask(&mut self) -> bool {
+        std::mem::replace(self, Asks::Wanted) == Asks::Nothing
+    }
+
+    fn forget(&mut self) {
+        if *self == Asks::Wanted {
+            *self = Asks::Unwanted;
+        }
+    }
+
+    fn arrive(&mut self, menu: bool, typing: bool) -> Arrival {
+        match (std::mem::take(self), menu, typing) {
+            (_, _, true) => Arrival::Nothing,
+            (Asks::Wanted, true, _) => Arrival::Type,
+            _ => Arrival::Back,
+        }
+    }
 }
 
 /// The surface and what is drawn on it.
@@ -115,16 +164,21 @@ pub struct Over {
     old: Vec<(WindowWrapper<Sheet>, f32)>,
     menu: Option<Menu>,
     typing: Option<Typing>,
+    asks: Asks,
     /// What the keyboard on screen is drawn in.
     keyboard: Option<Entity>,
     /// The numbers were shown or hidden for this game only.
     changed: bool,
     /// A message, and how long it stays.
     note: Option<(String, f32)>,
+    /// Says how long it has been, when the user wants that for this game.
+    reminder: Option<Reminder>,
     recording: Option<(Mutex<Recording>, Option<Dot>)>,
     /// The game that a picture is wanted of, once the menu is out of the way.
     shooting: Option<String>,
     screen: Option<String>,
+    /// The monitor that the game is on. None leaves the choice to the desktop.
+    place: Option<String>,
     pressed: Option<Instant>,
     obs: Option<&'static str>,
     around: (bool, Option<bool>),
@@ -134,7 +188,7 @@ pub struct Over {
     asked: bool,
     /// Pictures are loaded for the menu.
     loads: bool,
-    said: Mutex<mpsc::Receiver<Said>>,
+    said: Mutex<mpsc::Receiver<(u64, Said)>>,
     voice: Voice,
 }
 
@@ -150,6 +204,7 @@ impl Over {
 
     fn close_menu(&mut self) {
         self.menu = None;
+        self.asks.forget();
         (self.direction, self.holding) = (None, None);
         if let Some(Ok(pads)) = self.pads.as_mut().map(Mutex::get_mut) {
             pads.take(false);
@@ -188,6 +243,7 @@ fn tend(
     let dt = time.delta_secs().min(0.05);
     let game = aside.running(real.elapsed_secs());
     if game.is_none() {
+        over.reminder = None;
         // Ends the file as well.
         if let Some((recording, _)) = &mut over.recording
             && let Ok(recording) = recording.get_mut()
@@ -195,12 +251,14 @@ fn tend(
             recording.stop();
         }
         if std::mem::take(&mut over.changed) {
-            overlay::tidy(&app.config);
+            overlay::tidy();
         }
     }
     let Some(game) = game.filter(|_| trip.phase == Phase::Gone) else {
         over.stop_typing(&mut app);
         over.close_menu();
+        over.asks = Asks::Nothing;
+        over.voice.round += 1;
         (over.pads, over.note, over.shooting, over.asked) = (None, None, None, false);
         over.tear_down(&mut commands);
         over.look_after(dt, &mut app);
@@ -214,6 +272,18 @@ fn tend(
         if over.shell.is_none() {
             over.shell = Shell::open().map(Mutex::new);
         }
+    }
+
+    let reminder = over.reminder.get_or_insert_with(|| {
+        let after = app.playing.as_ref().and_then(|id| app.config.start(id).remind);
+        Reminder::new(after, after.is_some())
+    });
+    // Another message goes first.
+    if over.note.is_none()
+        && over.shooting.is_none()
+        && let Some(words) = reminder.due(Duration::from_secs_f32(game.played.max(0.0)))
+    {
+        over.note = Some((words, REMINDER));
     }
 
     let news = match over.pads.as_mut().map(Mutex::get_mut) {
@@ -291,18 +361,20 @@ fn tend(
         }
     }
 
-    let said: Vec<_> = over.said.get_mut().map(|said| said.try_iter().collect()).unwrap_or_default();
+    let said: Vec<_> = over.said.get_mut().map(|said| heard(said, over.voice.round)).unwrap_or_default();
     for said in said {
         match said {
             Said::Obs(note) => over.obs = note,
             Said::Around(discord, numbers) => over.around = (discord, numbers),
-            // The menu may have been closed meanwhile.
-            Said::Visit(Ok(visit)) if over.menu.is_none() => visit.back(),
-            Said::Visit(Ok(visit)) => over.type_into(*visit, &mut app),
-            Said::Visit(Err(problem)) => {
-                over.say(problem);
-                over.close_menu();
-            }
+            Said::Visit(visit) => match (over.asks.arrive(over.menu.is_some(), over.typing.is_some()), visit) {
+                (Arrival::Type, Ok(visit)) => over.type_into(*visit, &mut app),
+                (Arrival::Type, Err(problem)) => {
+                    over.say(problem);
+                    over.close_menu();
+                }
+                (Arrival::Back, Ok(visit)) => visit.back(),
+                _ => {}
+            },
             Said::Closing(Ok(_)) => {}
             Said::Closing(Err(problem)) | Said::Picture(Err(problem)) => over.say(problem),
             Said::Picture(Ok(_)) => over.say("Screenshot saved"),
@@ -383,7 +455,7 @@ pub struct Running {
 }
 
 impl Over {
-    fn new(voice: Voice, said: mpsc::Receiver<Said>) -> Self {
+    fn new(voice: Voice, said: mpsc::Receiver<(u64, Said)>) -> Self {
         Self {
             shell: None,
             pads: None,
@@ -391,12 +463,15 @@ impl Over {
             old: vec![],
             menu: None,
             typing: None,
+            asks: Asks::default(),
             keyboard: None,
             changed: false,
             note: None,
+            reminder: None,
             recording: None,
             shooting: None,
             screen: None,
+            place: None,
             pressed: None,
             obs: None,
             around: (false, None),
@@ -416,6 +491,7 @@ impl Over {
             pads.take(true);
         }
         self.pressed = Some(pressed);
+        self.place = game.stopper.screen();
         self.voice.run(|| Said::Obs(capture::obs_note()));
         let stopper = game.stopper.clone();
         self.voice.run(move || {
@@ -482,7 +558,13 @@ impl Over {
                 app.config.comfort.microphone = !app.config.comfort.microphone;
                 app.save();
             }
-            Spot::Write if self.around.0 => self.voice.run(|| Said::Visit(Visit::discord().map(Box::new))),
+            Spot::Write if self.around.0 => {
+                if !self.asks.ask() {
+                    return;
+                }
+                let stopper = game.stopper.clone();
+                self.voice.run(move || Said::Visit(Visit::discord(&stopper.programs()).map(Box::new)));
+            }
             Spot::Write => self.type_into(Visit::stay(), app),
             Spot::Numbers => {
                 let shown = !self.around.1.unwrap_or(false);
@@ -538,7 +620,7 @@ impl Over {
                     std::thread::sleep(DOT);
                     voice.wake();
                 });
-                let dot = self.shell.as_mut().and_then(|shell| shell.get_mut().ok()?.dot());
+                let dot = self.shell.as_mut().and_then(|shell| shell.get_mut().ok()?.dot(self.screen.as_deref()));
                 self.recording = Some((Mutex::new(recording), dot));
             }
             Err(problem) => self.say(problem),
@@ -549,7 +631,7 @@ impl Over {
     /// Puts an empty surface over the game.
     fn set_up(&mut self, scale: &mut UiScale, commands: &mut Commands) {
         let Some(Ok(shell)) = self.shell.as_mut().map(Mutex::get_mut) else { return };
-        let sheet = shell.cover();
+        let sheet = shell.cover(self.place.as_deref());
         let ready = shell.wait(&sheet).and_then(|size| Some((size, surface::handle(&sheet)?)));
         let Some((size, handle)) = ready else {
             // Better no menu than a controller that does nothing.
@@ -644,5 +726,45 @@ impl Over {
         if shell.is_closed(&open.sheet) {
             self.shell = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fast_double_press_goes_to_discord_once() {
+        let mut asks = Asks::default();
+        assert!(asks.ask());
+        assert!(!asks.ask());
+        assert_eq!(asks.arrive(true, false), Arrival::Type);
+        assert_eq!(asks.arrive(false, true), Arrival::Nothing, "the keyboard is open");
+        assert!(asks.ask(), "again, later");
+    }
+
+    #[test]
+    fn a_late_answer_does_not_reach_the_next_game() {
+        let (tell, said) = mpsc::channel();
+        tell.send((1, Said::Visit(Ok(Box::new(Visit::stay()))))).unwrap();
+        tell.send((2, Said::Around(true, None))).unwrap();
+        assert!(matches!(heard(&said, 2)[..], [Said::Around(true, None)]));
+    }
+
+    #[test]
+    fn a_closed_menu_wants_nothing() {
+        let mut asks = Asks::default();
+        asks.ask();
+        asks.forget();
+        assert_eq!(asks.arrive(false, false), Arrival::Back);
+        // Opened again at once, without asking.
+        asks.ask();
+        asks.forget();
+        assert_eq!(asks.arrive(true, false), Arrival::Back);
+        // Asked again before the first answer.
+        asks.ask();
+        asks.forget();
+        assert!(!asks.ask());
+        assert_eq!(asks.arrive(true, false), Arrival::Type);
     }
 }

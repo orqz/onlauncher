@@ -4,8 +4,8 @@ mod left;
 mod list;
 pub mod words;
 
-pub(super) use left::{Stat, number, stats};
-pub(super) use words::fit;
+pub(super) use left::{Facts, Stat, stats};
+pub(super) use words::{fit, wrapped};
 
 use super::{Draw, Screen, Slide, launch::Launch, unit};
 use crate::words::name;
@@ -59,7 +59,7 @@ fn tap(mut app: ResMut<App>, mut targets: Query<(&Target, &mut Press)>) {
 /// Also while the screen is on its way out. Nothing is built before the window has opened.
 fn ready(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>) -> bool {
     let leaving = screens.iter().any(|(screen, slide)| *screen == Screen::Front && slide.seen() > 0.0);
-    boot.ready() && (leaving || matches!(Screen::of(&app), Screen::Library | Screen::Page))
+    boot.ready() && (leaving || matches!(Screen::of(&app), Screen::Library | Screen::Page | Screen::Options))
 }
 
 /// Building everything takes longer than a frame lasts, so these parts begin some frames after the first.
@@ -129,6 +129,13 @@ impl Layout {
     /// Room for words on the left, up to where the selected game stands out.
     fn words(&self) -> f32 {
         (self.left - list::OUT - 40.0 - left::EDGE).clamp(300.0, 880.0)
+    }
+
+    /// How much is seen of the words and buttons on the left while the panel of friends is this far open. They make way
+    /// where it would cover them.
+    fn beside(&self, friends: f32) -> f32 {
+        let free = self.screen.x - EDGE - friends::WIDTH - left::EDGE;
+        if self.words().max(left::BUTTONS) <= free { 1.0 } else { (1.0 - friends * 2.0).max(0.0) }
     }
 }
 
@@ -208,6 +215,8 @@ mod tests {
                 assert!(layout.top + list::HEIGHT <= layout.screen.y - INSET, "{layout:?}");
             }
         }
+        let beside = |wide| Layout::new(Vec2::new(wide, 1080.0), 1.0, true).beside(1.0);
+        assert_eq!([1500.0, 1728.0, 1920.0, 2580.0].map(beside), [0.0, 0.0, 0.0, 1.0]);
         let first = Layout::new(Vec2::new(2580.0, 1080.0), 4.0 / 3.0, true);
         assert_eq!((first.left, first.top, first.width), (2580.0 - 466.0 - 410.0, 108.0, 410.0));
     }

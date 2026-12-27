@@ -183,7 +183,6 @@ SELECT gameReleaseKey, type, value FROM ProductPurchaseDates
 Saturn
 Saturn BIOS
 Saved Games
-Saves
 Secret name
 Secret thing
 Secret tool
@@ -299,3 +298,48 @@ wordt gestart
 đang khởi động
 Ελληνικά
 γίνεται εκκίνηση
+Choose a {}
+ that fit your filters
+, {} at the lowest onlauncher has seen
+all of them
+the {} with a price
+{} for {}{}
+{} game{} for “{}”{}
+Left
+Return
+Right
+fullscreenstate {} {}
+togglespecialworkspace {}
+"sum": "{}"
+ Games Store
+{} {}{} left
+−{}% on {}, {}
+Discord
+, which is more than this computer has
+, which this computer has
+ is not installed.
+, because it 
+Left as it is, because it {}
+Prism Launcher
+{} file{}
+{} game{}
+onlauncher: play 
+Discord Updater
+ emulator
+last week
+title {}
+{} in {} session{}
+{} title
+{}% on Steam
+season pass
+{} game{} apart: only {}
+focusmonitor {}
+workspace {}
+The interface was not drawn: {}
+, {} new to you
+In a bundle{}{}
+ and 
+{} saved. The sum is on your own page
+{} is off your wishlist. The same button brings it back
+onlauncher {}.png
+onlauncher {} ({}).png

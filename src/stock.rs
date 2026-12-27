@@ -109,6 +109,7 @@ impl App {
             self.refill_picker(picked);
         }
         self.fill_you();
+        self.refill_review();
     }
 
     /// Takes the sessions that were written down. The games follow with the next answer.

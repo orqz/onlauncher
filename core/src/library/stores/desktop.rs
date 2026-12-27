@@ -9,35 +9,50 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const SOBER: &str = "org.vinegarhq.Sober";
-/// Launchers and helpers that call themselves games. Their games are found elsewhere.
+/// Launchers and helpers that call themselves games, by program or by the last part of their id. Their games are found
+/// elsewhere.
 const NO_GAMES: &[&str] = &[
     "steam",
+    "steam-native",
+    "steam-runtime",
+    "steamlink",
     "lutris",
     "heroic",
+    "heroic-games-launcher",
+    "hgl",
     "prismlauncher",
     "polymc",
     "multimc",
     "faugus",
+    "faugus-launcher",
+    "faugus-run",
     "bottles",
+    "bottles-cli",
     "itch",
     "minigalaxy",
     "gamehub",
     "cartridges",
     "vinegar",
     "protonup",
+    "protonup-qt",
+    "pupgui2",
     "protonplus",
     "protontricks",
+    "protontricks-launch",
     "goverlay",
     "mangohud",
     "playonlinux",
+    "playonlinux4",
     "onlauncher",
     "retroarch",
     "emulationstation",
+    "emulationstation-de",
     "es-de",
+    "org.es_de.frontend",
     "gamemode",
+    "gamemoderun",
     "gamescope",
     "winetricks",
-    "uri-handler",
 ];
 
 pub fn scan() -> Vec<Game> {
@@ -88,15 +103,14 @@ fn game(name: &str, text: &str, host: &Host) -> Option<Game> {
         return None;
     }
     let program = name_of(&shortcut.program).to_lowercase();
-    let known = |text: &str| NO_GAMES.iter().any(|name| text.contains(name));
     // Shortcuts that other launchers put there for their own games.
     let through_store = shortcut
         .args
         .iter()
         .any(|arg| ["steam:", "heroic:", "lutris:", "com.epicgames"].iter().any(|scheme| arg.starts_with(scheme)));
     if !sober
-        && (known(&name.to_lowercase())
-            || known(&program)
+        && (is_launcher(&name.to_lowercase())
+            || is_launcher(&program)
             || through_store
             || programs::identify(&shortcut.program).is_some())
     {
@@ -113,6 +127,20 @@ fn game(name: &str, text: &str, host: &Host) -> Option<Game> {
     let mut game = pc_game(format!("app:{name}"), title, source, launch);
     game.install_dir = shortcut.dir;
     Some(game)
+}
+
+/// Compares whole names, as a game can be called "Steamworld" or "Kitchen".
+fn is_launcher(name: &str) -> bool {
+    let name = name.strip_suffix(".appimage").unwrap_or(name);
+    // Downloaded programs have a version behind their name, or what they run on.
+    let version = name.match_indices(['-', '_']).find(|(at, _)| {
+        let rest = &name[at + 1..];
+        rest.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit())
+            || ["linux", "x86_64", "x86-64", "amd64"].iter().any(|system| rest.starts_with(system))
+    });
+    let bare = version.map_or(name, |(at, _)| &name[..at]);
+    let last = name.rsplit('.').next().unwrap_or(name);
+    name.ends_with("uri-handler") || [name, bare, last].iter().any(|name| NO_GAMES.contains(name))
 }
 
 fn is_there(program: &Path, host: &Host) -> bool {
@@ -173,5 +201,36 @@ mod tests {
         assert_eq!(games[0].launch, LaunchTarget::Exe { path: "quail".into(), args: vec!["--big".into()] });
         let args = ["run", "--command=sober", SOBER].map(str::to_owned).into();
         assert_eq!(games[1].launch, LaunchTarget::Exe { path: flatpak, args });
+    }
+
+    #[test]
+    fn launchers_are_known_by_their_whole_name() {
+        for launcher in [
+            "steam",
+            "com.valvesoftware.steam",
+            "net.lutris.lutris",
+            "io.itch.itch",
+            "com.usebottles.bottles",
+            "com.heroicgameslauncher.hgl",
+            "org.vinegarhq.vinegar",
+            "io.github.faugus.faugus-launcher",
+            "heroic-2.15.1-linux-x86_64.appimage",
+            "prismlauncher-linux-x86_64.appimage",
+            "osu-lazer-uri-handler",
+        ] {
+            assert!(is_launcher(launcher), "{launcher}");
+        }
+        for game in [
+            "kitchen",
+            "steamworld-dig",
+            "steam-engine",
+            "io.itch.someone.quail",
+            "witch",
+            "messagebottles",
+            "vinegarquest",
+            "org.steampunk.game",
+        ] {
+            assert!(!is_launcher(game), "{game}");
+        }
     }
 }

@@ -18,6 +18,8 @@ const BUFFER: u32 = 512;
 /// A sound that could not start by now would only confuse.
 const LATE: Duration = Duration::from_millis(200);
 const VOICES: usize = 12;
+/// Seconds to wait before trying to open the device again, each time.
+const PAUSES: [u64; 6] = [1, 2, 4, 8, 15, 30];
 /// Seconds to go silent in, when the window loses focus or something else takes over.
 const FADE: f32 = 0.25;
 
@@ -114,26 +116,59 @@ impl Output {
 
 fn run(orders: mpsc::Receiver<Order>, controls: mpsc::Receiver<Control>, broken: mpsc::Sender<Control>) {
     let mixer = Arc::new(Mutex::new((Mixer::new(), orders)));
-    let mut stream: Option<Stream> = None;
-    let mut number = 0;
-    for control in controls {
+    keep_open(&controls, &PAUSES.map(Duration::from_secs), |number| {
+        open(&mixer, &broken, number).inspect_err(|error| bevy::log::warn!("No sound: {error}")).ok()
+    });
+}
+
+/// Holds a stream while the app listens. One that breaks or can't be opened is tried again after each of the pauses.
+fn keep_open<S>(controls: &mpsc::Receiver<Control>, pauses: &[Duration], mut open: impl FnMut(u32) -> Option<S>) {
+    let mut stream: Option<S> = None;
+    let (mut number, mut tries, mut opened) = (0, 0, Instant::now());
+    let mut again: Option<Instant> = None;
+    loop {
+        let control = match again {
+            Some(due) => match controls.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(control) => Some(control),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            },
+            None => match controls.recv() {
+                Ok(control) => Some(control),
+                Err(_) => return,
+            },
+        };
         match control {
-            Control::Listen(true) if stream.is_some() => continue,
-            Control::Broken(which) if which != number || stream.is_none() => continue,
-            Control::Listen(true) => {}
-            Control::Listen(false) => {
-                thread::sleep(Duration::from_secs_f32(FADE + 0.05));
-                stream = None;
+            Some(Control::Listen(true)) if stream.is_some() => continue,
+            Some(Control::Listen(true)) => tries = 0,
+            Some(Control::Broken(which)) if which != number || stream.is_none() => continue,
+            Some(Control::Listen(false)) => {
+                if stream.is_some() {
+                    thread::sleep(Duration::from_secs_f32(FADE + 0.05));
+                }
+                (stream, again) = (None, None);
                 continue;
             }
-            Control::Broken(_) => {
-                drop(stream.take());
-                // Gives the system time to pick another device.
-                thread::sleep(Duration::from_secs(1));
+            Some(Control::Broken(_)) => {
+                stream = None;
+                // One that worked for a while is no part of the trouble before.
+                if pauses.last().is_some_and(|longest| opened.elapsed() > *longest) {
+                    tries = 0;
+                }
             }
+            None => {}
         }
-        number += 1;
-        stream = open(&mixer, &broken, number).inspect_err(|error| bevy::log::warn!("No sound: {error}")).ok();
+        // Gives the system time to pick another device.
+        if !matches!(control, Some(Control::Broken(_))) {
+            number += 1;
+            stream = open(number);
+            opened = Instant::now();
+        }
+        again = None;
+        if stream.is_none() {
+            again = pauses.get(tries).map(|pause| Instant::now() + *pause);
+            tries += 1;
+        }
     }
 }
 
@@ -302,4 +337,61 @@ fn limit(value: f32) -> f32 {
     const KNEE: f32 = 0.6;
     let over = value.abs() - KNEE;
     if over <= 0.0 { value } else { (KNEE + (1.0 - KNEE) * (over / (1.0 - KNEE)).tanh()).copysign(value) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plays with a pretend device. `works` says for each time whether it opens, and `act` gets the numbers of all tries.
+    fn pretend(works: fn(u32) -> bool, act: impl FnOnce(&mpsc::Sender<Control>, &mpsc::Receiver<u32>)) {
+        let (control, controls) = mpsc::channel();
+        let (tried, tries) = mpsc::channel();
+        let device = thread::spawn(move || {
+            keep_open(&controls, &[Duration::from_millis(5); 3], |number| {
+                tried.send(number).unwrap();
+                works(number).then_some(())
+            });
+        });
+        act(&control, &tries);
+        drop(control);
+        device.join().unwrap();
+    }
+
+    const SOON: Duration = Duration::from_secs(5);
+    const QUIET: Duration = Duration::from_millis(200);
+
+    #[test]
+    fn a_device_that_comes_back_late_is_found() {
+        pretend(
+            |number| number == 1 || number == 4,
+            |control, tries| {
+                control.send(Control::Listen(true)).unwrap();
+                assert_eq!(tries.recv_timeout(SOON), Ok(1));
+                control.send(Control::Broken(1)).unwrap();
+                assert_eq!([2, 3, 4], [(); 3].map(|()| tries.recv_timeout(SOON).unwrap()));
+                // An old message about the one before.
+                control.send(Control::Broken(1)).unwrap();
+                assert!(tries.recv_timeout(QUIET).is_err());
+            },
+        );
+    }
+
+    #[test]
+    fn it_gives_up_until_it_is_asked_again() {
+        pretend(
+            |_| false,
+            |control, tries| {
+                control.send(Control::Listen(true)).unwrap();
+                assert_eq!([1, 2, 3, 4], [(); 4].map(|()| tries.recv_timeout(SOON).unwrap()));
+                assert!(tries.recv_timeout(QUIET).is_err());
+                control.send(Control::Listen(true)).unwrap();
+                assert_eq!(tries.recv_timeout(SOON), Ok(5));
+                control.send(Control::Listen(false)).unwrap();
+                thread::sleep(QUIET);
+                tries.try_iter().for_each(drop);
+                assert!(tries.recv_timeout(QUIET).is_err(), "nobody listens");
+            },
+        );
+    }
 }

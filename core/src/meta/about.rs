@@ -96,7 +96,7 @@ pub fn players_online(game: &Game) -> Option<u32> {
     is_fresh(&cache_dir().join(format!("players-{appid}.json")), 2 * PLAYERS_AGE).then(|| count(&answer.ok()?))?
 }
 
-/// The add-ons of a game with their prices: first those on sale, then the others, then installed ones. Blocking.
+/// The add-ons of a game with their prices: first those on sale, then the others, then installed ones, and soundtracks last. Blocking.
 pub fn extras(game: &Game, about: &About, config: &Config) -> Result<Vec<Extra>, String> {
     let (Some(first), appid) = (about.extras.first(), sure_appid(game)?) else { return Ok(Vec::new()) };
     let ids = &about.extras[..about.extras.len().min(MOST_EXTRAS)];
@@ -104,7 +104,8 @@ pub fn extras(game: &Game, about: &About, config: &Config) -> Result<Vec<Extra>,
     let url = items_url(ids, &country, serde_json::json!({ "include_assets": true }));
     let name = format!("extras-{appid}-{first}-{country}.json");
     let answer = cached_json(&name, PRICES_AGE, &url, |answer| answer["response"]["store_items"].is_array())?;
-    let mut extras = parse_extras(&answer, &crate::library::installed_extras(appid));
+    let mut extras =
+        parse_extras(&answer, &crate::library::installed_extras(appid), deals::currency(&country).ok().as_deref());
     let pictures: Vec<_> =
         extras.iter().take(EXTRA_PICTURES).map(|(_, picture)| picture.iter().cloned().collect::<Vec<_>>()).collect();
     for ((extra, _), image) in extras.iter_mut().zip(download_all(&pictures)) {
@@ -369,15 +370,26 @@ fn without_html(html: &str) -> String {
     decode_entities(&plain).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn is_music(item: &Value) -> bool {
+    // The store's number for music.
+    let title = text(&item["name"]).to_lowercase();
+    item["type"] == 11
+        || title.contains("soundtrack")
+        || title.split(|c: char| !c.is_alphanumeric()).any(|word| word == "ost")
+}
+
 /// Each add-on with the address of its picture.
-fn parse_extras(answer: &Value, installed: &[u32]) -> Vec<(Extra, Option<String>)> {
+fn parse_extras(answer: &Value, installed: &[u32], currency: Option<&str>) -> Vec<(Extra, Option<String>)> {
     let mut extras: Vec<_> = list(&answer["response"]["store_items"])
         .iter()
         .filter_map(|item| {
             let appid = number(&item["appid"]).filter(|id| *id > 0.0)? as u32;
             let title = Some(text(&item["name"])).filter(|title| !title.is_empty() && item["visible"] != false)?;
             let offer = &item["best_purchase_option"];
-            let price = text(&offer["formatted_final_price"]);
+            let price =
+                currency.and_then(|currency| deals::parse_price(offer, currency)).map(|price| price.now.to_string());
+            // Steam's own way to write it, which differs from everywhere else in the app.
+            let price = price.unwrap_or_else(|| text(&offer["formatted_final_price"]));
             let price = if item["is_free"] == true { "Free".to_owned() } else { price };
             let format = text(&item["assets"]["asset_url_format"]);
             let picture = text(&item["assets"]["header"]);
@@ -394,12 +406,13 @@ fn parse_extras(answer: &Value, installed: &[u32]) -> Vec<(Extra, Option<String>
                 url: format!("{STEAM}/app/{appid}/"),
                 image: None,
             };
-            Some((extra, picture))
+            Some((is_music(item), extra, picture))
         })
         .collect();
     // Keeps the store's order, which has the newest first, among equals.
-    extras.sort_by_key(|(extra, _)| (extra.installed, extra.price.is_none(), extra.savings_percent == 0));
     extras
+        .sort_by_key(|(music, extra, _)| (*music, extra.installed, extra.price.is_none(), extra.savings_percent == 0));
+    extras.into_iter().map(|(_, extra, picture)| (extra, picture)).collect()
 }
 
 #[cfg(test)]
@@ -470,13 +483,35 @@ mod tests {
         odd["assets"]["asset_url_format"] = json!("steam/apps/../../x/${FILENAME}");
         let hidden = json!({ "id": 9, "success": 2 });
         let answer = json!({ "response": { "store_items": [item(1, "5€", 0), item(2, "1€", 80), item(3, "2€", 50), odd, hidden] } });
-        let extras = parse_extras(&answer, &[2]);
+        let extras = parse_extras(&answer, &[2], None);
         assert_eq!(extras.iter().map(|(extra, _)| extra.appid).collect::<Vec<_>>(), [3, 1, 4, 2]);
         assert_eq!((extras[0].0.price.as_deref(), extras[0].0.savings_percent), (Some("2€"), 50));
         let address = "https://shared.steamstatic.com/store_item_assets/steam/apps/3/header.jpg?t=1";
         assert_eq!(extras[0].1.as_deref(), Some(address));
         assert_eq!((&extras[2].0.price, &extras[2].1), (&None, &None));
         assert!(extras[3].0.installed);
+    }
+
+    #[test]
+    fn extras_have_the_usual_prices_and_music_comes_last() {
+        let item = |id: u32, name: &str, off: u32| {
+            json!({
+                "appid": id, "name": name,
+                "best_purchase_option": { "final_price_in_cents": "249", "formatted_final_price": "2,49€", "discount_pct": off }
+            })
+        };
+        let mut songs = item(5, "Gods & Songs", 0);
+        songs["type"] = json!(11);
+        let items = [
+            songs,
+            item(1, "Cake Official Soundtrack", 50),
+            item(2, "Cake - Frosting", 0),
+            item(3, "Cake OST", 0),
+            item(4, "Ghost Cake", 0),
+        ];
+        let extras = parse_extras(&json!({ "response": { "store_items": items } }), &[4], Some("EUR"));
+        assert_eq!(extras.iter().map(|(extra, _)| extra.appid).collect::<Vec<_>>(), [2, 4, 1, 5, 3]);
+        assert_eq!(extras[0].0.price.as_deref(), Some("€2.49"));
     }
 
     #[test]

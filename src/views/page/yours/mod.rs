@@ -11,7 +11,7 @@ mod list;
 mod place;
 mod words;
 
-pub use draw::Icons;
+pub use draw::{GLASS, Icons};
 
 use super::{
     Focus, Motion, Nodes,
@@ -33,7 +33,7 @@ use bevy::{
 };
 
 /// From the second part of the page to the third.
-const PAGE: f32 = 820.0;
+pub const PAGE: f32 = 820.0;
 /// How far the list comes from below.
 const RISE: f32 = 70.0;
 
@@ -44,13 +44,13 @@ pub fn systems() -> ScheduleConfigs<ScheduleSystem> {
 /// Three layers that move as one.
 #[derive(Clone, Copy)]
 pub struct Set {
-    light: Entity,
-    above: Entity,
-    dark: Entity,
+    pub light: Entity,
+    pub above: Entity,
+    pub dark: Entity,
 }
 
 impl Set {
-    fn all(self) -> [Entity; 3] {
+    pub fn all(self) -> [Entity; 3] {
         [self.light, self.above, self.dark]
     }
 }
@@ -60,6 +60,10 @@ pub struct Layers {
     part: Set,
     /// All achievements.
     list: Set,
+    /// The fourth part of the page.
+    pub more: Set,
+    /// The user's own pictures, between the third part and that.
+    pub own: Set,
 }
 
 /// Makes the layers in the right order around the plate and what is there already, which `between` makes.
@@ -68,18 +72,18 @@ pub fn layers<T>(
     layer: impl Fn(&mut Commands) -> Entity,
     between: impl FnOnce(&mut Commands) -> T,
 ) -> (Layers, T) {
-    let light = [layer(commands), layer(commands)];
+    let light = [(); 4].map(|()| layer(commands));
     let made = between(commands);
-    let above = [layer(commands), layer(commands)];
-    let dark = [layer(commands), layer(commands)];
+    let above = [(); 4].map(|()| layer(commands));
+    let dark = [(); 4].map(|()| layer(commands));
     let set = |at: usize| Set { light: light[at], above: above[at], dark: dark[at] };
-    (Layers { part: set(0), list: set(1) }, made)
+    (Layers { part: set(0), list: set(1), more: set(2), own: set(3) }, made)
 }
 
 impl Layers {
     /// Shows the dark copies only where the plate is.
     pub fn cover(&self, commands: &mut Commands, plate: Entity) {
-        for set in [self.part, self.list] {
+        for set in [self.part, self.list, self.more, self.own] {
             commands.entity(set.dark).insert(Covered(plate));
         }
     }
@@ -95,20 +99,20 @@ pub fn limits(focus: &Focus, room: Room) -> Option<(f32, f32)> {
 
 /// What the systems here change about nodes that are there already.
 #[derive(SystemParam)]
-struct Parts<'w, 's> {
-    commands: Commands<'w, 's>,
-    poses: Query<'w, 's, &'static mut Pose>,
+pub struct Parts<'w, 's> {
+    pub commands: Commands<'w, 's>,
+    pub poses: Query<'w, 's, &'static mut Pose>,
     fades: Query<'w, 's, &'static mut Fade>,
     flows: Query<'w, 's, &'static mut Flow>,
-    presses: Query<'w, 's, &'static mut Press>,
-    pictures: Query<'w, 's, &'static mut Picture>,
+    pub presses: Query<'w, 's, &'static mut Press>,
+    pub pictures: Query<'w, 's, &'static mut Picture>,
     texts: Query<'w, 's, &'static mut Text>,
     views: Query<'w, 's, &'static mut Visibility>,
     abouts: Query<'w, 's, &'static crate::views::parts::Cut>,
 }
 
 impl Parts<'_, '_> {
-    fn put(&mut self, node: Entity, at: Vec2) {
+    pub fn put(&mut self, node: Entity, at: Vec2) {
         if let Ok(mut pose) = self.poses.get_mut(node)
             && pose.at != at
         {
@@ -123,7 +127,7 @@ impl Parts<'_, '_> {
     }
 
     /// For a layer. What can't be seen can't be clicked either.
-    fn show(&mut self, layer: Entity, at: Vec2, seen: f32) {
+    pub fn show(&mut self, layer: Entity, at: Vec2, seen: f32) {
         self.put(layer, at);
         self.fade(layer, seen);
         if let Ok(mut view) = self.views.get_mut(layer) {
@@ -140,7 +144,7 @@ impl Parts<'_, '_> {
         }
     }
 
-    fn leave(&mut self, node: Entity, to: Vec2) {
+    pub fn leave(&mut self, node: Entity, to: Vec2) {
         match self.flows.get_mut(node) {
             Ok(mut flow) => flow.leave(0, to),
             Err(_) => self.commands.entity(node).despawn(),
@@ -148,7 +152,7 @@ impl Parts<'_, '_> {
     }
 
     /// The copies on the other heights give way together with the one that was pressed. Returns how much.
-    fn give_way(&mut self, copies: &[Entity]) -> f32 {
+    pub fn give_way(&mut self, copies: &[Entity]) -> f32 {
         let Some(press) = copies.first().and_then(|first| self.poses.get(*first).ok()).map(|pose| pose.press) else {
             return 1.0;
         };
@@ -174,13 +178,17 @@ fn travel(
     mut parts: Parts,
 ) {
     let dt = time.delta_secs().min(0.05);
-    let here = motion.open && app.strip == Strip::Yours;
+    let here = motion.open && matches!(app.strip, Strip::Yours | Strip::Pictures | Strip::More);
+    let below = motion.open && app.strip == Strip::More;
     // Another screen takes the page away as it is, just like the rest of it.
     let page = screens.iter().find(|(screen, _)| **screen == Screen::Page).map_or(0.0, |(_, slide)| slide.seen());
     if motion.open {
         motion.deep.follow(here as u8 as f32, Feel::SOFT, dt);
+        motion.last.follow(below as u8 as f32, Feel::SOFT, dt);
+        let past = matches!(app.strip, Strip::Pictures | Strip::More);
+        motion.past.follow(past as u8 as f32, Feel::SOFT, dt);
     } else if page < 0.02 {
-        (motion.deep, motion.list) = default();
+        (motion.deep, motion.list, motion.last, motion.past) = default();
     }
     let listing = motion.open && app.listing();
     motion.list.follow(listing as u8 as f32, Feel::NORMAL, dt);
@@ -191,7 +199,7 @@ fn travel(
     motion.far = !still.0 as u8 as f32;
     parts.show(nodes.shots, Vec2::new(0.0, motion.lift()), motion.second());
     let at = Vec2::new(0.0, motion.rest());
-    let seen = (deep * 1.7 - 0.7).max(0.0) * (1.0 - list * 2.2).max(0.0);
+    let seen = (deep * 1.7 - 0.7).max(0.0) * (1.0 - list * 2.2).max(0.0) * (1.0 - motion.past.at * 1.7).clamp(0.0, 1.0);
     for layer in nodes.yours.part.all() {
         parts.show(layer, at, seen);
     }
@@ -213,7 +221,20 @@ impl Motion {
 
     /// Where this part is, compared to its place.
     fn rest(&self) -> f32 {
-        self.far * ((1.0 - self.deep()) * PAGE - self.list.at.clamp(0.0, 1.0) * RISE)
+        self.far * ((1.0 - self.deep() - self.past.at.clamp(0.0, 1.0)) * PAGE - self.list.at.clamp(0.0, 1.0) * RISE)
+    }
+
+    /// The same for the user's own pictures.
+    pub fn pictures(&self) -> (f32, f32) {
+        let (past, last) = (self.past.at.clamp(0.0, 1.0), self.last.at.clamp(0.0, 1.0));
+        let seen = (past * 1.7 - 0.7).max(0.0) * (1.0 - last * 1.7).max(0.0) * self.deep();
+        (self.far * (1.0 - past - last) * PAGE, seen)
+    }
+
+    /// Where the fourth part is, compared to its place, and how much of it is there.
+    pub fn fourth(&self) -> (f32, f32) {
+        let here = self.last.at.clamp(0.0, 1.0);
+        (self.far * (1.0 - here) * PAGE, (here * 1.7 - 0.7).max(0.0) * self.deep())
     }
 
     /// How much of the second part is still seen.
@@ -325,6 +346,38 @@ mod tests {
         assert!(place.min.y >= 155.0 && place.max.y <= 983.0, "{place:?}");
         act(&mut app, &[Action::Back]);
         assert_eq!(cards(&mut app), 0);
+    }
+
+    #[test]
+    fn a_new_answer_makes_the_right_cards() {
+        let mut app = part(page(Achievements::Known(many()), 0));
+        act(&mut app, &[Action::Yours(crate::state::Spot::All)]);
+        let mut after = many();
+        let mut new = after.pop().unwrap();
+        new.unlocked = true;
+        new.name = "Fresh".into();
+        after.insert(0, new);
+        app.world_mut()
+            .resource_mut::<App>()
+            .receive(Msg::Achievements("steam:7".into(), Achievements::Known(after.clone())));
+        run(&mut app, 1.0);
+        // Every card says what the list has in its place.
+        let state = app.world().resource::<App>();
+        let list = state.page.yours.list.clone().unwrap();
+        let layer = app.world().resource::<Nodes>().yours.list.light;
+        let cards: Vec<_> = app.world().get::<Children>(layer).unwrap().iter().collect();
+        assert!(cards.len() >= 15);
+        for card in cards {
+            let Some(crate::input::Click(Action::Yours(crate::state::Spot::Listed(slot)))) = app.world().get(card)
+            else {
+                panic!("a card without a click")
+            };
+            let inside =
+                app.world().get::<Children>(card).unwrap().iter().flat_map(|part| app.world().get::<Children>(part));
+            let words: Vec<_> =
+                inside.flatten().filter_map(|part| app.world().get::<Text>(*part)).map(|text| text.0.clone()).collect();
+            assert!(words.contains(&after[list.shown[*slot]].name), "{slot}: {words:?}");
+        }
     }
 
     #[test]

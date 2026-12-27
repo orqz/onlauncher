@@ -243,7 +243,7 @@ pub fn update(
     if note.words != words
         && let Ok(mut text) = texts.get_mut(note.text)
     {
-        text.0.clone_from(&words);
+        text.0 = crate::words::say(&words);
         note.words = words;
     }
     note.x.follow(x, still.feel(Feel::QUICK), dt);

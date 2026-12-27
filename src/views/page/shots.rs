@@ -1,11 +1,16 @@
 //! The screenshots. The small ones of the first part grow into the large ones of the second.
-use super::{Focus, Motion, Nodes, place::Room, size};
+use super::{
+    Focus, Motion, Nodes,
+    place::{Room, SMALL},
+    size,
+};
 use crate::{
     art::Art,
     input::Click,
-    motion::{Feel, Still},
-    parts::{Fit, Flow, Paint, Picture, Pose, Press, at, filling, picture},
+    motion::{Feel, Spring, Still},
+    parts::{Fit, Flow, Line, Paint, Picture, Pose, Press, at, filling, picture},
     state::{Action, App, Strip},
+    theme,
     worker::Worker,
 };
 use bevy::{prelude::*, ui::LayoutConfig};
@@ -52,7 +57,13 @@ pub fn update(
     let paths = game.and_then(|game| app.detail(game)).map_or(&[][..], |details| &details.screenshots);
     let same = memory.game == motion.game && memory.shots.iter().map(|shot| &shot.path).eq(paths);
     if !same || !motion.open {
+        let framed = motion.focus.filter(|_| !motion.open).map(|focus| focus.item);
         for (order, shot) in memory.shots.drain(..).enumerate() {
+            if framed == Some((Strip::Screenshots, order)) {
+                // The plate stays behind, so the picture takes a frame of its own along.
+                let ring = Outline { width: px(RING * motion.down()), color: Color::NONE, ..default() };
+                commands.entity(shot.root).insert((ring, Line(theme::WHITE)));
+            }
             if let Ok(mut flow) = flows.get_mut(shot.root) {
                 flow.leave(order.min(3), BELOW);
             }
@@ -60,6 +71,14 @@ pub fn update(
     }
     if !motion.open {
         return;
+    }
+    let dt = time.delta_secs().min(0.05);
+    let (first, corner) = motion.room.shots(motion.buttons);
+    for (spring, goal) in motion.first.iter_mut().zip(corner.to_array()) {
+        if memory.shots.is_empty() {
+            *spring = Spring::rest(goal);
+        }
+        spring.follow(goal, still.feel(Feel::NORMAL), dt);
     }
     if !same || memory.shots.is_empty() {
         memory.game.clone_from(&motion.game);
@@ -83,13 +102,12 @@ pub fn update(
                 ))
                 .id();
             let node = Node { border_radius: BorderRadius::all(px(RADIUS)), ..filling() };
-            let small = pixels(motion.room.small(0), motion.unit);
+            let small = (SMALL.x * motion.unit).ceil() as u32;
             let picture = commands.spawn((picture(None, small, Fit::Cover(SHAPE), node), ChildOf(root))).id();
             memory.shots.push(Shot { path: path.clone(), root, picture });
         }
     }
 
-    let dt = time.delta_secs().min(0.05);
     if app.strip == Strip::Screenshots {
         motion.reel_goal = motion.room.reel(app.focus, paths.len(), motion.reel_goal);
     }
@@ -99,7 +117,6 @@ pub fn update(
     let lower = app.strip != Strip::Buttons;
     // Loaded once the page has come to rest, so that they are there when somebody goes down.
     let early = motion.age > 0.7;
-    let first = motion.room.shots();
     for (index, shot) in memory.shots.iter().enumerate() {
         let place = live(motion, index);
         let focused = app.strip == Strip::Screenshots && app.focus == index;
@@ -112,7 +129,7 @@ pub fn update(
                 press.tap();
             }
         }
-        let (small, large) = (pixels(motion.room.small(0), motion.unit), pixels(Room::large(index), motion.unit));
+        let (small, large) = ((SMALL.x * motion.unit).ceil() as u32, pixels(Room::large(index), motion.unit));
         if early || lower {
             art.get(&shot.path, large, &worker);
         }
@@ -128,7 +145,7 @@ pub fn update(
 
     // The plate waits under the first one, and grows out of it on the way down.
     let index = if app.strip == Strip::Screenshots { app.focus } else { 0 };
-    if matches!(app.strip, Strip::Offers | Strip::Yours) || memory.shots.is_empty() {
+    if matches!(app.strip, Strip::Offers | Strip::Yours | Strip::Pictures | Strip::More) || memory.shots.is_empty() {
         return;
     }
     let press =
@@ -147,7 +164,8 @@ fn moved(place: Rect, down: f32) -> Rect {
 
 /// Where a screenshot is right now.
 pub fn live(motion: &Motion, index: usize) -> Rect {
-    motion.room.between(index, motion.reel.at, motion.down(), motion.fewer.at.max(0.0))
+    let [x, y] = motion.first.map(|spring| spring.at);
+    motion.room.between(index, Vec2::new(x, y), motion.reel.at, motion.down())
 }
 
 /// The width to load a picture in, for a place of this size.

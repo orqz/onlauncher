@@ -119,7 +119,7 @@ impl Filter {
             && self.least_saving.is_none_or(|least| deal.savings_percent >= least)
             && self.least_rating.is_none_or(|least| deal.rating().is_some_and(|rating| rating >= least))
             && !(self.hide_owned && mine.has(deal.steam_appid, &deal.title))
-            && !(self.hide_dlc && deal.facts.as_ref().is_some_and(|facts| facts.kind != Kind::Game))
+            && !(self.hide_dlc && find::is_extra(&deal.title, deal.facts.as_ref()))
             && fact(self.controller, |facts| facts.controller)
             && fact(self.linux, runs_on_linux)
             && fact(self.couch, |facts| facts.couch)

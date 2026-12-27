@@ -206,10 +206,37 @@ impl Set {
         let extras = if self.price < self.everything { ", unless you want the extras" } else { "" };
         format!("The games one by one are cheaper, {}{extras}.", self.games)
     }
+
+    /// The same for next to its price, where there is little room.
+    pub fn note(&self) -> String {
+        let count = self.missing.len();
+        match count {
+            0 => "You have the games in it".into(),
+            1 if self.is_cheapest() => {
+                format!("{} less than the game", self.price.same(self.games.cents - self.price.cents))
+            }
+            _ if self.is_cheapest() => {
+                format!("{count} games, {} less than apart", self.price.same(self.games.cents - self.price.cents))
+            }
+            // Steam takes something off for those, so apart need not be cheaper.
+            _ if self.owned > 0 => format!("Costs you less, you have {} of it", self.owned),
+            _ if self.price == self.games => "The same as apart".into(),
+            _ => format!("{count} game{} apart: only {}", if count == 1 { "" } else { "s" }, self.games),
+        }
+    }
 }
 
-/// The bundles a game is in, best first. Blocking; one question per bundle.
-pub fn sets(item: &Item, owned: &BTreeSet<u32>, country: &str) -> Result<Vec<Set>, String> {
+/// The Steam bundles with this game in it. Blocking.
+pub fn sets_with(appid: u32, owned: &BTreeSet<u32>, config: &Config) -> Result<Vec<Set>, String> {
+    let country = price_country(config);
+    match ask(&[appid], &country, HOUR).items.get(&appid) {
+        Some(item) => sets(item, owned, &country),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The bundles a game is in, best first. One question per bundle.
+pub(super) fn sets(item: &Item, owned: &BTreeSet<u32>, country: &str) -> Result<Vec<Set>, String> {
     let bundles = item.choices.iter().filter_map(|choice| Some((choice, choice.bundle?))).take(BUNDLES);
     let mut sets = Vec::new();
     for (choice, id) in bundles {

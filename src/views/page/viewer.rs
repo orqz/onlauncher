@@ -1,8 +1,8 @@
-//! One screenshot as large as the window. It grows out of its place on the page and goes back there.
+//! One screenshot as large as the window, of the store or the user's own. It grows out of its place on the page and goes back there.
 use super::{
-    Motion, Nodes,
+    Motion, Nodes, own,
     place::mix,
-    shots::{RADIUS, SHAPE, live, pixels},
+    shots::{self, RADIUS, SHAPE, pixels},
     size,
 };
 use crate::{
@@ -22,6 +22,8 @@ pub const WINDOW: f32 = 44.0;
 pub const ARROW: f32 = 76.0;
 
 struct Parts {
+    /// Where the pictures come from.
+    strip: Strip,
     root: Entity,
     shade: Entity,
     pictures: Vec<(Entity, PathBuf)>,
@@ -56,13 +58,20 @@ pub fn update(
     app.bypass_change_detection().page.tap = false;
     let memory = &mut *memory;
     let dt = time.delta_secs().min(0.05);
-    let viewing = app.viewing && motion.open && app.strip == Strip::Screenshots;
+    let viewing = app.viewing && motion.open && matches!(app.strip, Strip::Screenshots | Strip::Pictures);
     if viewing && memory.parts.is_none() {
-        let shots = app.game().and_then(|game| app.detail(game)).map_or(&[][..], |details| &details.screenshots);
+        let shots: Vec<PathBuf> = match app.strip {
+            Strip::Pictures => app.own_shots().iter().map(|shot| shot.path.clone()).collect(),
+            _ => app
+                .game()
+                .and_then(|game| app.detail(game))
+                .map(|details| details.screenshots.clone())
+                .unwrap_or_default(),
+        };
         memory.open = Spring::rest(0.0);
         memory.at = Spring::rest(app.focus as f32);
         memory.chosen = app.focus;
-        memory.parts = Some(spawn(&mut commands, nodes.viewer, &motion, shots, app.focus));
+        memory.parts = Some(spawn(&mut commands, nodes.viewer, &motion, app.strip, &shots, app.focus));
         return;
     }
     let Some(parts) = &memory.parts else { return };
@@ -92,7 +101,7 @@ pub fn update(
         let full = Rect { min: full.min + aside, max: full.max + aside };
         let (place, seen, radius) = match index == memory.chosen {
             _ if still.0 => (full, open, WINDOW),
-            true => (mix(live(&motion, index), full, open), 1.0, RADIUS + (WINDOW - RADIUS) * open),
+            true => (mix(live(&motion, parts.strip, index), full, open), 1.0, RADIUS + (WINDOW - RADIUS) * open),
             // The others show up once there is room for them.
             false => (full, (open * 2.0 - 1.0).max(0.0), WINDOW),
         };
@@ -118,18 +127,30 @@ pub fn update(
     }
 }
 
+/// Where a picture is on the page right now.
+fn live(motion: &Motion, strip: Strip, index: usize) -> Rect {
+    if strip == Strip::Pictures { own::live(motion, index) } else { shots::live(motion, index) }
+}
+
 /// The largest place in the window for something of this shape.
 pub fn whole(window: Vec2, shape: f32) -> Rect {
     let size = Vec2::new(window.x.min(window.y * shape), window.y.min(window.x / shape));
     Rect::from_center_size(window / 2.0, size)
 }
 
-fn spawn(commands: &mut Commands, viewer: Entity, motion: &Motion, shots: &[PathBuf], chosen: usize) -> Parts {
+fn spawn(
+    commands: &mut Commands,
+    viewer: Entity,
+    motion: &Motion,
+    strip: Strip,
+    shots: &[PathBuf],
+    chosen: usize,
+) -> Parts {
     let root = commands.spawn((filling(), Click(Action::Back), ChildOf(viewer))).id();
     let shade = (filling(), BackgroundColor(Color::NONE), Paint(theme::GROUND), Fade(0.0), Pickable::IGNORE);
     let shade = commands.spawn((shade, ChildOf(root))).id();
     let pictures = shots.iter().enumerate().map(|(index, path)| {
-        let place = live(motion, index);
+        let place = live(motion, strip, index);
         let node = Node { border_radius: BorderRadius::all(px(RADIUS)), ..at(0.0, 0.0, place.width(), place.height()) };
         // It starts with the picture that is on the page already.
         let known = (index == chosen).then(|| path.clone());
@@ -161,5 +182,5 @@ fn spawn(commands: &mut Commands, viewer: Entity, motion: &Motion, shots: &[Path
     };
     let arrows =
         [arrow(commands, Icon::Previous, Action::Left, true), arrow(commands, Icon::Next, Action::Right, false)];
-    Parts { root, shade, pictures, arrows }
+    Parts { strip, root, shade, pictures, arrows }
 }

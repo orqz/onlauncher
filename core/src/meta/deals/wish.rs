@@ -17,6 +17,8 @@ pub struct Wish {
     pub added: u64,
     /// It was not out yet when it was last looked at.
     pub waiting: bool,
+    /// It went under the wished price, at this price and time, and the user has not looked yet.
+    pub news: Option<(Money, u64)>,
 }
 
 impl Wish {
@@ -96,17 +98,25 @@ pub struct Wishes {
     claimed: BTreeSet<String>,
 }
 
+const WORDS: saved::Words = saved::Words {
+    older: "Your wishlist was damaged. It is back as it was before the last change.",
+    missing: "Your wishlist was missing. It is back as it was before the last change.",
+    lost: "Some of your wishlist was damaged and is gone. The damaged file is kept.",
+    closed: "Your wishlist can't be read right now. Nothing you change in it is saved.",
+};
+
 impl Wishes {
     fn file() -> PathBuf {
         data_dir().join("wishes.json")
     }
 
     pub fn load() -> Self {
-        read_own(&Self::file())
+        saved::load(&Self::file(), Some(&WORDS))
     }
 
     pub fn save(&self) -> Result<(), String> {
-        write_own(&Self::file(), self)
+        let path = Self::file();
+        if saved::is_closed(&path) { Err(WORDS.closed.into()) } else { write_own(&path, self) }
     }
 
     pub fn find(&self, title: &str, appid: Option<u32>) -> Option<&Wish> {
@@ -180,12 +190,21 @@ impl Wishes {
 
     // ---- Money saved ----
 
-    /// The user says to have bought it at this price. Only then is it known what was saved.
-    pub fn buy(&mut self, deal: &Deal) {
-        self.remove(&deal.title, deal.steam_appid);
+    /// The user says to have bought it at this price. Only then is it known what was saved. Gives the wish back that
+    /// is no longer needed.
+    pub fn buy(&mut self, deal: &Deal) -> Option<(usize, Wish)> {
+        let wish = self.remove(&deal.title, deal.steam_appid);
         let paid = deal.now();
         let normal = paid.same((deal.normal_price.max(0.0) * 100.0).round() as u64);
         self.bought.push(Bought { title: deal.title.clone(), normal: normal.max_of(&paid), paid });
+        wish
+    }
+
+    /// It was not bought after all.
+    pub fn unbuy(&mut self, deal: &Deal) {
+        if let Some(at) = self.bought.iter().rposition(|bought| bought.title == deal.title) {
+            self.bought.remove(at);
+        }
     }
 
     /// How much less than the normal prices was paid, per currency.

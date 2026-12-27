@@ -9,6 +9,7 @@ mod icons;
 mod paint;
 mod picture;
 mod plate;
+mod pop;
 pub mod prompt;
 mod stars;
 
@@ -18,6 +19,7 @@ pub use icons::{Drawn, Icon, icon};
 pub use paint::{Contrast, Fade, Line, Paint, Pose, Shade};
 pub use picture::{Fit, Picture, crop, picture};
 pub use plate::{Covered, plate};
+pub use pop::Pop;
 pub use stars::{Stars, stars, stars_to_pick, step as step_stars, width as stars_width};
 
 use crate::theme::{self, text};
@@ -37,6 +39,7 @@ pub fn plugin(app: &mut bevy::app::App) {
         paint::plugin,
         picture::plugin,
         plate::plugin,
+        pop::plugin,
         stars::plugin,
     ));
 }

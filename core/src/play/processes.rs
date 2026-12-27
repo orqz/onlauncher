@@ -8,8 +8,10 @@ pub struct Process {
     pub group: u32,
     /// Only good for comparing. Tells programs apart that got the same number.
     pub started: u64,
-    /// The program, then its arguments.
+    /// The program, then its arguments. A program may write anything here.
     pub command: Vec<String>,
+    /// The file that really runs, if that can be known.
+    pub file: String,
 }
 
 pub use system::List;
@@ -32,20 +34,30 @@ mod system {
                 .filter_map(|pid| {
                     let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
                     let process = parse(pid, &String::from_utf8_lossy(&stat))?;
-                    Some(Process { command: command(pid), ..process })
+                    Some(Process { command: command(pid), file: file(pid), ..process })
                 })
                 .collect()
         }
 
         pub fn is_running(&mut self, pid: u32, started: u64) -> bool {
-            let stat = std::fs::read(format!("/proc/{pid}/stat")).unwrap_or_default();
-            parse(pid, &String::from_utf8_lossy(&stat)).is_some_and(|process| process.started == started)
+            self.started(pid) == Some(started)
+        }
+
+        pub fn started(&mut self, pid: u32) -> Option<u64> {
+            let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+            Some(parse(pid, &String::from_utf8_lossy(&stat))?.started)
         }
     }
 
     fn command(pid: u32) -> Vec<String> {
         let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
         raw.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect()
+    }
+
+    fn file(pid: u32) -> String {
+        std::fs::read_link(format!("/proc/{pid}/exe"))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     /// None for programs that have ended but were not collected yet.
@@ -63,6 +75,7 @@ mod system {
             group: number(2)? as u32,
             started: number(19)?,
             command: Vec::new(),
+            file: String::new(),
         })
     }
 }
@@ -94,6 +107,7 @@ mod system {
                         parent: p.parent().map_or(0, |parent| parent.as_u32()),
                         group: 0,
                         started: p.start_time(),
+                        file: program.clone().unwrap_or_default(),
                         command: program.into_iter().chain(args.skip(skip)).collect(),
                     }
                 })
@@ -101,10 +115,14 @@ mod system {
         }
 
         pub fn is_running(&mut self, pid: u32, started: u64) -> bool {
+            self.started(pid) == Some(started)
+        }
+
+        pub fn started(&mut self, pid: u32) -> Option<u64> {
             let pid = Pid::from_u32(pid);
             let kind = ProcessRefreshKind::nothing().without_tasks();
             self.0.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, kind);
-            self.0.process(pid).is_some_and(|p| p.start_time() == started)
+            Some(self.0.process(pid)?.start_time())
         }
     }
 }

@@ -32,8 +32,8 @@ const HEADING: f32 = 28.0;
 const ABOVE: f32 = 20.0;
 /// Between two offline faces.
 const FAINT_PITCH: Vec2 = Vec2::new((WIDTH - 2.0 * WORDS - FACE) / 9.0, 76.0);
-/// Height of the sentence about what is wrong.
-pub const TROUBLE: f32 = 62.0;
+/// Height of the sentence about what is wrong, which may take two lines.
+pub const TROUBLE: f32 = 76.0;
 
 /// What stands around a face.
 #[derive(Clone, Copy, PartialEq, Debug)]

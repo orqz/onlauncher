@@ -124,11 +124,19 @@ fn broken(sharp: &SharpArt, art: &Art) -> bool {
     [&sharp.cover, &sharp.hero, &sharp.logo].into_iter().flatten().any(|path| art.failed(path))
 }
 
+/// Leaves out what can't be shown even after it was fetched again, so nobody asks for it forever.
+fn usable(mut sharp: SharpArt, art: &mut Art) -> SharpArt {
+    for path in [&mut sharp.cover, &mut sharp.hero, &mut sharp.logo] {
+        path.take_if(|path| !art.renew(path));
+    }
+    sharp
+}
+
 pub fn update(
     trip: Res<Trip>,
     window: Option<Single<&Window>>,
     worker: Res<Worker>,
-    art: Res<Art>,
+    mut art: ResMut<Art>,
     mut app: ResMut<App>,
     mut friends: ResMut<Friends>,
     mut online: ResMut<Online>,
@@ -148,7 +156,7 @@ pub fn update(
             *friends = online.people(&app);
         }
     }
-    if !std::mem::replace(&mut online.focused, focused) && focused && app.stores.installing {
+    if !std::mem::replace(&mut online.focused, focused) && focused && app.stores.installing && app.playing.is_none() {
         app.rescan(&worker);
     }
     // A running game has the focus, so nothing is asked while somebody plays.
@@ -194,13 +202,19 @@ pub fn update(
     }
 
     for (id, found) in sharpener.take() {
-        app.sharp.insert(id, found);
+        app.sharp.insert(id, usable(found, &mut art));
         app.touch();
     }
     if let Some(sheet) = &app.shop.sheet {
         let Some(id) = sheet.appid.filter(|_| sheet.game.is_none()) else { return };
         let key = meta::app_key(id);
-        if focused && !app.sharp.contains_key(&key) && online.sharp_for.as_ref() != Some(&key) {
+        if app.sharp.get(&key).is_some_and(|sharp| broken(sharp, &art)) {
+            app.sharp.remove(&key);
+            online.sharp_for = None;
+        } else if focused
+            && app.sharp.get(&key).is_none_or(|art| *art == SharpArt::default())
+            && online.sharp_for.as_ref() != Some(&key)
+        {
             sharpener.near_apps(&[id]);
             online.sharp_for = Some(key);
         }
@@ -209,17 +223,18 @@ pub fn update(
     if app.tab == Tab::Deals {
         let Some(deal) = app.sale().get(app.deal) else { return };
         let Some(key) = deal.steam_appid.map(meta::app_key) else { return };
+        // Covers show many at once, so theirs are asked for by the line. The same game among others is another question.
+        let columns = if app.market.covers() { app.market.columns.clamp(1, 6) } else { 0 };
+        let asked = format!("{key} {columns}");
         if app.sharp.get(&key).is_some_and(|sharp| broken(sharp, &art)) {
             app.sharp.remove(&key);
             online.sharp_for = None;
-        } else if focused && app.settle > REST && online.sharp_for.as_ref() != Some(&key) {
-            // Covers show many at once, so theirs are asked for by the line.
-            let columns = if app.market.covers() { app.market.columns.clamp(1, 6) } else { 0 };
+        } else if focused && app.settle > REST && online.sharp_for.as_ref() != Some(&asked) {
             let line = app.deal - app.deal % columns.max(1);
             let around = line.saturating_sub(columns)..line + 2 * columns;
             let ids: Vec<_> = nearby(app.deal).chain(around).filter_map(|at| app.sale().get(at)?.steam_appid).collect();
             sharpener.near_apps(&ids);
-            online.sharp_for = Some(key);
+            online.sharp_for = Some(asked);
         }
         return;
     }
@@ -228,6 +243,7 @@ pub fn update(
     if app.sharp.get(&game.id).is_some_and(|sharp| broken(sharp, &art)) {
         let id = game.id.clone();
         app.sharp.remove(&id);
+        online.sharp_for = None;
         return;
     }
     if focused && app.settle > REST && online.sharp_for.as_ref() != Some(&game.id) {

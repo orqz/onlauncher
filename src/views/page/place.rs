@@ -10,15 +10,17 @@ pub const BOTTOM: f32 = 62.0;
 pub const HEAD: f32 = 76.0;
 /// The top of the second part.
 const START: f32 = 156.0;
-const GAP: f32 = 24.0;
+pub const GAP: f32 = 24.0;
 /// Screenshots in the first part.
-const SMALL: Vec2 = Vec2::new(356.0, 200.0);
+pub const SMALL: Vec2 = Vec2::new(356.0, 200.0);
 /// The first one of the second part, and those next to it.
 const LARGE: Vec2 = Vec2::new(995.0, 560.0);
 const PAIR: Vec2 = Vec2::new(476.0, 268.0);
 /// Room for the buttons of the first part.
 const BUTTONS: f32 = 966.0;
-const PRICES: f32 = 160.0;
+const ROW: f32 = 86.0;
+/// From their last word to the screenshots.
+pub const BESIDE: f32 = 40.0;
 /// The cards below, and from their headings to them.
 pub const CARD: f32 = 116.0;
 pub const HEADING: f32 = 60.0;
@@ -29,27 +31,23 @@ const LEAST: f32 = 300.0;
 pub struct Room(pub Vec2);
 
 impl Room {
-    /// How many screenshots stand in the first part.
-    pub fn shots(self) -> usize {
-        let free = self.0.x - RIGHT - BUTTONS;
-        (((free + GAP) / (SMALL.x + GAP)) as usize).clamp(1, 3)
+    /// How many screenshots stand in the first part, and the corner of the first one. `buttons` is where the row of
+    /// buttons ends. It grows with every button and with the language, and the screenshots make way: first there are
+    /// fewer of them, and then the last one stands above the row.
+    pub fn shots(self, buttons: f32) -> (usize, Vec2) {
+        let free = self.0.x - RIGHT - (buttons + BESIDE).max(BUTTONS);
+        let fit = (((free + GAP) / (SMALL.x + GAP)) as usize).min(3);
+        let count = fit.max(1);
+        let above = if fit == 0 { ROW + GAP } else { 0.0 };
+        (count, Vec2::new(self.0.x - RIGHT + GAP - count as f32 * (SMALL.x + GAP), self.0.y - BOTTOM - SMALL.y - above))
     }
 
     /// A screenshot in the first part. Those without room wait beyond the edge.
-    pub fn small(self, index: usize) -> Rect {
-        self.of(index, self.shots())
-    }
-
-    /// The longest row of buttons, with one for prices, needs the place of a screenshot on most screens.
-    pub fn is_tight(self) -> bool {
-        self.small(0).min.x < BUTTONS + PRICES
-    }
-
-    fn of(self, index: usize, count: usize) -> Rect {
+    pub fn small(self, index: usize, first: Vec2) -> Rect {
         let pitch = SMALL.x + GAP;
-        let start = self.0.x - RIGHT + GAP - count as f32 * pitch;
-        let away = if index < count { 0.0 } else { 100.0 };
-        let corner = Vec2::new(start + index as f32 * pitch + away, self.0.y - BOTTOM - SMALL.y);
+        let left = first.x + index as f32 * pitch;
+        let over = (left + SMALL.x - (self.0.x - RIGHT)) / pitch;
+        let corner = Vec2::new(left + 100.0 * over.clamp(0.0, 1.0), first.y);
         Rect::from_corners(corner, corner + SMALL)
     }
 
@@ -64,10 +62,9 @@ impl Room {
     }
 
     /// A screenshot on its way from the first part to the second. The upper ones hurry up, and those further back
-    /// come later, so that they never cover each other. `fewer` goes from 0 to 1 when one has to leave the first part.
-    pub fn between(self, index: usize, reel: f32, down: f32, fewer: f32) -> Rect {
-        let small = mix(self.small(index), self.of(index, self.shots() - 1), fewer);
-        let large = Self::large(index);
+    /// come later, so that they never cover each other.
+    pub fn between(self, index: usize, first: Vec2, reel: f32, down: f32) -> Rect {
+        let (small, large) = (self.small(index, first), Self::large(index));
         let (early, late) = (early(down), down * down);
         let part = match index {
             0 => Vec2::splat(down),
@@ -90,6 +87,33 @@ impl Room {
     /// The top of the cards.
     pub fn cards(self, shots: bool) -> f32 {
         if shots { self.0.y - BOTTOM - CARD } else { START + HEADING }
+    }
+
+    /// The fourth part, from left to right: how well the game runs, links, and add-ons. `links` is whether there are
+    /// any. Measured from the top of the cards. The last one is the whole row of add-ons.
+    pub fn facts(self, facts: usize, links: bool) -> [Rect; 3] {
+        let right = self.0.x - RIGHT;
+        let wide = right - EDGE > 2000.0;
+        let column = if wide { 330.0 } else { 270.0 };
+        // The words need no room behind them.
+        let facts = Rect::new(EDGE, 0.0, EDGE + column * facts as f32 - 30.0 * (facts > 0) as u8 as f32, CARD);
+        let start = if facts.width() > 0.0 { facts.max.x + if wide { 60.0 } else { 40.0 } } else { EDGE };
+        let pills = Rect::new(start, 0.0, start + if links { 396.0 } else { 0.0 }, CARD);
+        let start = if links { pills.max.x + if wide { 64.0 } else { 44.0 } } else { start };
+        [facts, pills, Rect::new(start, 0.0, right, CARD)]
+    }
+
+    /// How many facts there is room for next to the add-ons.
+    pub fn most_facts(self) -> usize {
+        if self.0.x > 1700.0 { 2 } else { 1 }
+    }
+
+    /// An add-on in its row, and how many of them fit.
+    pub fn extra(row: Rect, index: usize) -> (Rect, usize) {
+        let count = (((row.width() + CARD_GAP) / (470.0 + CARD_GAP)) as usize).max(1);
+        let width = ((row.width() + CARD_GAP) / count as f32 - CARD_GAP).min(740.0);
+        let left = row.min.x + index as f32 * (width + CARD_GAP);
+        (Rect::new(left, 0.0, left + width, CARD), count)
     }
 
     /// Left edge and width of the first price, and how many fit. The rest follow at `price`.
@@ -136,31 +160,48 @@ mod tests {
     fn everything_stays_in_the_window() {
         for screen in SCREENS {
             let room = Room(screen);
-            assert!(room.small(0).min.x >= BUTTONS, "{screen}");
-            assert_eq!(room.small(room.shots() - 1).max.x, screen.x - RIGHT);
-            assert!(room.small(room.shots()).min.x > screen.x);
+            for buttons in [0.0, 1100.0, 1400.0, 1700.0] {
+                let (count, first) = room.shots(buttons);
+                let place = room.small(0, first);
+                assert!(
+                    place.min.x >= buttons + BESIDE || place.max.y <= screen.y - BOTTOM - ROW,
+                    "{screen} {buttons}"
+                );
+                assert_eq!(room.small(count - 1, first).max.x, screen.x - RIGHT);
+                assert!(room.small(count, first).min.x > screen.x);
+            }
             assert!(room.cards(true) - HEADING > Room::large(2).max.y);
             for times in [false, true] {
                 let last = room.price(room.offers(times) - 1, times);
                 assert!((last.max.x - (screen.x - RIGHT)).abs() < 0.1 && last.width() >= LEAST, "{screen}");
             }
         }
-        assert_eq!(Room(SCREENS[0]).shots(), 3);
-        // Only the widest one has room for the button for prices next to all its screenshots.
-        assert_eq!(SCREENS.map(|screen| Room(screen).is_tight()), [false, true, true, true]);
+        assert_eq!(SCREENS.map(|screen| Room(screen).shots(0.0).0), [3, 2, 1, 1]);
+        assert_eq!(SCREENS.map(|screen| Room(screen).shots(1110.0).0), [3, 1, 1, 1]);
+        for screen in SCREENS {
+            let room = Room(screen);
+            let [facts, links, extras] = room.facts(room.most_facts(), true);
+            assert!(facts.max.x < links.min.x && links.max.x < extras.min.x);
+            let (card, count) = Room::extra(extras, 0);
+            assert!(
+                card.width() >= 440.0 && Room::extra(extras, count - 1).0.max.x <= screen.x - RIGHT + 0.1,
+                "{screen} {card:?}"
+            );
+        }
     }
 
     #[test]
     fn screenshots_do_not_cover_each_other_on_the_way() {
         for screen in SCREENS {
             let room = Room(screen);
-            for (step, fewer) in (0..=50).flat_map(|step| [(step, 0.0), (step, 0.5), (step, 1.0)]) {
-                let places = (0..7).map(|index| room.between(index, 0.0, step as f32 / 50.0, fewer));
+            for (step, buttons) in (0..=50).flat_map(|step| [(step, 0.0), (step, 1110.0), (step, 1500.0)]) {
+                let first = room.shots(buttons).1;
+                let places = (0..7).map(|index| room.between(index, first, 0.0, step as f32 / 50.0));
                 let places: Vec<_> = places.filter(|place| place.min.x < screen.x).collect();
                 for (index, place) in places.iter().enumerate() {
                     for other in &places[index + 1..] {
                         let common = place.intersect(*other).size();
-                        assert!(common.min_element() < 12.0, "{screen} {step} {fewer} {index} {common}");
+                        assert!(common.min_element() < 12.0, "{screen} {step} {buttons} {index} {common}");
                     }
                 }
             }

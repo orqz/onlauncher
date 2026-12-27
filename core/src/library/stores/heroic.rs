@@ -45,6 +45,9 @@ pub fn owned() -> Vec<Game> {
     config_dirs().iter().flat_map(|dir| [owned_in(dir), amazon(dir)].concat()).collect()
 }
 
+/// What Heroic installs next to GOG's games. It is listed like a game.
+const REDISTRIBUTABLES: &str = "gog-redist";
+
 /// Asked to start a game that is not installed, Heroic offers to install it.
 fn owned_in(config: &Path) -> Vec<Game> {
     [("legendary_library", "library", Source::Epic), ("gog_library", "games", Source::Gog)]
@@ -57,7 +60,8 @@ fn owned_in(config: &Path) -> Vec<Game> {
                 .filter(|info| info.get("installable").and_then(Value::as_bool) != Some(false))
                 .filter_map(|info| {
                     let title = json_text(info, "title")?.to_owned();
-                    Some(game(json_text(info, "app_name")?, title, source, None).1)
+                    let app = json_text(info, "app_name").filter(|app| *app != REDISTRIBUTABLES)?;
+                    Some(game(app, title, source, None).1)
                 });
             games.collect::<Vec<_>>()
         })
@@ -91,7 +95,7 @@ fn gog(config: &Path) -> Named {
         .iter()
         .filter(|info| !is_dlc(info))
         .filter_map(|info| {
-            let app = json_text(info, "appName")?;
+            let app = json_text(info, "appName").filter(|app| *app != REDISTRIBUTABLES)?;
             let dir = json_text(info, "install_path");
             let title = match titles.get(app) {
                 Some(title) => (*title).to_owned(),
@@ -159,10 +163,11 @@ fn game(app: &str, title: String, source: Source, dir: Option<&str>) -> (String,
     (app.to_owned(), game)
 }
 
-/// Unix seconds of a UTC time such as `2026-01-31T18:30:00.000Z`.
+/// Unix seconds of a time such as `2026-01-31T18:30:00.000Z` or `2026-01-31T19:30:00+01:00`.
 pub(super) fn unix_time(text: &str) -> Option<u64> {
     let (date, time) = text.split_once('T')?;
     let [year, month, day] = numbers(date, '-')?;
+    let (time, zone) = time.split_at(time.find(['+', '-']).unwrap_or(time.len()));
     let [hour, minute, second] = numbers(time.split(['.', 'Z']).next()?, ':')?;
     if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
@@ -171,7 +176,15 @@ pub(super) fn unix_time(text: &str) -> Option<u64> {
     let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
     let days = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 1;
     const DAYS_TO_1970: u64 = 719_468;
-    Some((days - DAYS_TO_1970) * 86_400 + hour * 3_600 + minute * 60 + second)
+    let there = (days - DAYS_TO_1970) * 86_400 + hour * 3_600 + minute * 60 + second;
+    there.checked_add_signed(-ahead(zone).unwrap_or(0))
+}
+
+/// Seconds that a zone such as `+01:00` is ahead of UTC.
+fn ahead(zone: &str) -> Option<i64> {
+    let (hours, minutes) = zone.get(1..)?.split_once(':')?;
+    let seconds = hours.parse::<u8>().ok()? as i64 * 3_600 + minutes.parse::<u8>().ok()? as i64 * 60;
+    Some(if zone.starts_with('-') { -seconds } else { seconds })
 }
 
 fn numbers(text: &str, separator: char) -> Option<[u64; 3]> {
@@ -213,6 +226,7 @@ mod tests {
         config.write(
             "gog_store/installed.json",
             r#"{ "installed": [ { "appName": "77", "install_path": "/games/old" },
+                                { "appName": "gog-redist", "install_path": "/games/redist" },
                                 { "appName": "78", "install_path": "/games/Untitled One" } ] }"#,
         );
         config.write("store_cache/gog_library.json", r#"{ "games": [ { "app_name": "77", "title": "Old Quest" } ] }"#);
@@ -254,7 +268,10 @@ mod tests {
                 { "title": "Nameless" } ],
                 "__timestamp.library": "yesterday" }"#,
         );
-        config.write("store_cache/gog_library.json", r#"{ "games": [ { "app_name": "77", "title": "Old Quest" } ] }"#);
+        config.write(
+            "store_cache/gog_library.json",
+            r#"{ "games": [ { "app_name": "77", "title": "Old Quest" }, { "app_name": "gog-redist", "title": "Helpers" } ] }"#,
+        );
         let games = owned_in(&config.0);
         let found: Vec<_> = games.iter().map(|g| (g.id.as_str(), g.title.as_str(), g.source)).collect();
         assert_eq!(found, [("epic:Quail", "Quail Quest", Source::Epic), ("gog:77", "Old Quest", Source::Gog)]);
@@ -278,6 +295,10 @@ mod tests {
     fn converts_times() {
         assert_eq!(unix_time("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(unix_time("2000-03-01T00:00:00.000Z"), Some(951_868_800));
+        for same in ["2000-03-01T00:00:00+00:00", "2000-03-01T02:00:00.5+02:00", "2000-02-29T19:00:00-05:00"] {
+            assert_eq!(unix_time(same), Some(951_868_800), "{same}");
+        }
+        assert_eq!(unix_time("1970-01-01T00:00:00+02:00"), None);
         for bad in ["", "yesterday", "2024-13-01T00:00:00Z", "2024-01T00:00:00Z", "1969-12-31T00:00:00Z"] {
             assert_eq!(unix_time(bad), None, "{bad}");
         }

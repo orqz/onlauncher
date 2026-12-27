@@ -15,7 +15,7 @@ use crate::{
     theme,
     views::{Screen, differs, home},
 };
-use bevy::prelude::*;
+use bevy::{prelude::*, text::LineHeight};
 use onlauncher_core::pad::Place;
 
 const HEIGHT: f32 = 66.0;
@@ -86,7 +86,7 @@ fn reason(app: &App) -> Option<Empty> {
         _ if app.games.is_empty() => {
             ("Add your first game".into(), Some(("Add games", Icon::Add, Action::Open(Tab::Add))))
         }
-        Some(wanted) => (format!("No game called {}", wanted.trim()), None),
+        Some(wanted) => (format!("No game called {}", crate::words::name(wanted.trim())), None),
         None if app.grid.sift.is_some() => ("No game fits".into(), None),
         None if app.grid.count() > 0 => {
             ("No game fits".into(), Some(("Clear the filters", Icon::Again, Action::Sift(Spot::Clear))))
@@ -127,7 +127,14 @@ pub fn empty(
         ..at(layout.left, layout.screen.y * 0.36, layout.room, 300.0)
     };
     let part = commands.spawn((node, Flow::arrive(1, Vec2::new(0.0, 40.0)), Pickable::IGNORE, ChildOf(screen))).id();
-    commands.entity(part).with_child(label(words, 52.0, 700, theme::WHITE));
+    // It may be about a long search.
+    let (words, size) = home::fit(&words, layout.room, &[(52.0, 1), (40.0, 2)]);
+    let words = (theme::text(words, size, 700, Color::NONE), LineHeight::RelativeToFont(1.2), Paint(theme::WHITE));
+    let shape = (
+        TextLayout::new(Justify::Center, LineBreak::WordOrCharacter),
+        Node { max_width: px(layout.room), ..default() },
+    );
+    commands.entity(part).with_child((words, shape));
     if let Some((words, icon, action)) = button {
         commands.entity(part).with_child((main_button(words, icon), Click(action)));
     }
@@ -159,7 +166,10 @@ pub fn signs(
             ],
         },
         (_, Some(removed)) if on && app.grid.in_tiles() => {
-            vec![(None, format!("{} is deleted", removed.collection.1.name)), sign(Place::Left, "Undo")]
+            vec![
+                (None, format!("{} is deleted", crate::words::name(&removed.collection.1.name))),
+                sign(Place::Left, "Undo"),
+            ]
         }
         _ => vec![],
     };

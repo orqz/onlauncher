@@ -516,8 +516,10 @@ pub fn read(
     let wheel = match Screen::of(&app) {
         _ if app.covered() => None,
         _ if app.choices.is_some() => Some((Action::Up, Action::Down)),
-        Screen::Library | Screen::Front | Screen::Settings | Screen::Add => Some((Action::Up, Action::Down)),
-        Screen::Page if app.trailer.is_some() || app.listing() => None,
+        Screen::Library | Screen::Front | Screen::Settings | Screen::Options | Screen::Add => {
+            Some((Action::Up, Action::Down))
+        }
+        Screen::Page if app.trailer.is_some() || app.listing() || app.is_reading() => None,
         Screen::Page if app.viewing => Some((Action::Left, Action::Right)),
         Screen::Page => Some((Action::Up, Action::Down)),
         Screen::Price if app.trailer.is_some() => None,
@@ -525,7 +527,7 @@ pub fn read(
         Screen::Price => Some((Action::PageStep(-1), Action::PageStep(1))),
         Screen::Deals if app.market.covers() => Some((Action::Up, Action::Down)),
         Screen::Deals => Some((Action::Left, Action::Right)),
-        Screen::Picker => Some((Action::Up, Action::Down)),
+        Screen::Picker | Screen::Review => Some((Action::Up, Action::Down)),
         Screen::You if app.you.is_shelf() => Some((Action::Left, Action::Right)),
         Screen::You => Some((Action::Up, Action::Down)),
         // It scrolls freely, line by line of covers.

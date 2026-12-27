@@ -16,9 +16,11 @@ use crate::{
     parts::{Exit, Fade, Flow, Line, Paint, Picture, Pose},
     state::{Action, App, Zone},
     theme,
+    views::Portal,
 };
 use bevy::prelude::*;
 use pieces::{Around, Face, Parts};
+pub use places::WIDTH;
 use places::{ART, FACE, Heading, Kind, Spot};
 
 /// Where the open panel starts and how much it leaves free below, from the edges of the screen.
@@ -98,7 +100,7 @@ pub fn update(
     app: Res<App>,
     friends: Res<Friends>,
     still: Res<Still>,
-    layout: Res<Layout>,
+    (layout, portal): (Res<Layout>, Res<Portal>),
     screens: Query<(Entity, &Screen)>,
     mut stage: ResMut<Stage>,
     mut poses: Query<&mut Pose>,
@@ -185,6 +187,7 @@ pub fn update(
             (node.width, node.height, node.top) = wanted;
         }
     }
+    put(&mut commands, &mut poses, parts.panel, portal.push(Screen::Library, IVec2::X), Vec2::ONE);
     if let Ok(mut node) = nodes.get_mut(parts.body) {
         let wanted = px(places::TROUBLE * memory.trouble.at);
         if node.bottom != wanted {
@@ -302,6 +305,7 @@ pub fn update(
                         false => 0.1,
                     })
                 };
+                let first = memory.people.is_empty();
                 if !scrolled {
                     memory.late = wait + STEP;
                 }
@@ -310,7 +314,9 @@ pub fn update(
                     id: friend.id.clone(),
                     looks: friend.clone(),
                     face: pieces::face(&mut commands, parts.faces, friend),
-                    place: [spot.face.x, spot.face.y].map(Spring::rest),
+                    // Who comes online slides in from the edge of the window.
+                    place: [spot.face.x + if scrolled || growing || first { 0.0 } else { 64.0 }, spot.face.y]
+                        .map(Spring::rest),
                     size: Spring::rest(scrolled as u8 as f32),
                     here: Spring::rest((entry.group != Group::Offline) as u8 as f32),
                     dot: dot(friend.status),
@@ -388,7 +394,7 @@ pub fn update(
             let feel = if leaving { Feel::QUICK } else { Feel::POP };
             person.size.follow(!leaving as u8 as f32, still.feel(feel), dt);
         }
-        if let Some(spot) = spot {
+        if let Some(spot) = spot.filter(|_| person.wait <= 0.0 || person.size.at > 0.0) {
             person.place[0].follow(spot.face.x, pace, dt);
             person.place[1].follow(spot.face.y, pace, dt);
         }
@@ -535,7 +541,12 @@ pub fn update(
             let named = focus.filter(|entry| entry.group == Group::Offline && title.group == Group::Offline);
             let name = named.and_then(|entry| friends.list.get(entry.index)).map(|friend| friend.name.clone());
             tone(&mut paints, title.side, if name.is_some() { theme::WHITE } else { theme::MUTED });
-            say(&mut texts, title.side, &mut title.said, name.unwrap_or_else(|| heading.count.to_string()));
+            say(
+                &mut texts,
+                title.side,
+                &mut title.said,
+                name.map(|name| crate::words::name(&name)).unwrap_or_else(|| heading.count.to_string()),
+            );
         }
         put(&mut commands, &mut poses, title.root, Vec2::new(0.0, title.top.at - scroll), Vec2::ONE);
         show(&mut commands, &mut fades, title.root, title.seen.at);
@@ -617,7 +628,7 @@ fn say(texts: &mut Query<&mut Text>, part: Entity, said: &mut String, words: Str
     if *said != words
         && let Ok(mut text) = texts.get_mut(part)
     {
-        text.0.clone_from(&words);
+        text.0 = crate::words::say(&words);
         *said = words;
     }
 }
@@ -643,6 +654,7 @@ mod tests {
             .init_resource::<Layout>()
             .init_resource::<Still>()
             .init_resource::<Stage>()
+            .init_resource::<Portal>()
             .add_systems(Update, (super::super::measure, update).chain());
         let world = app.world_mut();
         for mut window in world.query::<&mut Window>().iter_mut(world) {

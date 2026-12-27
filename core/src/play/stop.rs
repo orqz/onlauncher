@@ -1,8 +1,8 @@
 //! Ends a game that hangs. Only programs that belong to this one start are ever touched.
+use super::Signs;
 #[cfg(target_os = "linux")]
 use super::hyprland;
 use super::processes::{self, Process};
-use super::{Signs, is_bystander};
 use crate::emulators::host::name_of;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -70,6 +70,13 @@ impl Stopper {
         send(&self.targets()?, system::force)
     }
 
+    /// The name of the monitor that the game is on, from what is known already, so this is quick.
+    #[cfg(target_os = "linux")]
+    pub fn screen(&self) -> Option<String> {
+        let programs: Vec<_> = self.lock().targets().into_iter().map(|(pid, _)| pid).collect();
+        hyprland::Hyprland::find()?.screen_of(&programs)
+    }
+
     /// The programs of the game that run now.
     pub fn programs(&self) -> Vec<u32> {
         self.targets().unwrap_or_default().into_iter().map(|(pid, _)| pid).collect()
@@ -87,7 +94,7 @@ impl Stopper {
     }
 }
 
-fn send(targets: &[(u32, u64)], signal: fn(u32, &dyn Fn() -> bool) -> bool) -> Result<usize, String> {
+pub(super) fn send(targets: &[(u32, u64)], signal: fn(u32, &dyn Fn() -> bool) -> bool) -> Result<usize, String> {
     let sent = targets.iter().filter(|(pid, started)| {
         // Numbers are used again, so the start time decides whether it is still the same program.
         let same = || processes::List::default().is_running(*pid, *started);
@@ -104,6 +111,7 @@ impl Known {
         let me = std::process::id();
         let now: HashMap<u32, u64> = processes.iter().map(|p| (p.pid, p.started)).collect();
         self.ours.retain(|pid, started| now.get(pid) == Some(started));
+        self.signs.see(processes);
         // Steam's wrapper is never wrong, so a game that was already running can be closed as well.
         let exact = self.signs.is_exact();
         let new = processes.iter().filter(|p| p.pid > 1 && p.pid != me);
@@ -122,8 +130,9 @@ impl Known {
                 break;
             }
         }
-        // They lead to the programs of the game, but are not part of it.
-        let left_alone = new.iter().filter(|p| is_bystander(p) || is_reaper(p));
+        // They lead to the programs of the game or come from them, but are not part of it.
+        let around = self.signs.around(processes);
+        let left_alone = new.iter().filter(|p| is_reaper(p) || !self.signs.owns(p, &around));
         self.spared = left_alone.map(|p| p.pid).collect();
     }
 
@@ -145,7 +154,7 @@ fn is_reaper(process: &Process) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-mod system {
+pub(super) mod system {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
     pub fn ask(pid: u32, same: &dyn Fn() -> bool) -> bool {
@@ -173,7 +182,7 @@ mod system {
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-mod system {
+pub(super) mod system {
     pub fn ask(pid: u32, same: &dyn Fn() -> bool) -> bool {
         send(pid, libc::SIGTERM, same)
     }
@@ -190,7 +199,7 @@ mod system {
 }
 
 #[cfg(windows)]
-mod system {
+pub(super) mod system {
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
@@ -220,7 +229,7 @@ mod tests {
 
     fn process(pid: u32, parent: u32, command: &str) -> Process {
         let command = command.split('|').map(String::from).collect();
-        Process { pid, parent, group: 0, started: u64::from(pid), command }
+        Process { pid, parent, group: 0, started: u64::from(pid), command, file: String::new() }
     }
 
     fn targets(signs: Signs, before: &[(u32, u64)], processes: &[Process]) -> Vec<u32> {
@@ -235,20 +244,26 @@ mod tests {
         known.targets().into_iter().map(|(pid, _)| pid).collect()
     }
 
+    #[cfg(target_os = "linux")]
+    fn starter(pid: u32) -> super::super::Starter {
+        super::super::Starter::new(pid, processes::List::default().started(pid))
+    }
+
     #[test]
     fn takes_everything_below_steams_wrapper_but_not_steam() {
         let running = [
             process(5, 1, "/steam/ubuntu12_32/steam"),
-            process(10, 5, "/steam/reaper|SteamLaunch|AppId=10|--|proton"),
+            process(10, 5, "/steam/reaper|SteamLaunch|AppId=10|--|gamescope|--|/proton|waitforexitandrun|cake.exe"),
             process(11, 10, "python3|/proton|waitforexitandrun|cake.exe"),
             process(12, 11, "Z:\\games\\cake.exe"),
             process(13, 11, "C:\\windows\\system32\\services.exe"),
+            process(14, 11, "gamescope|--|/proton"),
             process(20, 5, "/steam/reaper|SteamLaunch|AppId=20|--|other"),
             process(21, 20, "other"),
             process(30, 1, "bash"),
         ];
-        let signs = Signs { steam: Some(10), ..Signs::default() };
-        assert_eq!(targets(signs, &[], &running), [11, 12]);
+        let signs = Signs { steam: Some(10), home: Some("/games".into()), ..Signs::default() };
+        assert_eq!(targets(signs, &[], &running), [11, 12, 14]);
     }
 
     #[test]
@@ -260,8 +275,99 @@ mod tests {
             process(12, 1, "gedit|/games/cake/settings.ini"),
             process(13, 10, "/usr/bin/firefox|https://cake.example"),
             process(14, 10, "/usr/bin/helper"),
+            process(15, 10, "/games/cake/helper"),
         ];
-        assert_eq!(targets(signs, &[(11, 11)], &running), [10, 14]);
+        assert_eq!(targets(signs, &[(11, 11)], &running), [10, 15]);
+    }
+
+    #[test]
+    fn leaves_what_the_game_only_opened() {
+        let file = |file: &str, process: Process| Process { file: file.into(), ..process };
+        let opened = |parent: u32| {
+            [
+                process(50, parent, "/opt/zen-browser/zen-bin|https://cake.example"),
+                process(51, parent, "/usr/lib/librewolf/librewolf|https://cake.example"),
+                process(52, parent, "/usr/bin/floorp"),
+                process(53, parent, "/opt/discord/Discord"),
+                // Not on any list.
+                process(54, parent, "/opt/unheard-of/browser|https://cake.example"),
+                process(55, 54, "/opt/unheard-of/browser|--type=renderer"),
+                process(56, parent, "/bin/sh|/usr/bin/some-chat|--open"),
+                process(57, parent, "sh|-c|some-chat"),
+                process(58, parent, "gedit|/games/cake/readme.txt"),
+            ]
+        };
+        let home = Some("/games/cake".to_owned());
+        let steam = Signs { steam: Some(10), home: home.clone(), ..Signs::default() };
+        let mut running = vec![
+            process(10, 1, "/steam/reaper|SteamLaunch|AppId=10|--|/elsewhere/run|/games/cake/run.sh"),
+            process(11, 10, "/bin/sh|/games/cake/run.sh"),
+            file("/games/cake/cake.x86_64", process(12, 11, "./cake.x86_64")),
+            process(13, 11, "Z:\\games\\cake\\cake.exe"),
+            process(14, 11, "C:\\windows\\system32\\explorer.exe"),
+            process(15, 11, "/elsewhere/run"),
+        ];
+        running.extend(opened(12));
+        assert_eq!(targets(steam, &[], &running), [11, 12, 13, 15]);
+
+        // The whole group of a program that was added by hand has its number.
+        let starter = super::super::Starter::new(10, Some(10));
+        let own = Signs { child: Some(starter), home, ..Signs::default() };
+        let mut running = vec![process(10, 1, "/games/cake/start"), process(11, 10, "java|-jar|cake.jar")];
+        running.extend(opened(10));
+        running.iter_mut().for_each(|process| process.group = 10);
+        assert_eq!(targets(own.clone(), &[], &running), [10, 11]);
+
+        // Browsers are outside of the sandbox, and are not started by what is in it.
+        let boxed =
+            [process(10, 1, "/usr/bin/flatpak|run|org.cake"), process(11, 10, "bwrap"), process(12, 11, "cake")];
+        assert_eq!(targets(Signs { home: None, ..own }, &[], &boxed), [10, 11, 12]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_still_the_game() {
+        let dir = crate::emulators::host::TempDir::new("stop-linked");
+        let real = dir.program("disk/cake/run.sh").canonicalize().unwrap();
+        std::os::unix::fs::symlink(real.parent().unwrap().parent().unwrap(), dir.0.join("link")).unwrap();
+        let link = dir.0.join("link/cake");
+        let home = real.parent().unwrap();
+        let running = [
+            process(10, 1, &format!("/steam/reaper|SteamLaunch|AppId=10|--|{}/run.sh", link.display())),
+            process(11, 10, &format!("/bin/sh|{}/run.sh", link.display())),
+            process(12, 11, &format!("/bin/sh|{}/bin/start.sh", link.display())),
+            Process { file: home.join("cake.x86_64").to_string_lossy().into(), ..process(13, 12, "./cake.x86_64") },
+            process(14, 12, "/usr/bin/some-chat|--open"),
+        ];
+        // Whichever of the two names is known.
+        for known in [home, &link] {
+            let launch = crate::model::LaunchTarget::Uri("steam://rungameid/10".into());
+            let mut game = crate::history::tests::game("a");
+            (game.source, game.launch, game.install_dir) =
+                (crate::model::Source::Steam, launch, Some(known.to_owned()));
+            let signs = Signs { steam: Some(10), folder: None, ..Signs::of(&game, None) };
+            assert_eq!(targets(signs, &[], &running), [11, 12, 13], "{}", known.display());
+        }
+    }
+
+    #[test]
+    fn a_number_that_was_given_away_is_left_alone() {
+        let starter = super::super::Starter::new(10, Some(10));
+        let signs = Signs { child: Some(starter), home: Some("/games/cake".into()), ..Signs::default() };
+        let mut known =
+            Known { signs, before: HashSet::new(), ours: HashMap::new(), spared: HashSet::new(), asked: None };
+        known.see(&[process(10, 1, "/games/cake/cake")]);
+        assert_eq!(known.targets(), [(10, 10)]);
+        // The same number, but later.
+        let other = Process { started: 500, group: 10, ..process(10, 1, "/games/cake/cake") };
+        known.see(std::slice::from_ref(&other));
+        assert_eq!(known.targets(), []);
+        // Also when nobody saw the first stranger.
+        let mut known = Known { asked: None, ours: HashMap::new(), ..known };
+        known.signs.child = Some(super::super::Starter::new(10, Some(10)));
+        (0..3).for_each(|_| known.see(&[]));
+        known.see(&[Process { group: 10, ..process(600, 1, "/games/cake/cake") }]);
+        assert_eq!(known.targets(), []);
     }
 
     #[cfg(target_os = "linux")]
@@ -275,7 +381,7 @@ mod tests {
         let mut bystander = start("exec sleep 20");
         let mut polite = start("exec sleep 20");
         std::thread::sleep(Duration::from_millis(200));
-        let stopper = |pid| Stopper::new(Signs { child: Some(pid), ..Signs::default() }, HashSet::new());
+        let stopper = |pid| Stopper::new(Signs { child: Some(starter(pid)), ..Signs::default() }, HashSet::new());
 
         stopper(polite.id()).ask().unwrap();
         assert_eq!(polite.wait().unwrap().signal(), Some(libc::SIGTERM));

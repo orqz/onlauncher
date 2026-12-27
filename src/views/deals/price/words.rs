@@ -224,9 +224,10 @@ pub fn update(
         let part = commands.spawn((node, Flow::arrive(7, RISE), Pickable::IGNORE, ChildOf(root))).id();
         let room = room.min(1000.0);
         if !details.description.is_empty() {
-            let (mut words, size) = fit(&details.description, room, &[(27.0, 3)]);
+            let whole = crate::words::name(&details.description);
+            let (mut words, size) = fit(&whole, room, &[(27.0, 3)]);
             // Never stops in the middle of a word.
-            if words != details.description
+            if words != whole
                 && let Some((whole, _)) = say(&words).rsplit_once(' ')
             {
                 words = crate::words::name(&format!("{}…", whole.trim_end_matches([',', '.', ' '])));
@@ -241,7 +242,8 @@ pub fn update(
         let reviews = details.steam_positive.map(|share| format!("{share}% on Steam"));
         let genres =
             (!details.genres.is_empty()).then(|| details.genres.iter().take(3).cloned().collect::<Vec<_>>().join(", "));
-        let facts = [Some(details.developer.clone()), genres, Some(details.release_date.clone()), reviews];
+        let developer = (!details.developer.is_empty()).then(|| crate::words::name(&details.developer));
+        let facts = [developer, genres, Some(details.release_date.clone()), reviews];
         let facts: Vec<String> = facts.into_iter().flatten().filter(|fact| !fact.is_empty()).collect();
         let (facts, size) = fit(&facts.join("  ·  "), room, &[(23.0, 2)]);
         let facts = (text(facts, size, 600, Color::NONE), LineHeight::RelativeToFont(1.4), Paint(theme::SOFT));
@@ -315,12 +317,20 @@ fn price(
                 .spawn((label(money(amount, &currency), BIG, 800, theme::WHITE), ChildOf(space)))
                 .insert(over)
                 .id();
-            let from = before.filter(|(.., code)| *code == currency).map_or(amount * 0.4, |(_, at, ..)| at.at);
+            // It falls from what the game costs without the sale, and what that was is written next to it once there is
+            // room again.
+            let normal = best.filter(|deal| deal.savings_percent > 0 && about.is_none()).map(|deal| deal.normal_price);
+            let from = before
+                .filter(|(.., code)| *code == currency)
+                .map(|(_, at, ..)| at.at)
+                .or(normal)
+                .unwrap_or(amount * 0.4);
+            let wider = from >= 10.0 && amount < 10.0 || from >= 100.0 && amount < 100.0;
             memory.meter = Some((counts, Spring::rest(from), amount, currency));
             if let Some(was) = was {
                 let node = Node { margin: UiRect { left: px(26), ..low(36.0).margin }, ..low(36.0) };
                 let mut was = commands.spawn((label(was, 36.0, 500, theme::WHITE.with_alpha(0.62)), ChildOf(part)));
-                was.insert(node);
+                was.insert((node, Flow::arrive(if wider && !still.0 { 12 } else { 0 }, Vec2::ZERO)));
                 if front.is_empty() {
                     was.insert(Strikethrough);
                 }
@@ -332,7 +342,7 @@ fn price(
         }
     }
     if let Some((entity, at, to, currency)) = &mut memory.meter {
-        at.follow(*to, still.feel(Feel::from(12.0)), dt);
+        at.follow(*to, still.feel(Feel::from(17.0)), dt);
         if let Ok(mut text) = texts.get_mut(*entity) {
             let now = if to.fract() == 0.0 { at.at.round() } else { (at.at * 100.0).round() / 100.0 };
             // "Free" only at the very end.
@@ -359,6 +369,8 @@ fn name(button: Buy, sheet: &Sheet, app: &App) -> String {
         Buy::Trailer => "Trailer".into(),
         Buy::More if sheet.about => "Prices so far".into(),
         Buy::More => "About".into(),
+        Buy::Bought if sheet.bought.is_some() => "Bought".into(),
+        Buy::Bought => "I bought it".into(),
     }
 }
 
@@ -384,10 +396,19 @@ fn buttons(
             * 14.0
             + if button == Buy::Open { 144.0 } else { 78.0 }
     };
-    let width: f32 = all.iter().map(|button| wide(*button)).sum();
-    let short = |button: Buy| matches!(button, Buy::Trailer | Buy::More) && width > room;
+    let mut width: f32 = all.iter().map(|button| wide(*button)).sum();
+    // The heart and the bell keep their words the longest.
+    let mut icons = vec![];
+    for some in [&[Buy::Trailer, Buy::More][..], &[Buy::Wish], &[Buy::Target]] {
+        if width <= room {
+            break;
+        }
+        width -= some.iter().filter(|button| all.contains(button)).map(|button| wide(*button) - 70.0).sum::<f32>();
+        icons.extend_from_slice(some);
+    }
+    let short = |button: Buy| icons.contains(&button);
     let liked = app.wish(&sheet.title, sheet.appid).is_some();
-    let key = format!("{all:?}{}{liked}{}", name(Buy::Open, sheet, app), width > room);
+    let key = format!("{all:?}{}{liked}{}{}", sheet.bought.is_some(), name(Buy::Open, sheet, app), icons.len());
     if !memory.row.turn(key, flows) {
         return;
     }
@@ -411,6 +432,7 @@ fn buttons(
             Buy::Trailer => Icon::Trailer,
             Buy::More if sheet.about => Icon::Chart,
             Buy::More => Icon::Info,
+            Buy::Bought => Icon::Check,
         };
         let click = Click(Action::Side(index));
         let words = name(button, sheet, app);

@@ -31,6 +31,8 @@ const TOP: f32 = INSET + 236.0;
 /// Next to the filters the covers start as high as those.
 const BESIDE: f32 = panel::TOP + 12.0;
 const SMALL_GAP: f32 = 24.0;
+/// Part of the height of a cover that a wide picture takes.
+const WIDE: f32 = 0.52;
 /// Widest a cover is kept in memory.
 const PIXELS: u32 = 600;
 const BATCH: usize = 2;
@@ -76,7 +78,8 @@ struct Card {
     label: Label,
     light: Entity,
     top: Entity,
-    picture: Entity,
+    /// Its cover, and the wide picture for a game without one.
+    pictures: [Entity; 2],
     seen: Spring,
     wait: f32,
 }
@@ -106,7 +109,7 @@ pub struct Memory {
     scroll: Spring,
     here: Spring,
     head: Option<Head>,
-    said: Option<(String, String, &'static str)>,
+    said: Option<((String, String, &'static str), bool)>,
     message: Option<Entity>,
     waited: f32,
 }
@@ -115,11 +118,13 @@ fn key(deal: &Deal) -> String {
     format!("{} {} {}", deal.title, deal.store, deal.price)
 }
 
-/// The cover itself, once there is an answer about it.
-fn cover(app: &App, deal: &Deal) -> Option<PathBuf> {
+/// The cover itself, once there is an answer about it, or else the wide picture.
+fn cover(app: &App, deal: &Deal) -> [Option<PathBuf>; 2] {
     let known = app.deal_art(deal);
-    let tall = known.and_then(|known| known.cover.clone());
-    tall.or_else(|| deal.image.clone().filter(|_| known.is_some() || deal.steam_appid.is_none()))
+    match known.and_then(|known| known.cover.clone()) {
+        Some(tall) => [Some(tall), None],
+        None => [None, deal.image.clone().filter(|_| known.is_some() || deal.steam_appid.is_none())],
+    }
 }
 
 pub fn update(
@@ -236,11 +241,12 @@ pub fn update(
             put(&mut commands, &mut poses, part, Pose { at: place, press, ..default() });
             show(&mut commands, &mut fades, part, card.seen.at.clamp(0.0, 1.0));
         }
-        if let Ok(mut shown) = pictures.get_mut(card.picture)
-            && let Some(path) = cover(app, &app.sale()[card.index])
-            && shown.path() != Some(&path)
-        {
-            shown.set(Some(path));
+        for (picture, path) in card.pictures.into_iter().zip(cover(app, &app.sale()[card.index])) {
+            if let Ok(mut shown) = pictures.get_mut(picture)
+                && shown.path() != path.as_ref()
+            {
+                shown.set(path);
+            }
         }
     }
     let here = app.market.part == Part::Games && !app.menu;
@@ -292,12 +298,16 @@ fn card(commands: &mut Commands, parts: &Parts, plan: &Plan, deal: &Deal, label:
         .with_child(title)
         .id();
     let node = Node { border_radius: round(), left: px(0), top: px(0), ..filling() };
-    let picture =
+    let tall =
         commands.spawn((picture(None, PIXELS, Fit::Cover(plan.size.x / plan.size.y), node), ChildOf(frame))).id();
+    // A wide picture stands above the name. Over the whole cover it would be a blurred piece of its middle.
+    let high = plan.size.y * WIDE;
+    let node = Node { border_radius: BorderRadius::top(px(28)), ..at(0.0, 0.0, plan.size.x, high) };
+    let wide = commands.spawn((picture(None, PIXELS, Fit::Cover(plan.size.x / high), node), ChildOf(frame))).id();
     commands
         .spawn((Node { overflow: Overflow::clip(), ..filling() }, Covered(parts.plate), Pickable::IGNORE, ChildOf(top)))
         .with_children(|card| words(card, plan, deal, &label, true));
-    Card { index, deal: key(deal), label, light, top, picture, seen: Spring::rest(0.0), wait: 0.0 }
+    Card { index, deal: key(deal), label, light, top, pictures: [tall, wide], seen: Spring::rest(0.0), wait: 0.0 }
 }
 
 /// The price and what is saved, once for the art and once for the plate.
@@ -339,7 +349,11 @@ fn head(app: &App, plan: Plan, count: usize, screen: Entity, width: f32, memory:
             let about = match (&app.market.search, app.totals()) {
                 (Some(search), _) => {
                     let filtered = if app.market.filter.count() > 0 { " that fit your filters" } else { "" };
-                    format!("{count} game{} for “{}”{filtered}", if count == 1 { "" } else { "s" }, search.term)
+                    format!(
+                        "{count} game{} for “{}”{filtered}",
+                        if count == 1 { "" } else { "s" },
+                        crate::words::name(&search.term)
+                    )
                 }
                 (None, Some(sum)) => {
                     let which = if sum.without == 0 {
@@ -406,7 +420,8 @@ fn message(
             (title.to_owned(), reason, if plan.panel { "" } else { app.market_way_out() })
         }
     };
-    if !differs(&mut memory.said, now.clone()) {
+    // Next to the panel it stands somewhere else.
+    if !differs(&mut memory.said, (now.clone(), plan.panel && !now.0.is_empty())) {
         return;
     }
     if let Some(mut flow) = memory.message.take().and_then(|old| flows.get_mut(old).ok()) {

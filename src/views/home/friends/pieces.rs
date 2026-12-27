@@ -83,7 +83,8 @@ pub fn panel(commands: &mut Commands, screen: Entity, node: Node) -> Parts {
     let trouble = commands.spawn((node, Fade(0.0), Pickable::IGNORE, ChildOf(panel))).id();
     let dot = Node { width: px(11), height: px(11), flex_shrink: 0.0, ..default() };
     commands.spawn((pill(dot, theme::BAD), Pickable::IGNORE, ChildOf(trouble)));
-    let sentence = commands.spawn((label("", 19.0, 500, theme::MUTED), ChildOf(trouble))).id();
+    let words = (text("", 19.0, 500, Color::NONE), LineHeight::RelativeToFont(1.25), Paint(theme::MUTED));
+    let sentence = commands.spawn((words, ChildOf(trouble))).id();
     Parts { panel, body, back, light, plate: white, top, faces, title, count, note, nobody, trouble, sentence }
 }
 

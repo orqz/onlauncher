@@ -75,6 +75,14 @@ impl Desk for Real {
     fn online(&self) -> Option<bool> {
         super::network::read("/sys/class/net".as_ref())
     }
+
+    fn crowd(&self) -> Option<Crowd> {
+        crate::play::crowd()
+    }
+
+    fn close(&self, program: &str) -> Result<(), String> {
+        crate::play::close(program)
+    }
 }
 
 const OBJECT: &str = "/org/mpris/MediaPlayer2";

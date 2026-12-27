@@ -41,7 +41,17 @@ pub enum Msg {
     Achievements(String, Achievements),
     /// Pictures of achievements, by address. None could not be fetched.
     Pictures(Vec<(String, Option<PathBuf>)>),
+    /// About the options of a game, by the id of the copy that starts.
+    Options(String, crate::options::News),
+    /// News, facts and add-ons of a game.
+    More(String, crate::state::Found),
+    /// The user's own pictures of a game, and how many there are in all.
+    Own(String, Vec<onlauncher_core::library::OwnShot>, usize),
+    /// The games that wait for an update, by id.
+    Updates(bevy::platform::collections::HashMap<String, onlauncher_core::library::Update>),
     Deals(Result<Vec<Deal>, String>),
+    /// An answer with prices, and the number of the country they are for.
+    Priced(Box<Msg>, u64),
     /// Metacritic score and share of good reviews of a game on sale, by Steam id.
     Scores(u32, (Option<u32>, Option<u32>)),
     /// What is in a folder, or None if it can't be opened.
@@ -53,7 +63,9 @@ pub enum Msg {
     /// Where the letters are on the keyboard of this PC.
     Layout(onlauncher_core::letters::Layout),
     /// A game, and what is needed to follow it.
-    Launched(Game, Result<Box<Session>, String>),
+    Launched(Game, Result<Box<Session>, onlauncher_core::library::Refused>),
+    /// The picture of a year was written.
+    Saved(Result<PathBuf, String>),
     /// The art of a Steam game that a friend plays.
     FriendArt(u32, SharpArt),
     Picture(Key, Option<Loaded>),

@@ -45,7 +45,7 @@ fn title(report: &Report, view: View) -> String {
     }
 }
 
-fn facts(report: &Report, view: View, wide: bool) -> Vec<Fact> {
+fn facts(report: &Report, view: View, wide: bool, saved: Option<String>) -> Vec<Fact> {
     let fact = |number: String, words: &str| (number, words.to_owned());
     let many =
         |count: usize, one: &str, more: &str| if count == 1 { format!("1 {one}") } else { format!("{count} {more}") };
@@ -79,15 +79,52 @@ fn facts(report: &Report, view: View, wide: bool) -> Vec<Fact> {
             hours => fact(format!("{hours} h less"), &format!("than {name}")),
         });
     }
+    facts.extend(saved.map(|money| fact(money, "saved in sales so far")));
     facts
 }
 
 /// The big number in pieces: figures, and the letters after them.
-fn pieces(minutes: u64) -> Vec<(u32, &'static str)> {
+pub fn pieces(minutes: u64) -> Vec<(u32, &'static str)> {
     match (minutes / 60, minutes % 60) {
         (0, minutes @ 1..) => vec![(minutes as u32, "m")],
         (hours @ ..10, minutes @ 1..) => vec![(hours as u32, "h"), (minutes as u32, "m")],
         (hours, _) => vec![(hours as u32, "h")],
+    }
+}
+
+/// Such as "4 h 10 m" in the largest letters there are. `count` lets it run up to that.
+pub fn number(commands: &mut Commands, row: Entity, pieces: &[(u32, &'static str)], count: bool) {
+    number_of(commands, row, pieces, count, [BIG, SMALL]);
+}
+
+/// The same with sizes of its own for figures and letters.
+pub fn number_of(
+    commands: &mut Commands,
+    row: Entity,
+    pieces: &[(u32, &'static str)],
+    count: bool,
+    [big, small]: [f32; 2],
+) {
+    for &(number, letter) in pieces {
+        let tight = (LetterSpacing::Px(big * -0.05), LineHeight::RelativeToFont(0.95));
+        // The unseen final number keeps the space, so that the letter stays put while it counts.
+        let space = commands.spawn((Node::default(), Pickable::IGNORE, ChildOf(row))).id();
+        let last = if count { Color::NONE } else { theme::WHITE };
+        commands.spawn((label(number.to_string(), big, 800, last), ChildOf(space))).insert(tight);
+        if count {
+            // It ends where the final one does: some figures are wider, and must not run into the letter.
+            let place = Node { position_type: PositionType::Absolute, right: px(0), top: px(0), ..default() };
+            let running = (label("", big, 800, theme::WHITE), Count::new(number, ""), place, ChildOf(space));
+            commands.spawn(running).insert(tight);
+        }
+        if letter.is_empty() {
+            continue;
+        }
+        // On the same line as the number, whose letters stand a quarter of the difference in size higher.
+        let margin = UiRect { left: px(8), right: px(22), bottom: px((big - small) * 0.125), ..default() };
+        commands
+            .spawn((label(letter, small, 800, theme::WHITE), Node { margin, ..default() }, ChildOf(row)))
+            .insert(LineHeight::RelativeToFont(0.95));
     }
 }
 
@@ -132,7 +169,7 @@ pub fn update(
         visit: app.you.visits,
         title: title(report, app.you.view),
         minutes: if report.seconds > 0 { (report.seconds / 60).max(1) } else { 0 },
-        facts: facts(report, app.you.view, layout.wide),
+        facts: facts(report, app.you.view, layout.wide, app.saved()),
         sentence: report.never.then_some("Play something and it shows up here"),
         several: report.games.len() > 1,
         layout: *layout,
@@ -201,24 +238,7 @@ fn spawn(commands: &mut Commands, screen: Entity, shown: Shown, count: bool) -> 
         ..default()
     };
     let row = part(commands, node);
-    for (number, letter) in pieces(shown.minutes) {
-        let tight = (LetterSpacing::Px(-10.0), LineHeight::RelativeToFont(0.95));
-        // The unseen final number keeps the space, so that the letter stays put while it counts.
-        let space = commands.spawn((Node::default(), Pickable::IGNORE, ChildOf(row))).id();
-        let last = if count { Color::NONE } else { theme::WHITE };
-        commands.spawn((label(number.to_string(), BIG, 800, last), ChildOf(space))).insert(tight);
-        if count {
-            // It ends where the final one does: some figures are wider, and must not run into the letter.
-            let place = Node { position_type: PositionType::Absolute, right: px(0), top: px(0), ..default() };
-            let running = (label("", BIG, 800, theme::WHITE), Count::new(number, ""), place, ChildOf(space));
-            commands.spawn(running).insert(tight);
-        }
-        // On the same line as the number, whose letters stand a quarter of the difference in size higher.
-        let margin = UiRect { left: px(8), right: px(22), bottom: px((BIG - SMALL) * 0.125), ..default() };
-        commands
-            .spawn((label(letter, SMALL, 800, theme::WHITE), Node { margin, ..default() }, ChildOf(row)))
-            .insert(LineHeight::RelativeToFont(0.95));
-    }
+    number(commands, row, &pieces(shown.minutes), count);
 
     let facts =
         part(commands, Node { height: px(40), column_gap: px(36), align_items: AlignItems::Center, ..default() });
@@ -264,12 +284,12 @@ mod tests {
         let first = Report { steam: Some(142), ..report(&[("a", start, 100)], today) };
         assert_eq!(title(&first, View::Month), "Since today");
         let said = [("1 game", "so far"), ("142 h", "on Steam before this")].map(|(a, b)| (a.to_owned(), b.to_owned()));
-        assert_eq!(facts(&first, View::Month, true), said);
+        assert_eq!(facts(&first, View::Month, true, None), said);
         let later = report(&[("a", start, 100), ("b", start + 3 * 86_400, 50)], today.plus(3));
         assert_eq!(title(&later, View::Month), format!("Since {} January", today.day));
-        assert_eq!(facts(&later, View::Month, true)[1], ("2 days".into(), "played".into()));
+        assert_eq!(facts(&later, View::Month, true, None)[1], ("2 days".into(), "played".into()));
         let never = report(&[], today);
-        assert!(facts(&never, View::Month, true).is_empty());
+        assert!(facts(&never, View::Month, true, None).is_empty());
         assert_eq!(title(&never, View::Month), "January");
     }
 
@@ -279,7 +299,7 @@ mod tests {
         let today = Date::of_play(start);
         let report =
             report(&[("a", start - 70 * 86_400, 60), ("a", start - 31 * 86_400, 120), ("a", start, 600)], today);
-        let last = |wide| facts(&report, View::Month, wide).pop();
+        let last = |wide| facts(&report, View::Month, wide, None).pop();
         assert_eq!(last(true), Some(("8 h more".into(), "than December".into())));
         assert_eq!(last(false), Some(("1 day".into(), "played".into())));
     }

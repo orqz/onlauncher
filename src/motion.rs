@@ -71,12 +71,25 @@ impl Spring {
         self.speed
     }
 
+    /// Pushes it, from where it is.
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = speed;
+    }
+
     /// The target may move while it is being followed.
     pub fn follow(&mut self, target: f32, feel: impl Into<Feel>, dt: f32) {
-        let Feel { pull, damping } = feel.into();
-        let gap = self.at - target;
         // Large numbers have fewer decimals, and would never come to rest otherwise.
-        let near = 0.0005_f32.max(target.abs() * 1e-6);
+        self.settle(target, feel.into(), dt, 0.0005_f32.max(target.abs() * 1e-6));
+    }
+
+    /// The same for a value that is far smaller than 1.
+    pub fn follow_finely(&mut self, target: f32, feel: impl Into<Feel>, dt: f32) {
+        self.settle(target, feel.into(), dt, 0.000004);
+    }
+
+    /// `near` is close enough to be there.
+    fn settle(&mut self, target: f32, Feel { pull, damping }: Feel, dt: f32, near: f32) {
+        let gap = self.at - target;
         if pull.is_infinite() || (gap.abs() < near && self.speed.abs() < near * 10.0) {
             *self = Self::rest(target);
             return;

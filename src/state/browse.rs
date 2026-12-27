@@ -311,7 +311,11 @@ impl App {
                     Ok(()) => {
                         // It may have been added as a game by mistake before.
                         self.config.local_games.retain(|game| *game != path);
-                        self.added(&path, format!("{console} games now open with {}", name_of(&path)), worker);
+                        self.added(
+                            &path,
+                            format!("{console} games now open with {}", crate::words::name(&name_of(&path))),
+                            worker,
+                        );
                     }
                     Err(error) => self.fail(error),
                 }

@@ -57,6 +57,8 @@ pub struct Backup {
     pub reason: Reason,
     pub files: usize,
     pub bytes: u64,
+    /// Damage would be noticed. Not so in older ones.
+    pub checked: bool,
 }
 
 /// `about.json` of a backup.
@@ -70,6 +72,9 @@ struct About {
     places: Vec<PathBuf>,
     files: usize,
     bytes: u64,
+    /// Sorted. Missing in older ones.
+    #[serde(default)]
+    sums: Option<copy::Sums>,
 }
 
 /// Looks for the saves. The error is a sentence for the user. Blocking, and may go online once a month.
@@ -101,6 +106,24 @@ pub fn back_up(game: &Game, config: &Config, reason: Reason) -> Result<Option<Ba
     let saves = look(&Finder::new(game, config, reason == Reason::Start)?)?;
     let _turn = turn();
     back_up_to(&home_of(game), game, &saves.places, reason, now())
+}
+
+/// Backs up before a start. The error is why that was not possible, and then the user decides. What is returned is only
+/// for the user to know later. Blocking.
+pub fn before_start(game: &Game, config: &Config) -> Result<Option<String>, String> {
+    let places = Finder::new(game, config, true)?.places();
+    if places.is_empty() {
+        // Also so before a game is played for the first time.
+        return Ok(Some("No saves were found. If the game has some, choose their folder.".into()));
+    }
+    let mut size = copy::Size::default();
+    for place in &places {
+        copy::measure(place, &mut size)?;
+    }
+    if size.files > 0 {
+        back_up(game, config, Reason::Start)?;
+    }
+    Ok(None)
 }
 
 /// Puts a backup back, after backing up what is there now, which is returned. Blocking.
@@ -148,8 +171,8 @@ fn backups_in(home: &Path) -> Vec<Backup> {
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter_map(|entry| {
             let about = about(&entry.path())?;
-            let About { at, reason, files, bytes, .. } = about;
-            Some(Backup { folder: entry.path(), at, reason, files, bytes })
+            let About { at, reason, files, bytes, sums, .. } = about;
+            Some(Backup { folder: entry.path(), at, reason, files, bytes, checked: sums.is_some() })
         })
         .collect();
     backups.sort_by(|a, b| (b.at, &b.folder).cmp(&(a.at, &a.folder)));
@@ -184,10 +207,11 @@ fn back_up_to(home: &Path, game: &Game, places: &[PathBuf], reason: Reason, at: 
     let _ = fs::remove_dir_all(&partial);
     let made: Result<Backup, String> = (|| {
         fs::create_dir(&partial).map_err(failed)?;
-        let mut size = copy::Size::default();
+        let (mut size, mut sums) = (copy::Size::default(), copy::Sums::new());
         for (number, place) in places.iter().enumerate() {
-            copy::copy(place, &copy_of(&partial, number), &mut size)?;
+            copy::copy(place, &copy_of(&partial, number), number, &mut size, &mut sums)?;
         }
+        sums.sort();
         if size.files == 0 {
             return Err("There are no saves yet.".into());
         }
@@ -199,11 +223,12 @@ fn back_up_to(home: &Path, game: &Game, places: &[PathBuf], reason: Reason, at: 
             places: places.to_vec(),
             files: size.files,
             bytes: size.bytes,
+            sums: Some(sums),
         };
         let text = serde_json::to_vec_pretty(&about).map_err(|_| "This save folder has an unreadable name.")?;
         write_atomic(&partial.join("about.json"), &text).map_err(failed)?;
         fs::rename(&partial, &folder).map_err(failed)?;
-        Ok(Backup { folder: folder.clone(), at, reason, files: size.files, bytes: size.bytes })
+        Ok(Backup { folder: folder.clone(), at, reason, files: size.files, bytes: size.bytes, checked: true })
     })();
     if made.is_err() {
         let _ = fs::remove_dir_all(&partial);
@@ -238,6 +263,16 @@ fn restore_from(home: &Path, game: &Game, finder: &Finder, backup: &Backup, at: 
     if (size.files, size.bytes) != (about.files, about.bytes) {
         return Err(broken());
     }
+    if let Some(known) = &about.sums {
+        let mut sums = copy::Sums::new();
+        for number in 0..about.places.len() {
+            copy::add_sums(&copy_of(&backup.folder, number), number, &mut sums).map_err(|_| broken())?;
+        }
+        sums.sort();
+        if sums != *known {
+            return Err(broken());
+        }
+    }
 
     // What is there now, and also what is about to be replaced.
     let mut current = finder.places();
@@ -257,7 +292,7 @@ fn restore_from(home: &Path, game: &Game, finder: &Finder, backup: &Backup, at: 
     let saved = if now.files == 0 { None } else { back_up_to(home, game, &current, Reason::Restore, at)? };
 
     for (number, place) in about.places.iter().enumerate() {
-        copy::replace(&copy_of(&backup.folder, number), place)?;
+        copy::replace(&copy_of(&backup.folder, number), place, number, about.sums.as_ref())?;
     }
     Ok(saved)
 }

@@ -1,5 +1,6 @@
 //! A PC that does as it is told and is not there.
 use super::*;
+use crate::play::Heavy;
 use std::sync::{Mutex, PoisonError};
 
 pub struct Pretend {
@@ -10,6 +11,7 @@ struct State {
     speakers: Speakers,
     song: Option<Song>,
     asked: Vec<Power>,
+    programs: Vec<Heavy>,
 }
 
 impl Default for Pretend {
@@ -25,7 +27,9 @@ impl Default for Pretend {
             can_go_on: true,
             ..Song::default()
         };
-        Self { state: Mutex::new(State { speakers, song: Some(song), asked: vec![] }) }
+        let heavy = |name: &str, tenths: u64| Heavy { name: name.into(), memory: tenths * 100_000_000 };
+        let programs = vec![heavy("firefox", 51), heavy("blender", 23)];
+        Self { state: Mutex::new(State { speakers, song: Some(song), asked: vec![], programs }) }
     }
 }
 
@@ -87,6 +91,16 @@ impl Desk for Pretend {
 
     fn online(&self) -> Option<bool> {
         Some(true)
+    }
+
+    fn crowd(&self) -> Option<Crowd> {
+        let programs = self.with(|state| state.programs.clone());
+        (!programs.is_empty()).then_some(Crowd { free: 3_200_000_000, programs })
+    }
+
+    fn close(&self, program: &str) -> Result<(), String> {
+        self.with(|state| state.programs.retain(|other| other.name != program));
+        Ok(())
     }
 
     fn battery(&self) -> Option<Charge> {

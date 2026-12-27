@@ -18,6 +18,7 @@ pub use music::{Picture, Press, Song, sleeve};
 pub use pretend::Pretend;
 pub use volume::{Output, Speakers};
 
+use crate::play::Crowd;
 use std::sync::Arc;
 
 /// Longer than any title that still fits on screen.
@@ -49,6 +50,10 @@ pub trait Desk: Send + Sync {
     fn battery(&self) -> Option<Charge>;
     /// Whether this PC is on a network. None when nobody can tell.
     fn online(&self) -> Option<bool>;
+    /// What takes much memory, when there is little left.
+    fn crowd(&self) -> Option<Crowd>;
+    /// Asks one of those programs to close, by its name in that list.
+    fn close(&self, program: &str) -> Result<(), String>;
 }
 
 /// The real one, or one that only pretends.

@@ -176,7 +176,9 @@ fn work(queue: &Queue, done: &mpsc::Sender<(String, SharpArt)>) {
                 hero: pictures.next().flatten(),
                 logo: pictures.next().flatten(),
             };
-            if art != SharpArt::default() && done.send((game.id.clone(), art)).is_err() {
+            // For a game that is not here nobody knows better, so that there is nothing is an answer too.
+            let stranger = game.id == app_key(game.appid);
+            if (stranger || art != SharpArt::default()) && done.send((game.id.clone(), art)).is_err() {
                 return;
             }
         }

@@ -25,18 +25,27 @@ fn broken_on(host: &Host, installed: &[Game], config: &Config) -> Vec<Broken> {
     let mut found = vec![];
     let added = config.rom_dirs.iter().chain(&config.local_games).chain(config.emulators.values());
     for path in added.filter(|path| !path.exists()) {
-        found.push(Broken { name: name_of(path), problem: gone(path), game: None, forget: Some(path.clone()) });
+        found.push(Broken {
+            name: name_of(path),
+            problem: gone(&name_of(path), path),
+            game: None,
+            forget: Some(path.clone()),
+        });
     }
     for game in installed {
         let problem = match &game.launch {
             LaunchTarget::Exe { path, .. } if path.components().count() == 1 && !path.exists() => host
                 .which(&path.to_string_lossy())
                 .is_none()
-                .then(|| format!("It needs {}, which is not installed.", name_of(path))),
-            LaunchTarget::Exe { path, .. } | LaunchTarget::Rom { path, .. } => (!path.exists()).then(|| gone(path)),
-            LaunchTarget::Uri(_) => {
-                game.install_dir.as_deref().filter(|dir| dir.is_absolute() && !dir.exists()).map(gone)
+                .then(|| format!("{} needs {}, which is not installed.", game.title, name_of(path))),
+            LaunchTarget::Exe { path, .. } | LaunchTarget::Rom { path, .. } => {
+                (!path.exists()).then(|| gone(&game.title, path))
             }
+            LaunchTarget::Uri(_) => game
+                .install_dir
+                .as_deref()
+                .filter(|dir| dir.is_absolute() && !dir.exists())
+                .map(|dir| gone(&game.title, dir)),
         };
         if let Some(problem) = problem {
             let own = game.id.strip_prefix("local:").map(PathBuf::from);
@@ -47,13 +56,13 @@ fn broken_on(host: &Host, installed: &[Game], config: &Config) -> Vec<Broken> {
     found
 }
 
-fn gone(path: &Path) -> String {
+fn gone(name: &str, path: &Path) -> String {
     // The nearest folder that is still there tells a missing drive from a deleted game.
     let drive = ["/run/media", "/media", "/mnt", "/Volumes"].iter().any(|dir| path.starts_with(dir));
     if drive && !path.parent().is_some_and(Path::exists) {
-        format!("{} is on a drive that is not connected.", name_of(path))
+        format!("{name} is on a drive that is not connected.")
     } else {
-        format!("{} was moved or deleted.", name_of(path))
+        format!("{name} was moved or deleted.")
     }
 }
 
@@ -152,8 +161,8 @@ mod tests {
             [
                 ("roms was moved or deleted.", true),
                 ("cake is on a drive that is not connected.", true),
-                ("It needs flatpak, which is not installed.", false),
-                ("moved was moved or deleted.", false),
+                ("B needs flatpak, which is not installed.", false),
+                ("EPIC:A was moved or deleted.", false),
             ]
         );
         assert_eq!(broken[2].game.as_deref(), Some("b"));

@@ -5,9 +5,11 @@
 mod art;
 mod aside;
 mod backdrop;
+mod camera;
 mod choices;
 mod clock;
 mod combo;
+mod direct;
 #[cfg(any(debug_assertions, feature = "measure"))]
 mod frames;
 mod friends;
@@ -16,6 +18,7 @@ mod input;
 mod lock;
 mod motion;
 mod online;
+mod options;
 #[cfg(target_os = "linux")]
 mod over;
 mod owned;
@@ -23,7 +26,9 @@ mod parts;
 mod picker;
 mod quick;
 mod rest;
+mod review;
 mod rumble;
+mod saving;
 mod screen;
 mod settings;
 mod sheet;
@@ -59,7 +64,8 @@ fn main() {
     if combo::is_watcher() {
         return combo::watch();
     }
-    let Some(bell) = single::claim() else { return };
+    let wanted = single::wanted();
+    let Some(bell) = single::claim(wanted.as_deref()) else { return };
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = onlauncher_core::report::write(&format!("{info}\n{}", std::backtrace::Backtrace::force_capture()));
@@ -68,7 +74,7 @@ fn main() {
     // A game last started from here may be started from its store next.
     let _ = onlauncher_core::overlay::forget();
     let config = onlauncher_core::Config::load();
-    onlauncher_core::overlay::tidy(&config);
+    onlauncher_core::overlay::tidy();
     onlauncher_core::typing::tidy(false);
     let mut app = App::new();
     let mut plugins = DefaultPlugins
@@ -114,6 +120,8 @@ fn main() {
             art::plugin,
             parts::plugin,
             backdrop::plugin,
+            direct::plugin,
+            camera::plugin,
             views::plugin,
             sound::plugin,
             trailer::plugin,
@@ -143,7 +151,8 @@ fn main() {
                 .chain()
                 .before(views::Draw),
         )
-        .add_systems(Last, quit);
+        .add_systems(Last, (quit, saving::finish).chain().after(bevy::window::ExitSystems));
+    app.world_mut().resource_mut::<state::App>().wanted = wanted;
     aside::plugin(&mut app, bell);
     rest::plugin(&mut app);
     #[cfg(target_os = "linux")]
@@ -226,6 +235,13 @@ fn receive(
         removed.left -= time.delta_secs();
         removed.left <= 0.0
     });
+    app.check_saving();
+    if app.toast.is_none()
+        && !app.loading
+        && let Some(words) = onlauncher_core::damage()
+    {
+        app.say(words);
+    }
     if let Some((_, left)) = &mut app.toast {
         *left -= time.delta_secs();
         if *left <= 0.0 {
