@@ -3,10 +3,10 @@
 //!
 //! The window waits on a hidden workspace, and comes back when Steam has a question or takes long.
 //! No rule is added to Hyprland, so there is nothing to clean up afterwards.
-use serde_json::Value;
+use super::hyprland::{Hyprland, is_address};
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -61,7 +61,7 @@ const TITLES: [&str; 26] = [
 pub fn keep_away(id: u32, asks: Arc<AtomicBool>) {
     let log = steam_log().and_then(|path| Log::open(&path, id));
     // Listening has to start before the window can open.
-    let desktop = Desktop::find().and_then(|desktop| Some((desktop.listen()?, desktop)));
+    let desktop = Hyprland::find().and_then(|desktop| Some((Events::of(&desktop)?, desktop)));
     if log.is_some() || desktop.is_some() {
         let _ = std::thread::Builder::new().name("popup".into()).spawn(move || watch(desktop, log, &asks));
     }
@@ -73,7 +73,7 @@ fn steam_log() -> Option<PathBuf> {
     places.iter().map(|place| home.join(place).join("logs/console_log.txt")).find(|path| path.is_file())
 }
 
-fn watch(mut desktop: Option<(Events, Desktop)>, mut log: Option<Log>, asks: &AtomicBool) {
+fn watch(mut desktop: Option<(Events, Hyprland)>, mut log: Option<Log>, asks: &AtomicBool) {
     let begun = Instant::now();
     let mut watch = Watch::new(log.is_some());
     loop {
@@ -95,8 +95,8 @@ fn watch(mut desktop: Option<(Events, Desktop)>, mut log: Option<Log>, asks: &At
             for event in opened {
                 match event {
                     Event::Opened(address) if !watch.shows(now) => {
-                        if let Some(workspace) = desktop.home_of(&address)
-                            && desktop.hide(&address, &workspace)
+                        if let Some(workspace) = home_of(desktop, &address)
+                            && hide(desktop, &address, &workspace)
                         {
                             watch.hide(now, address, workspace);
                         }
@@ -107,7 +107,7 @@ fn watch(mut desktop: Option<(Events, Desktop)>, mut log: Option<Log>, asks: &At
             }
             if watch.shows(now) {
                 for (address, workspace) in watch.hidden.drain() {
-                    desktop.show(&address, &workspace);
+                    show(desktop, &address, &workspace);
                 }
             }
         }
@@ -252,12 +252,7 @@ fn event(line: &str) -> Option<Event> {
     }
 }
 
-/// Addresses go into commands, so nothing else may pass for one.
-fn is_address(text: &str) -> bool {
-    !text.is_empty() && text.len() <= 16 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-/// The same for names of workspaces.
+/// Names of workspaces go into commands, so nothing else may pass for one.
 fn is_plain(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || " _-:.".contains(c))
 }
@@ -265,6 +260,12 @@ fn is_plain(name: &str) -> bool {
 struct Events(BufReader<UnixStream>, Vec<u8>);
 
 impl Events {
+    fn of(desktop: &Hyprland) -> Option<Self> {
+        let stream = desktop.listen()?;
+        stream.set_read_timeout(Some(LOOK)).ok()?;
+        Some(Self(BufReader::new(stream), Vec::new()))
+    }
+
     /// Waits a short while. None once Hyprland is gone.
     fn read(&mut self) -> Option<Vec<Event>> {
         let until = Instant::now() + LOOK;
@@ -287,74 +288,42 @@ impl Events {
     }
 }
 
-/// Talks to Hyprland the way `hyprctl` does.
-struct Desktop {
-    folder: PathBuf,
+/// The workspace of a window that is really the one from Steam.
+fn home_of(desktop: &Hyprland, address: &str) -> Option<String> {
+    let address = format!("0x{address}");
+    let window = desktop.windows().into_iter().find(|window| window["address"] == address.as_str())?;
+    let real = window["class"] == "steam" && window["floating"] == true && is_popup(window["title"].as_str()?);
+    let workspace = window["workspace"]["name"].as_str()?;
+    (real && is_plain(workspace) && workspace != HIDDEN).then(|| workspace.to_owned())
 }
 
-impl Desktop {
-    fn find() -> Option<Self> {
-        let run = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
-        let folder = run.join("hypr").join(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?);
-        folder.join(".socket2.sock").exists().then_some(Self { folder })
-    }
+fn hide(desktop: &Hyprland, address: &str, workspace: &str) -> bool {
+    // Hyprland brings the window back by itself, should onlauncher crash in the meantime.
+    let back = LIMIT.as_millis() + 3000;
+    let home = selector(workspace);
+    desktop.say(&format!(
+        "/eval hl.timer(function() local w = hl.get_window('address:0x{address}') \
+         if w and w.workspace and w.workspace.name == '{HIDDEN}' then \
+         hl.dispatch(hl.dsp.window.move({{ workspace = '{home}', follow = false, window = w }})) end end, \
+         {{ timeout = {back}, type = 'oneshot' }})"
+    ));
+    put(desktop, address, HIDDEN)
+}
 
-    fn listen(&self) -> Option<Events> {
-        let stream = UnixStream::connect(self.folder.join(".socket2.sock")).ok()?;
-        stream.set_read_timeout(Some(LOOK)).ok()?;
-        Some(Events(BufReader::new(stream), Vec::new()))
-    }
+fn show(desktop: &Hyprland, address: &str, workspace: &str) {
+    put(desktop, address, &selector(workspace));
+    desktop.dispatch(
+        &format!("hl.dsp.focus({{ window = 'address:0x{address}' }})"),
+        &format!("focuswindow address:0x{address}"),
+    );
+}
 
-    fn say(&self, command: &str) -> Option<String> {
-        const MOST: u64 = 8 << 20;
-        let mut stream = UnixStream::connect(self.folder.join(".socket.sock")).ok()?;
-        stream.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
-        stream.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
-        stream.write_all(command.as_bytes()).ok()?;
-        let mut answer = Vec::new();
-        stream.take(MOST).read_to_end(&mut answer).ok()?;
-        String::from_utf8(answer).ok()
-    }
-
-    /// The workspace of a window that is really the one from Steam.
-    fn home_of(&self, address: &str) -> Option<String> {
-        let clients: Value = serde_json::from_str(&self.say("j/clients")?).ok()?;
-        let address = format!("0x{address}");
-        let window = clients.as_array()?.iter().find(|window| window["address"] == address.as_str())?;
-        let real = window["class"] == "steam" && window["floating"] == true && is_popup(window["title"].as_str()?);
-        let workspace = window["workspace"]["name"].as_str()?;
-        (real && is_plain(workspace) && workspace != HIDDEN).then(|| workspace.to_owned())
-    }
-
-    fn hide(&self, address: &str, workspace: &str) -> bool {
-        // Hyprland brings the window back by itself, should onlauncher crash in the meantime.
-        let back = LIMIT.as_millis() + 3000;
-        let home = selector(workspace);
-        self.say(&format!(
-            "/eval hl.timer(function() local w = hl.get_window('address:0x{address}') \
-             if w and w.workspace and w.workspace.name == '{HIDDEN}' then \
-             hl.dispatch(hl.dsp.window.move({{ workspace = '{home}', follow = false, window = w }})) end end, \
-             {{ timeout = {back}, type = 'oneshot' }})"
-        ));
-        self.put(address, HIDDEN)
-    }
-
-    fn show(&self, address: &str, workspace: &str) {
-        self.put(address, &selector(workspace));
-        let modern = self.say(&format!("/dispatch hl.dsp.focus({{ window = 'address:0x{address}' }})"));
-        if modern.as_deref() != Some("ok") {
-            self.say(&format!("/dispatch focuswindow address:0x{address}"));
-        }
-    }
-
-    /// Moves a window without following it. The second form is for a Hyprland without Lua.
-    fn put(&self, address: &str, workspace: &str) -> bool {
-        let modern = format!(
-            "/dispatch hl.dsp.window.move({{ workspace = '{workspace}', follow = false, window = 'address:0x{address}' }})"
-        );
-        let classic = format!("/dispatch movetoworkspacesilent {workspace},address:0x{address}");
-        [modern, classic].iter().any(|command| self.say(command).as_deref() == Some("ok"))
-    }
+/// Moves a window without following it.
+fn put(desktop: &Hyprland, address: &str, workspace: &str) -> bool {
+    desktop.dispatch(
+        &format!("hl.dsp.window.move({{ workspace = '{workspace}', follow = false, window = 'address:0x{address}' }})"),
+        &format!("movetoworkspacesilent {workspace},address:0x{address}"),
+    )
 }
 
 /// How commands name a workspace: numbers as they are, others with a prefix.
@@ -366,6 +335,7 @@ fn selector(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     const ID: &str = "GameAction [AppID 620,";
 

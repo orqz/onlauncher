@@ -23,6 +23,14 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 [dev-dependencies]
 onlauncher-core = { path = "core", features = ["throwaway-home"] }
 
+# For the menu above a running game. The versions winit uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
 # For the time of day, which the standard library does not know.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

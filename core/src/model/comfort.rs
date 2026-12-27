@@ -11,6 +11,8 @@ pub struct Comfort {
     /// Buttons that were given another job, by [`crate::pad::assign`].
     pub buttons: BTreeMap<Place, Place>,
     pub rumble: bool,
+    /// Recordings of games have the voice of the user in them.
+    pub microphone: bool,
     pub clock: Clock,
     /// Minutes without input until the art takes over. 0 is never.
     pub screensaver: u32,
@@ -27,6 +29,7 @@ impl Default for Comfort {
             swap: false,
             buttons: BTreeMap::new(),
             rumble: true,
+            microphone: false,
             clock: Clock::Automatic,
             screensaver: 5,
             dim_at_night: false,

@@ -6,7 +6,7 @@ mod home;
 pub mod launch;
 mod page;
 pub mod parts;
-mod quick;
+pub mod quick;
 mod settings;
 mod shell;
 mod writing;

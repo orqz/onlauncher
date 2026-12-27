@@ -22,10 +22,12 @@ pub enum Section {
     Comfort,
     Overlay,
     Connections,
+    Prices,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [Section::General, Section::Comfort, Section::Overlay, Section::Connections];
+    pub const ALL: [Section; 5] =
+        [Section::General, Section::Comfort, Section::Overlay, Section::Connections, Section::Prices];
 
     pub fn index(self) -> usize {
         self as usize
@@ -37,6 +39,22 @@ impl Section {
 pub enum Service {
     Steam,
     Beat,
+    /// Prices on key sites.
+    KeySites,
+    /// Prices in more stores.
+    Stores,
+}
+
+impl Service {
+    const ALL: [Service; 4] = [Service::Steam, Service::Beat, Service::KeySites, Service::Stores];
+
+    /// Where its row is.
+    fn section(self) -> Section {
+        match self {
+            Service::Steam | Service::Beat => Section::Connections,
+            Service::KeySites | Service::Stores => Section::Prices,
+        }
+    }
 }
 
 /// A row in the panel.
@@ -49,6 +67,8 @@ pub enum Item {
     Volume,
     Motion,
     Country,
+    /// Key sites on the page of prices.
+    KeySites,
     Quit,
     Swap,
     Rumble,
@@ -148,7 +168,7 @@ pub struct Ask {
     pub secret: bool,
 }
 
-const ASKS: [(Service, &[Ask]); 2] = [
+const ASKS: [(Service, &[Ask]); 4] = [
     (
         Service::Steam,
         &[
@@ -187,6 +207,27 @@ const ASKS: [(Service, &[Ask]); 2] = [
                 secret: true,
             },
         ],
+    ),
+    (
+        Service::KeySites,
+        &[Ask {
+            title: "GG.deals key",
+            hint: "Free with an account there. It adds the best price on key sites, next to the one from official stores.",
+            page: "https://gg.deals/api/",
+            open: "Get the key",
+            secret: true,
+        }],
+    ),
+    (
+        Service::Stores,
+        &[Ask {
+            title: "IsThereAnyDeal key",
+            hint: "Free with an account there: register an app and copy its API key. It adds more stores in your own \
+               currency, and the lowest price ever.",
+            page: "https://isthereanydeal.com/apps/my/",
+            open: "Get the key",
+            secret: true,
+        }],
     ),
 ];
 
@@ -266,10 +307,10 @@ pub struct Settings {
     pub autostart: Option<autostart::Status>,
     /// What was asked for and is not done yet.
     starting: Option<bool>,
-    checks: [Option<Check>; 2],
-    checking: [bool; 2],
+    checks: [Option<Check>; 4],
+    checking: [bool; 4],
     /// Goes up with every new key.
-    round: [u32; 2],
+    round: [u32; 4],
     /// None while there is no Discord application to show anything through. Then there are no rows about it either.
     pub sight: Option<Sight>,
     /// Why nothing shows on Discord right now.
@@ -304,8 +345,7 @@ impl Settings {
     pub fn items(&self) -> Vec<Item> {
         match self.section {
             Section::General => {
-                let mut items =
-                    vec![Item::Autostart, Item::Sounds, Item::Volume, Item::Motion, Item::Country, Item::Quit];
+                let mut items = vec![Item::Autostart, Item::Sounds, Item::Volume, Item::Motion, Item::Quit];
                 if self.needs_command() {
                     items.insert(1, Item::Command);
                 }
@@ -313,6 +353,9 @@ impl Settings {
             }
             Section::Comfort => vec![Item::Swap, Item::Rumble, Item::Clock],
             Section::Overlay => vec![Item::Show, Item::Style, Item::Corner, Item::Size, Item::Numbers],
+            Section::Prices => {
+                vec![Item::Country, Item::Service(Service::Stores), Item::KeySites, Item::Service(Service::KeySites)]
+            }
             Section::Connections => {
                 let mut items = vec![Item::Service(Service::Steam), Item::Service(Service::Beat)];
                 if let Some(sight) = &self.sight {
@@ -395,6 +438,7 @@ impl Settings {
                 Some(code) => countries::name(code).unwrap_or(code).to_owned(),
                 None => "Automatic".into(),
             }),
+            Item::KeySites => Control::Switch(!config.hide_key_sites),
             Item::Quit => Control::Nothing,
             Item::Swap => Control::Switch(config.comfort.swap),
             Item::Rumble => Control::Switch(config.comfort.rumble),
@@ -464,6 +508,7 @@ impl Settings {
                     (format!("{}, from this computer", countries::name(&code).unwrap_or(&code)), false)
                 }
             },
+            Item::KeySites => fine("Resellers, always apart from official stores"),
             Item::Swap => fine("The two buttons change places on every controller"),
             Item::Rumble => fine("A short tap when a game starts or something is wrong"),
             Item::Show => match &self.no_overlay {
@@ -481,6 +526,9 @@ impl Settings {
                     Service::Steam => "See who is online and what they play",
                     Service::Beat if configured(config, service) => "Times from IGDB",
                     Service::Beat => "Needs your own free IGDB key",
+                    Service::KeySites if config.hide_key_sites => "Only used while key sites are on",
+                    Service::KeySites => "The best price on key sites, from GG.deals",
+                    Service::Stores => "More stores in your currency, from IsThereAnyDeal",
                 }),
             },
             Item::Discord => match &self.no_discord {
@@ -523,6 +571,7 @@ pub fn title(item: Item) -> &'static str {
         Item::Volume => "Volume",
         Item::Motion => "Reduce motion",
         Item::Country => "Country for prices",
+        Item::KeySites => "Key sites",
         Item::Quit => "Close onlauncher",
         Item::Swap => "Swap confirm and back",
         Item::Rumble => "Rumble",
@@ -534,6 +583,8 @@ pub fn title(item: Item) -> &'static str {
         Item::Numbers => "Numbers",
         Item::Service(Service::Steam) => "Steam friends",
         Item::Service(Service::Beat) => "How long to beat",
+        Item::Service(Service::KeySites) => "Key site prices",
+        Item::Service(Service::Stores) => "More stores",
         Item::Discord => "Discord status",
         Item::Stores => "Store games",
         Item::Consoles => "Console games",
@@ -581,6 +632,8 @@ fn configured(config: &Config, service: Service) -> bool {
     match service {
         Service::Steam => hidden(&config.steam_api_key) && set(config.steam_profile.as_deref()),
         Service::Beat => set(config.twitch_client_id.as_deref()) && hidden(&config.twitch_client_secret),
+        Service::KeySites => hidden(&config.gg_deals_key),
+        Service::Stores => hidden(&config.itad_key),
     }
 }
 
@@ -758,6 +811,11 @@ impl App {
                 self.cue = Some(Cue::Toggle);
                 self.settings.save_soon(0.0);
             }
+            Item::KeySites => {
+                self.config.hide_key_sites = !self.config.hide_key_sites;
+                self.cue = Some(Cue::Toggle);
+                self.settings.save_soon(0.0);
+            }
             Item::Swap | Item::Rumble => {
                 let comfort = &mut self.config.comfort;
                 let switch = if item == Item::Swap { &mut comfort.swap } else { &mut comfort.rumble };
@@ -929,6 +987,8 @@ impl App {
                 (config.twitch_client_id, config.twitch_client_secret) = (first, second.map(Secret::new));
                 self.beat.clear();
             }
+            Service::KeySites => config.gg_deals_key = first.map(Secret::new),
+            Service::Stores => config.itad_key = first.map(Secret::new),
         }
         self.settings.save_soon(0.0);
         self.settings.ask_again(&self.config, service);
@@ -1153,14 +1213,14 @@ pub fn tend(
     }
     *open = here;
     let section = here.then_some(app.settings.section);
-    if std::mem::replace(&mut *looked, section) != section && section == Some(Section::Connections) {
-        for service in [Service::Steam, Service::Beat] {
+    if std::mem::replace(&mut *looked, section) != section {
+        for service in Service::ALL.into_iter().filter(|service| section == Some(service.section())) {
             let known = matches!(app.settings.checks[service as usize], Some(Check::Works | Check::Refused(_)));
             if !known && !app.settings.checking[service as usize] && configured(&app.config, service) {
                 app.settings.ask_again(&app.config, service);
             }
         }
-        if app.config.discord.on && friends::discord_ready(&app.config) {
+        if section == Some(Section::Connections) && app.config.discord.on && friends::discord_ready(&app.config) {
             app.settings.jobs.push(Job::Discord);
         }
     }
@@ -1198,6 +1258,8 @@ pub fn tend(
                     let check = match service {
                         Service::Steam => friends::check_steam(&config),
                         Service::Beat => meta::check_beat(&config),
+                        Service::KeySites => meta::deals::check_gg_deals(&config),
+                        Service::Stores => meta::deals::check_itad(&config),
                     };
                     Msg::Settings(News::Checked(service, round, check))
                 });

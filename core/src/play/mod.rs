@@ -1,6 +1,8 @@
 //! Follows a game from pressing Play until it closes.
 mod heavy;
 #[cfg(target_os = "linux")]
+pub mod hyprland;
+#[cfg(target_os = "linux")]
 mod popup;
 mod processes;
 mod remind;

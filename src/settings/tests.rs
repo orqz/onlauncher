@@ -177,7 +177,7 @@ fn a_key_can_be_removed() {
 
 #[test]
 fn another_country_forgets_the_prices() {
-    let mut app = settings(Section::General);
+    let mut app = settings(Section::Prices);
     app.deals = Some(Ok(vec![]));
     app.settings.item = Some(Item::Country);
     go(&mut app, &[Action::Right, Action::Right]);
@@ -273,4 +273,25 @@ fn an_answer_about_older_settings_is_ignored() {
 #[test]
 fn long_titles_get_short() {
     assert_eq!((short("Crab", 4).as_str(), short("Crab Cakes", 6).as_str()), ("Crab", "Crab…"));
+}
+
+#[test]
+fn a_key_for_prices_is_one_value() {
+    let mut app = settings(Section::Prices);
+    app.settings.item = Some(Item::Service(Service::KeySites));
+    go(&mut app, &[Action::Right, Action::Accept]);
+    app.fill_in(" abc-1 ");
+    go(&mut app, &[Action::Accept]);
+    assert!(app.settings.field.is_none());
+    assert_eq!(app.config.gg_deals_key.as_ref().map(Secret::reveal), Some("abc-1"));
+    assert_eq!(app.settings.jobs, [Job::Check(Service::KeySites)]);
+    // It can be taken away again, and says so when it is wrong.
+    let item = Item::Service(Service::KeySites);
+    let round = app.settings.round[Service::KeySites as usize];
+    app.hear(News::Checked(Service::KeySites, round, Check::Refused("no".into())));
+    assert_eq!(app.settings.words(&app.config, item), ("no".into(), true));
+    go(&mut app, &[Action::Set(Spot::Part(item, 1))]);
+    assert!(app.config.gg_deals_key.is_none());
+    go(&mut app, &[Action::Set(Spot::Row(Item::KeySites))]);
+    assert!(app.config.hide_key_sites);
 }

@@ -4358,7 +4358,12 @@ dependencies = [
  "image",
  "libc",
  "onlauncher-core",
+ "raw-window-handle",
  "serde_json",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
  "windows-sys 0.61.2",
 ]
 

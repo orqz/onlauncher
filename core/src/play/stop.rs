@@ -1,4 +1,6 @@
 //! Ends a game that hangs. Only programs that belong to this one start are ever touched.
+#[cfg(target_os = "linux")]
+use super::hyprland;
 use super::processes::{self, Process};
 use super::{Signs, is_bystander};
 use crate::emulators::host::name_of;
@@ -41,7 +43,16 @@ impl Stopper {
     /// Asks the game to close, as if its window was closed. Ask the user first. Returns how many programs were
     /// asked; the error is a sentence for the user.
     pub fn ask(&self) -> Result<usize, String> {
-        let sent = self.send(system::ask)?;
+        let targets = self.targets()?;
+        #[cfg(target_os = "linux")]
+        let closed = hyprland::Hyprland::find().map_or(0, |desktop| {
+            let programs: Vec<_> = targets.iter().map(|(pid, _)| *pid).collect();
+            desktop.close_windows_of(&programs)
+        });
+        #[cfg(not(target_os = "linux"))]
+        let closed = 0;
+        // Ending the program itself gives most games no chance to save, so that is only for when its window is unknown.
+        let sent = if closed > 0 { closed } else { send(&targets, system::ask)? };
         self.lock().asked = Some(Instant::now());
         Ok(sent)
     }
@@ -56,28 +67,30 @@ impl Stopper {
         if !self.may_force() {
             return Err("Give the game a moment to close by itself.".into());
         }
-        self.send(system::force)
+        send(&self.targets()?, system::force)
     }
 
-    fn send(&self, signal: fn(u32, &dyn Fn() -> bool) -> bool) -> Result<usize, String> {
+    fn targets(&self) -> Result<Vec<(u32, u64)>, String> {
         let mut list = processes::List::default();
-        let targets = {
-            let mut known = self.lock();
-            known.see(&list.read());
-            known.targets()
-        };
-        if targets.is_empty() {
-            return Err("onlauncher does not know which programs belong to this game, so close it yourself.".into());
+        let mut known = self.lock();
+        known.see(&list.read());
+        let targets = known.targets();
+        match targets.is_empty() {
+            true => Err("onlauncher does not know which programs belong to this game, so close it yourself.".into()),
+            false => Ok(targets),
         }
-        let sent = targets.iter().filter(|(pid, started)| {
-            // Numbers are used again, so the start time decides whether it is still the same program.
-            let same = || processes::List::default().is_running(*pid, *started);
-            signal(*pid, &same)
-        });
-        match sent.count() {
-            0 => Err("The game could not be closed.".into()),
-            sent => Ok(sent),
-        }
+    }
+}
+
+fn send(targets: &[(u32, u64)], signal: fn(u32, &dyn Fn() -> bool) -> bool) -> Result<usize, String> {
+    let sent = targets.iter().filter(|(pid, started)| {
+        // Numbers are used again, so the start time decides whether it is still the same program.
+        let same = || processes::List::default().is_running(*pid, *started);
+        signal(*pid, &same)
+    });
+    match sent.count() {
+        0 => Err("The game could not be closed.".into()),
+        sent => Ok(sent),
     }
 }
 
@@ -86,10 +99,10 @@ impl Known {
         let me = std::process::id();
         let now: HashMap<u32, u64> = processes.iter().map(|p| (p.pid, p.started)).collect();
         self.ours.retain(|pid, started| now.get(pid) == Some(started));
-        let new: Vec<_> = processes
-            .iter()
-            .filter(|p| p.pid > 1 && p.pid != me && !self.before.contains(&(p.pid, p.started)))
-            .collect();
+        // Steam's wrapper is never wrong, so a game that was already running can be closed as well.
+        let exact = self.signs.is_exact();
+        let new = processes.iter().filter(|p| p.pid > 1 && p.pid != me);
+        let new: Vec<_> = new.filter(|p| exact || !self.before.contains(&(p.pid, p.started))).collect();
         loop {
             let count = self.ours.len();
             for process in &new {

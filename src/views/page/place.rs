@@ -18,6 +18,7 @@ const LARGE: Vec2 = Vec2::new(995.0, 560.0);
 const PAIR: Vec2 = Vec2::new(476.0, 268.0);
 /// Room for the buttons of the first part.
 const BUTTONS: f32 = 966.0;
+const PRICES: f32 = 160.0;
 /// The cards below, and from their headings to them.
 pub const CARD: f32 = 116.0;
 pub const HEADING: f32 = 60.0;
@@ -36,7 +37,16 @@ impl Room {
 
     /// A screenshot in the first part. Those without room wait beyond the edge.
     pub fn small(self, index: usize) -> Rect {
-        let (count, pitch) = (self.shots(), SMALL.x + GAP);
+        self.of(index, self.shots())
+    }
+
+    /// The longest row of buttons, with one for prices, needs the place of a screenshot on most screens.
+    pub fn is_tight(self) -> bool {
+        self.small(0).min.x < BUTTONS + PRICES
+    }
+
+    fn of(self, index: usize, count: usize) -> Rect {
+        let pitch = SMALL.x + GAP;
         let start = self.0.x - RIGHT + GAP - count as f32 * pitch;
         let away = if index < count { 0.0 } else { 100.0 };
         let corner = Vec2::new(start + index as f32 * pitch + away, self.0.y - BOTTOM - SMALL.y);
@@ -54,9 +64,10 @@ impl Room {
     }
 
     /// A screenshot on its way from the first part to the second. The upper ones hurry up, and those further back
-    /// come later, so that they never cover each other.
-    pub fn between(self, index: usize, reel: f32, down: f32) -> Rect {
-        let (small, large) = (self.small(index), Self::large(index));
+    /// come later, so that they never cover each other. `fewer` goes from 0 to 1 when one has to leave the first part.
+    pub fn between(self, index: usize, reel: f32, down: f32, fewer: f32) -> Rect {
+        let small = mix(self.small(index), self.of(index, self.shots() - 1), fewer);
+        let large = Self::large(index);
         let (early, late) = (early(down), down * down);
         let part = match index {
             0 => Vec2::splat(down),
@@ -135,19 +146,21 @@ mod tests {
             }
         }
         assert_eq!(Room(SCREENS[0]).shots(), 3);
+        // Only the widest one has room for the button for prices next to all its screenshots.
+        assert_eq!(SCREENS.map(|screen| Room(screen).is_tight()), [false, true, true, true]);
     }
 
     #[test]
     fn screenshots_do_not_cover_each_other_on_the_way() {
         for screen in SCREENS {
             let room = Room(screen);
-            for step in 0..=50 {
-                let places = (0..7).map(|index| room.between(index, 0.0, step as f32 / 50.0));
+            for (step, fewer) in (0..=50).flat_map(|step| [(step, 0.0), (step, 0.5), (step, 1.0)]) {
+                let places = (0..7).map(|index| room.between(index, 0.0, step as f32 / 50.0, fewer));
                 let places: Vec<_> = places.filter(|place| place.min.x < screen.x).collect();
                 for (index, place) in places.iter().enumerate() {
                     for other in &places[index + 1..] {
                         let common = place.intersect(*other).size();
-                        assert!(common.min_element() < 12.0, "{screen} {step} {index} {common}");
+                        assert!(common.min_element() < 12.0, "{screen} {step} {fewer} {index} {common}");
                     }
                 }
             }

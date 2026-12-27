@@ -19,7 +19,7 @@ const SCHEMES: &[&str] =
 pub fn launch(game: &Game, config: &Config) -> Result<Session, String> {
     let host = Host::current();
     let plan = options::plan(game, config, &host, anticheat::check)?;
-    if crate::desk::is_scripted() && !is_stand_in(&plan.game.program, std::env::current_exe().ok()) {
+    if crate::desk::only_pretends() && !is_stand_in(&plan.game.program, std::env::current_exe().ok()) {
         return Ok(Session::pretend());
     }
     let mut note = plan.note;
@@ -173,8 +173,8 @@ fn is_stand_in(program: &Path, onlauncher: Option<PathBuf>) -> bool {
 
 /// Starts something that is no game.
 fn open(invocation: Invocation) -> Result<(), String> {
-    // A script only pretends, as a browser would use the real profile of whoever sits at this PC.
-    if crate::desk::is_scripted() {
+    // A browser would use the real profile of whoever sits at this PC.
+    if crate::desk::only_pretends() {
         return Ok(());
     }
     start(invocation, &[]).map(collect)
@@ -266,6 +266,13 @@ mod tests {
         }
         let windows = Host { os: Os::Windows, ..host };
         assert_eq!(web_command("https://example.com", &windows).unwrap().args[0], "url.dll,FileProtocolHandler");
+    }
+
+    #[test]
+    fn tests_open_no_browser() {
+        let missing = || Invocation { program: "/none/browser".into(), args: vec![], dir: None };
+        assert!(start(missing(), &[]).is_err());
+        assert_eq!(open(missing()), Ok(()));
     }
 
     #[test]

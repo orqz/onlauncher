@@ -29,6 +29,9 @@ const VEILS: usize = 2;
 /// From the right edge of the screen to the board.
 const SIDE: f32 = INSET + 46.0;
 
+/// Height of a row with a friend.
+pub const FRIEND: f32 = 84.0;
+
 #[derive(Component)]
 struct Shade;
 /// Everything goes black before the PC turns off.
@@ -224,7 +227,7 @@ fn touch(mut touched: MessageReader<Touched>, menus: Query<(), With<Menu>>, work
 }
 
 /// Tells one thing on the board from the next.
-fn id(spot: Spot) -> u32 {
+pub fn id(spot: Spot) -> u32 {
     match spot {
         Spot::Song(press) => match press {
             Press::Previous => 0,
@@ -265,62 +268,9 @@ fn contents(app: &App, friends: &Friends, rest: &Rest) -> Board {
 
     let mut notes: Vec<_> = rest.pads().into_iter().map(|pad| note(Icon::Controller, pad.charge)).collect();
     notes.extend(quick.facts.battery.map(|charge| note(Icon::Battery, Some(charge))));
-    let mut cards = vec![];
-    let mut card = |id, items, last| cards.push(Card { id, items, last });
-    if let Some(song) = &quick.facts.song {
-        let button =
-            |press, picture| spots().any(|spot| spot == Spot::Song(press)).then_some((id(Spot::Song(press)), picture));
-        card(
-            1,
-            Items::Song(board::Sleeve {
-                picture: app.sleeve().cloned(),
-                title: song.title.clone(),
-                artist: song.artist.clone(),
-                buttons: [
-                    button(Press::Previous, Icon::SkipBack),
-                    button(Press::Pause, if song.playing { Icon::Pause } else { Icon::Play }),
-                    button(Press::Next, Icon::SkipOn),
-                ],
-            }),
-            false,
-        );
-    }
-    if let Some(speakers) = &quick.facts.speakers {
-        let picture = if speakers.muted { Icon::Muted } else { Icon::Speaker };
-        let mut sound =
-            vec![Row { end: Tail::Slider(speakers.percent), ..Row::new(id(Spot::Volume), picture, "Volume") }];
-        if quick.page == Page::Outputs {
-            // As many as fit, even on a PC with a lot of them.
-            let height = (560.0 / speakers.outputs.len().max(1) as f32).clamp(44.0, 88.0);
-            sound.extend(speakers.outputs.iter().enumerate().map(|(at, output)| Row {
-                height,
-                end: Tail::Chosen(at == speakers.at),
-                ..Row::new(id(Spot::Output(at)), Icon::Headphones, &output.name)
-            }));
-        } else if speakers.outputs.len() > 1 {
-            let name = speakers.output().map(|output| output.name.clone()).unwrap_or_default();
-            sound.push(Row { end: Tail::Value(name), ..Row::new(id(Spot::SoundTo), Icon::Headphones, "Sound to") });
-        }
-        card(2, Items::Rows(sound), false);
-    }
+    let mut cards: Vec<_> = song(app).into_iter().chain(sound(app)).collect();
     if quick.page == Page::Main {
-        let people = spots().filter_map(|spot| {
-            let Spot::Friend(at) = spot else { return None };
-            let entry = app.friends.people.get(at).filter(|entry| entry.group == Group::Playing)?;
-            let friend = friends.list.get(entry.index)?;
-            let playing = friend.playing.as_ref()?;
-            Some(Row {
-                height: 84.0,
-                face: Face::Person(friend.avatar.clone(), theme::face(&friend.name)),
-                note: playing.title.clone(),
-                end: Tail::Cover(playing.cover.clone()),
-                ..Row::new(id(spot), Icon::Controller, &friend.name)
-            })
-        });
-        let people: Vec<_> = people.collect();
-        if !people.is_empty() {
-            card(3, Items::Rows(people), false);
-        }
+        cards.extend(people(app, friends, usize::MAX));
         let tools = spots().filter_map(|spot| {
             let Spot::Tool(tool) = spot else { return None };
             let (picture, words) = match tool {
@@ -331,12 +281,71 @@ fn contents(app: &App, friends: &Friends, rest: &Rest) -> Board {
             };
             Some(board::Tool { id: id(spot), picture, words: words.into() })
         });
-        card(4, Items::Tools(tools.collect()), true);
+        cards.push(Card { id: 4, items: Items::Tools(tools.collect()), last: true });
     }
     Board { head: Head::Time(clock::now(app.config.comfort.clock), notes), cards, focus, ..default() }
 }
 
-fn note(picture: Icon, charge: Option<onlauncher_core::desk::Charge>) -> (Icon, String, bool) {
+/// What plays, if something does.
+pub fn song(app: &App) -> Option<Card> {
+    let song = app.quick.facts.song.as_ref()?;
+    let rows = app.quick_rows();
+    let button = |press, picture| {
+        rows.iter().flatten().any(|spot| *spot == Spot::Song(press)).then_some((id(Spot::Song(press)), picture))
+    };
+    let sleeve = board::Sleeve {
+        picture: app.sleeve().cloned(),
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        buttons: [
+            button(Press::Previous, Icon::SkipBack),
+            button(Press::Pause, if song.playing { Icon::Pause } else { Icon::Play }),
+            button(Press::Next, Icon::SkipOn),
+        ],
+    };
+    Some(Card { id: 1, items: Items::Song(sleeve), last: false })
+}
+
+/// The volume, and where the sound goes.
+pub fn sound(app: &App) -> Option<Card> {
+    let speakers = app.quick.facts.speakers.as_ref()?;
+    let picture = if speakers.muted { Icon::Muted } else { Icon::Speaker };
+    let mut sound = vec![Row { end: Tail::Slider(speakers.percent), ..Row::new(id(Spot::Volume), picture, "Volume") }];
+    if app.quick.page == Page::Outputs {
+        // As many as fit, even on a PC with a lot of them.
+        let height = (560.0 / speakers.outputs.len().max(1) as f32).clamp(44.0, 88.0);
+        sound.extend(speakers.outputs.iter().enumerate().map(|(at, output)| Row {
+            height,
+            end: Tail::Chosen(at == speakers.at),
+            ..Row::new(id(Spot::Output(at)), Icon::Headphones, &output.name)
+        }));
+    } else if speakers.outputs.len() > 1 {
+        let name = speakers.output().map(|output| output.name.clone()).unwrap_or_default();
+        sound.push(Row { end: Tail::Value(name), ..Row::new(id(Spot::SoundTo), Icon::Headphones, "Sound to") });
+    }
+    Some(Card { id: 2, items: Items::Rows(sound), last: false })
+}
+
+/// Friends that play something, `most` at the most.
+pub fn people(app: &App, friends: &Friends, most: usize) -> Option<Card> {
+    let people = app.quick_rows().into_iter().flatten().filter_map(|spot| {
+        let Spot::Friend(at) = spot else { return None };
+        let entry = app.friends.people.get(at).filter(|entry| entry.group == Group::Playing)?;
+        let friend = friends.list.get(entry.index)?;
+        let playing = friend.playing.as_ref()?;
+        Some(Row {
+            height: FRIEND,
+            face: Face::Person(friend.avatar.clone(), theme::face(&friend.name)),
+            note: playing.title.clone(),
+            end: Tail::Cover(playing.cover.clone()),
+            ..Row::new(id(spot), Icon::Controller, &friend.name)
+        })
+    });
+    let people: Vec<_> = people.take(most).collect();
+    (!people.is_empty()).then_some(Card { id: 3, items: Items::Rows(people), last: false })
+}
+
+pub fn note(picture: Icon, charge: Option<onlauncher_core::desk::Charge>) -> (Icon, String, bool) {
     let words = charge.map(|charge| format!("{}%", charge.percent)).unwrap_or_default();
     (picture, words, charge.is_some_and(|charge| charge.is_low()))
 }

@@ -13,6 +13,8 @@ mod grid;
 mod input;
 mod motion;
 mod online;
+#[cfg(target_os = "linux")]
+mod over;
 mod owned;
 mod parts;
 mod quick;
@@ -131,6 +133,8 @@ fn main() {
         .add_systems(Last, quit);
     aside::plugin(&mut app, bell);
     rest::plugin(&mut app);
+    #[cfg(target_os = "linux")]
+    over::plugin(&mut app);
     app.configure_sets(Update, views::Draw.run_if(aside::is_here));
     #[cfg(any(debug_assertions, feature = "measure"))]
     app.add_plugins((shots::plugin, frames::plugin));
@@ -144,8 +148,12 @@ fn quit(app: Res<state::App>, mut exit: MessageWriter<AppExit>) {
 }
 
 /// Everything is laid out for a 1080-unit tall screen, then scaled to fit.
+fn fit(width: f32, height: f32) -> f32 {
+    (height / 1080.0).min(width / 1500.0).max(0.3)
+}
+
 fn scale(window: Single<&Window>, mut scale: ResMut<UiScale>) {
-    let wanted = (window.height() / 1080.0).min(window.width() / 1500.0).max(0.3);
+    let wanted = fit(window.width(), window.height());
     if (scale.0 - wanted).abs() > 0.001 {
         scale.0 = wanted;
     }

@@ -30,6 +30,8 @@ fn name(service: Service) -> &'static str {
     match service {
         Service::Steam => "Steam friends",
         Service::Beat => "How long to beat",
+        Service::KeySites => "Key site prices",
+        Service::Stores => "More stores",
     }
 }
 

@@ -538,6 +538,7 @@ fn card(commands: &mut Commands, parent: Entity, layout: &Layout, section: Secti
         Section::Comfort => ("Comfort", Icon::Controller),
         Section::Overlay => ("Overlay", Icon::Pulse),
         Section::Connections => ("Connections", Icon::Link),
+        Section::Prices => ("Prices", Icon::Deals),
     };
     let ink = if dark { theme::DARK } else { theme::WHITE };
     let tile = Node { border_radius: BorderRadius::all(px(16)), ..centered(at(12.0, 12.0, 76.0, 92.0)) };

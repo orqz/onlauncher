@@ -1,7 +1,7 @@
 //! What the buttons do on the page of one game.
 use super::{Action, App, Zone, yours::Yours};
 use crate::{sound::Cue, worker::Worker};
-use onlauncher_core::{Deal, Game, Requirement};
+use onlauncher_core::{Deal, Game, Requirement, Source};
 
 /// The buttons of the first part, from left to right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -10,6 +10,8 @@ pub enum Button {
     Favourite,
     Shelf,
     Trailer,
+    /// For a game without prices on its page.
+    Prices,
 }
 
 /// The rows of things to choose from, from top to bottom. The buttons are the first part of the page.
@@ -53,6 +55,14 @@ impl App {
         let trailer = self.game().and_then(|game| self.detail(game)).is_some_and(|d| d.trailer_url.is_some());
         let mut buttons = vec![Button::Play, Button::Favourite, Button::Shelf];
         buttons.extend(trailer.then_some(Button::Trailer));
+        let priceless = |game: &Game| {
+            game.source != Source::Emulated
+                // The trailer comes first in the row, so whether there is one has to be known.
+                && matches!(self.details.get(&game.id), Some(Some(_)))
+                && self.offers(game).is_empty()
+                && matches!(self.offers.get(&game.id), Some(Some(_)))
+        };
+        buttons.extend(self.game().is_some_and(priceless).then_some(Button::Prices));
         buttons
     }
 
@@ -178,6 +188,7 @@ impl App {
             }
             Action::Favourite => self.toggle_favourite(),
             Action::Shelf => self.cycle_shelf(),
+            Action::Prices => self.open_own_prices(worker),
             Action::Trailer if self.strip == Strip::Offers => self.open_own_prices(worker),
             Action::Trailer => self.trailer(),
             Action::Accept => {
@@ -209,6 +220,7 @@ impl App {
                 Some(Button::Favourite) => self.toggle_favourite(),
                 Some(Button::Shelf) => self.cycle_shelf(),
                 Some(Button::Trailer) => self.trailer(),
+                Some(Button::Prices) => self.open_own_prices(worker),
                 None => {}
             },
             Strip::Offers => {
@@ -261,7 +273,7 @@ fn step(at: usize, count: usize, action: Action) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::worker::{Beat, Msg};
-    use onlauncher_core::{Config, Details, LaunchTarget, Source};
+    use onlauncher_core::{Config, Details, LaunchTarget};
 
     fn page(shots: usize, offers: usize) -> App {
         let game = Game {
@@ -377,5 +389,22 @@ mod tests {
         assert!(app.shop.sheet.as_ref().is_some_and(|sheet| sheet.title == app.game().unwrap().title));
         go(&mut app, &[Action::Back]);
         assert!(app.shop.sheet.is_none() && app.page_open);
+    }
+
+    #[test]
+    fn a_game_without_prices_has_a_button_for_them() {
+        let mut app = page(0, 0);
+        assert!(!app.buttons().contains(&Button::Prices), "not for a console game");
+        app.games[0].source = Source::Steam;
+        assert_eq!(app.buttons().last(), Some(&Button::Prices));
+        let last = app.buttons().len() - 1;
+        app.go(Strip::Buttons, last);
+        go(&mut app, &[Action::Accept]);
+        assert!(app.shop.sheet.is_some());
+        let offers = std::mem::take(&mut app.offers);
+        assert!(!app.buttons().contains(&Button::Prices), "not before that is known");
+        app.offers = offers;
+        app.details.clear();
+        assert!(!app.buttons().contains(&Button::Prices), "not before the trailer is known");
     }
 }

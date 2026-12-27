@@ -147,7 +147,7 @@ fn moved(place: Rect, down: f32) -> Rect {
 
 /// Where a screenshot is right now.
 pub fn live(motion: &Motion, index: usize) -> Rect {
-    motion.room.between(index, motion.reel.at, motion.down())
+    motion.room.between(index, motion.reel.at, motion.down(), motion.fewer.at.max(0.0))
 }
 
 /// The width to load a picture in, for a place of this size.

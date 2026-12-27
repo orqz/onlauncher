@@ -211,6 +211,11 @@ impl Art {
         });
     }
 
+    /// Loads pictures again that are asked for from now on, and none of those from before.
+    pub fn wake(&mut self) {
+        self.asleep = false;
+    }
+
     pub fn bring_back(&mut self, worker: &Worker) {
         self.asleep = false;
         let away = self.pictures.iter_mut().filter(|(_, entry)| entry.state == State::Away);

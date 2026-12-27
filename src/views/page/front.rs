@@ -42,11 +42,12 @@ const TITLE: f32 = 440.0;
 /// How far the rest moves up while it fades.
 const AWAY: f32 = 300.0;
 
-/// Shelf and trailer.
+/// Shelf, trailer and prices.
 #[derive(Default)]
 pub struct Extra {
     shelf: Option<(Entity, Spring)>,
     trailer: Option<(Entity, Spring)>,
+    prices: Option<(Entity, Spring)>,
 }
 
 pub fn buttons(
@@ -74,10 +75,12 @@ pub fn buttons(
         Shelf::Finished => "Finished",
     });
     let trailer = app.buttons().contains(&Button::Trailer).then_some("Trailer").filter(|_| game.is_some());
-    let Extra { shelf: first, trailer: second } = &mut *extra;
+    let prices = app.buttons().contains(&Button::Prices).then_some("Prices").filter(|_| game.is_some());
+    let Extra { shelf: first, trailer: second, prices: third } = &mut *extra;
     let all = [
         (first, shelf, Icon::Shelf, Button::Shelf, Action::Shelf),
         (second, trailer, Icon::Trailer, Button::Trailer, Action::Trailer),
+        (third, prices, Icon::Deals, Button::Prices, Action::Prices),
     ];
     for (order, (slot, name, picture, button, action)) in all.into_iter().enumerate() {
         match (&mut *slot, name) {
@@ -91,7 +94,7 @@ pub fn buttons(
             }
             (Some((entity, _)), None) => {
                 if let Ok(mut flow) = flows.get_mut(*entity) {
-                    flow.leave(1 - order, Vec2::new(-40.0, 0.0));
+                    flow.leave(2 - order, Vec2::new(-40.0, 0.0));
                 }
                 // It goes from where it stands, although the words before it change their width.
                 if let (Ok((button, place, pose)), Ok((all, start, _))) = (areas.get(*entity), areas.get(*row))

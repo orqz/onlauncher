@@ -86,6 +86,8 @@ enum Order {
 
 pub struct Quick {
     pub open: bool,
+    /// Shown by the menu over a game, which has some of the same things on it.
+    pub lent: bool,
     pub page: Page,
     spot: Spot,
     pub facts: Facts,
@@ -108,6 +110,7 @@ impl Default for Quick {
     fn default() -> Self {
         Self {
             open: false,
+            lent: false,
             page: Page::Main,
             spot: Spot::Volume,
             facts: default(),
@@ -237,7 +240,7 @@ impl App {
         }
     }
 
-    fn turn_quick(&mut self, page: Page, spot: Spot) {
+    pub fn turn_quick(&mut self, page: Page, spot: Spot) {
         let back = page == Page::Main;
         (self.quick.page, self.quick.spot, self.quick.filling) = (page, spot, None);
         self.cue = Some(if back { Cue::Back } else { Cue::Open });
@@ -263,7 +266,7 @@ impl App {
         self.quick.sleeve.as_ref().filter(|(picture, _)| picture == wanted)?.1.as_ref()
     }
 
-    fn press_quick(&mut self, spot: Spot, worker: &Worker) {
+    pub fn press_quick(&mut self, spot: Spot, worker: &Worker) {
         self.cue = Some(Cue::Choose);
         match spot {
             Spot::Song(press) => {
@@ -321,7 +324,7 @@ impl App {
         }
     }
 
-    fn step_volume(&mut self, louder: bool) {
+    pub fn step_volume(&mut self, louder: bool) {
         let Some(speakers) = &mut self.quick.facts.speakers else { return };
         let next = speakers.step(louder);
         let heard = speakers.muted && louder;
@@ -435,7 +438,7 @@ pub fn tend(
     }
     quick.looked += dt;
     let idle = !quick.busy && !quick.asking && quick.orders.is_empty();
-    if quick.open && idle && quick.looked >= LOOK {
+    if (quick.open || quick.lent) && idle && quick.looked >= LOOK {
         (quick.asking, quick.looked) = (true, 0.0);
         let (desk, round) = (quick.desk.clone(), quick.round);
         let player = quick.facts.song.as_ref().map(|song| song.player.clone());

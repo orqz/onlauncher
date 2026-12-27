@@ -97,6 +97,8 @@ struct Game {
     called: bool,
     /// When the user asked to go back to it, or pressed Play while it was already running.
     resumed: Option<f32>,
+    #[cfg(target_os = "linux")]
+    stopper: onlauncher_core::play::Stopper,
     news: Mutex<mpsc::Receiver<Stage>>,
 }
 
@@ -107,6 +109,8 @@ pub struct Aside {
     moved: f32,
     game: Option<Game>,
     calls: Mutex<mpsc::Receiver<()>>,
+    /// The same from within onlauncher.
+    called: bool,
     _bell: Bell,
 }
 
@@ -117,10 +121,35 @@ pub fn plugin(app: &mut bevy::app::App, mut bell: Bell) {
         let _ = tx.send(());
         let _ = waker.send_event(WinitUserEvent::WakeUp);
     });
-    app.insert_resource(Aside { place: Place::Here, moved: 0.0, game: None, calls: Mutex::new(calls), _bell: bell })
-        .init_resource::<Trip>()
-        .add_systems(Update, (follow, step, travel).chain().after(crate::receive).before(crate::views::Draw))
-        .add_systems(Last, exit_on_all_closed.in_set(ExitSystems).run_if(is_here));
+    app.insert_resource(Aside {
+        place: Place::Here,
+        moved: 0.0,
+        game: None,
+        calls: Mutex::new(calls),
+        called: false,
+        _bell: bell,
+    })
+    .init_resource::<Trip>()
+    .add_systems(Update, (follow, step, travel).chain().after(crate::receive).before(crate::views::Draw))
+    .add_systems(Last, exit_on_all_closed.in_set(ExitSystems).run_if(is_here));
+}
+
+#[cfg(target_os = "linux")]
+impl Aside {
+    /// The game that is on the screen, or could be.
+    pub fn running(&self, now: f32) -> Option<crate::over::Running> {
+        let game = self.game.as_ref().filter(|game| game.stage == Stage::Running)?;
+        Some(crate::over::Running {
+            title: game.title.clone(),
+            played: now - game.since,
+            stopper: game.stopper.clone(),
+        })
+    }
+
+    /// Comes back although the game goes on.
+    pub fn call(&mut self) {
+        self.called = true;
+    }
 }
 
 /// For everything that only matters when it can be seen.
@@ -133,6 +162,8 @@ fn follow(mut aside: ResMut<Aside>, time: Res<Time<Real>>, waker: Res<EventLoopP
     let Some((game, session)) = app.started.take() else { return };
     let (tx, news) = mpsc::channel();
     let resumed = session.was_running().then(|| time.elapsed_secs());
+    #[cfg(target_os = "linux")]
+    let stopper = session.stopper();
     let (waker, played) = (waker.clone(), game.clone());
     std::thread::spawn(move || {
         let recorder = history::record(&played);
@@ -150,6 +181,8 @@ fn follow(mut aside: ResMut<Aside>, time: Res<Time<Real>>, waker: Res<EventLoopP
         since: time.elapsed_secs(),
         called: false,
         resumed,
+        #[cfg(target_os = "linux")]
+        stopper,
         news: Mutex::new(news),
     });
 }
@@ -189,7 +222,8 @@ fn step(
     let now = time.elapsed_secs();
     let usual = usual.get_or_insert_with(|| settings.clone());
     let aside = &mut *aside;
-    let called = aside.calls.get_mut().is_ok_and(|calls| calls.try_iter().count() > 0);
+    let called =
+        aside.calls.get_mut().is_ok_and(|calls| calls.try_iter().count() > 0) | std::mem::take(&mut aside.called);
 
     // Another game is starting. What happens to the one before no longer matters.
     if app.playing.is_some() && aside.game.as_ref().is_some_and(|game| app.playing.as_ref() != Some(&game.id)) {

@@ -1,6 +1,7 @@
 //! Everything onlauncher knows about games, with no UI code.
 pub mod achievements;
 pub mod autostart;
+pub mod capture;
 pub mod desk;
 pub mod emulators;
 pub mod friends;

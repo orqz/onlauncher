@@ -62,6 +62,11 @@ pub fn is_scripted() -> bool {
     std::env::var_os("ONLAUNCHER_SHOTS").is_some()
 }
 
+/// Tests and scripts start nothing outside of onlauncher, on a PC that somebody else is using.
+pub(crate) fn only_pretends() -> bool {
+    cfg!(any(test, feature = "throwaway-home")) || is_scripted()
+}
+
 /// Text from another program, safe to show on one line.
 fn tidy(text: &str) -> String {
     let line: String = text.chars().take(LONGEST).map(|c| if c.is_control() { ' ' } else { c }).collect();

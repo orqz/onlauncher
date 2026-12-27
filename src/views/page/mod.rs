@@ -20,7 +20,7 @@ use crate::{
     backdrop::{Boot, INSET, Stage},
     motion::{Feel, Spring, Still},
     parts::{Fade, Pose, at, filling, plate},
-    state::{App, Strip},
+    state::{App, Button, Strip},
 };
 use bevy::prelude::*;
 use place::Room;
@@ -88,6 +88,8 @@ struct Motion {
     far: f32,
     /// Where the logo in the top row ends.
     head: f32,
+    /// 1 when the first part shows one screenshot less, for a longer row of buttons.
+    fewer: Spring,
     reel: Spring,
     reel_goal: f32,
     /// What is in focus, and where it is now.
@@ -177,6 +179,14 @@ fn advance(
         && motion.game != game.id
     {
         motion.game = game.id.clone();
+    }
+
+    if open {
+        let fewer = (motion.room.is_tight() && app.buttons().contains(&Button::Prices)) as u8 as f32;
+        if motion.age == 0.0 {
+            motion.fewer = Spring::rest(fewer);
+        }
+        motion.fewer.follow(fewer, still.feel(Feel::SOFT), dt);
     }
 
     let lower = open && app.strip != Strip::Buttons;

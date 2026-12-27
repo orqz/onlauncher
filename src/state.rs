@@ -104,6 +104,8 @@ pub enum Action {
     Pick(usize),
     /// Something further down the game page was clicked.
     PickOn(Strip, usize),
+    /// All prices of the game whose page is open.
+    Prices,
     /// So was something in its third part.
     Yours(Spot),
     /// A button next to the list of folders was clicked.
