@@ -1,0 +1,54 @@
+name: Bug report
+description: Something doesn't work, looks wrong or crashes
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And how to make it happen again, if you know. A picture helps.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - Linux
+        - Windows
+        - macOS
+    validations:
+      required: true
+
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop and graphics card
+      description: For example KDE Plasma on Wayland, Radeon RX 7800 XT.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit you built, from `git rev-parse --short HEAD`.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: input
+    attributes:
+      label: What did you use?
+      options:
+        - Controller
+        - Keyboard
+        - Mouse
+
+  - type: textarea
+    id: report
+    attributes:
+      label: Error report
+      description: |
+        After a crash, the newest file in .onlauncher/reports in your home folder.
+        Take out names and anything private first. For a security problem, see SECURITY.md instead.
+      render: text

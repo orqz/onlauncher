@@ -1,0 +1,30 @@
+# Runs only when somebody presses "Run workflow", as every minute counts in a private repository.
+name: Check
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: Where to build and test
+        type: choice
+        default: ubuntu-latest
+        options: [ubuntu-latest, windows-latest, macos-latest, all]
+permissions:
+  contents: read
+concurrency:
+  group: check
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.system == 'all' && '["ubuntu-latest","windows-latest","macos-latest"]' || format('["{0}"]', inputs.system)) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - run: cargo test --workspace --locked
+      - if: runner.os == 'Linux'
+        run: cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings

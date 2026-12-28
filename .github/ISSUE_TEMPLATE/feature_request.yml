@@ -1,0 +1,11 @@
+name: Idea
+description: Something onlauncher should do, or another launcher it should know
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should it do?
+      description: And what you would use it for. For another launcher, say where it keeps its list of games, if you know.
+    validations:
+      required: true
