@@ -1,8 +1,7 @@
-//! IsThereAnyDeal: the prices of many stores in the user's own currency, the lowest ever, and the
-//! bundles a game is in.
+//! IsThereAnyDeal: the prices of many stores in the user's own currency, the lowest ever, and the bundles a game is in.
 //!
-//! Only with the user's own free key (<https://isthereanydeal.com/apps/my/>), sent in a header so
-//! that it is never part of an address. Nothing is asked without one.
+//! Only with the user's own free key (<https://isthereanydeal.com/apps/my/>), which is sent in a header so that it is
+//! never part of an address.
 use super::*;
 
 const API: &str = "https://api.isthereanydeal.com";
@@ -16,7 +15,6 @@ pub(super) struct Local {
     pub bundles: Vec<Bundle>,
 }
 
-/// A bundle of a shop such as Humble Bundle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bundle {
     pub title: String,
@@ -24,7 +22,7 @@ pub struct Bundle {
     pub url: String,
     /// Unix seconds.
     pub ends: Option<u64>,
-    /// Cheapest first. Each also brings what the ones before it bring.
+    /// Cheapest first. Each includes the ones before it.
     pub tiers: Vec<Tier>,
 }
 
@@ -35,7 +33,7 @@ pub struct Tier {
 }
 
 impl Bundle {
-    /// For every tier, how many games in it are new to the user and what each of those costs then.
+    /// For every tier, how many of its games are new to the user, and what each of those costs then.
     pub fn new_games(&self, mine: &Mine) -> Vec<(usize, Option<Money>)> {
         let mut new = 0;
         let mut count = |tier: &Tier| {
@@ -142,7 +140,7 @@ fn parse_offer(deal: &Value, title: &str, appid: u32, seen: Option<u64>) -> Opti
     })
 }
 
-/// None for a bundle without a single price, or from a shop that is not an official one.
+/// None for a bundle without a price, or from a shop that is not official.
 fn parse_bundle(raw: &Value) -> Option<Bundle> {
     let shop = text(&raw["page"]["name"]);
     if !Seller::is_official(&shop) {
@@ -171,7 +169,7 @@ fn parse_money(value: &Value) -> Option<Money> {
     Money::from_units(number(&value["amount"])?, value["currency"].as_str()?)
 }
 
-/// Their links lead on to the shop, so nothing else is opened.
+/// Links of the service lead on to the shop. No other address is opened.
 fn safe_link(url: &str) -> Option<String> {
     let host = url.strip_prefix("https://")?.split(['/', '?', '#']).next()?;
     let known = ["itad.link", "isthereanydeal.com"];
@@ -179,8 +177,7 @@ fn safe_link(url: &str) -> Option<String> {
     (known && url.bytes().all(|b| b.is_ascii_graphic())).then(|| url.to_owned())
 }
 
-// The answers here are written from memory of the published description. No key was at hand to
-// compare them to real ones.
+// These answers follow the published description. They were not compared to real ones.
 #[cfg(test)]
 mod tests {
     use super::super::tests::eur;

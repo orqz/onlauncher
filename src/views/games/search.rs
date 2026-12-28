@@ -1,15 +1,15 @@
-//! What is searched for, and the letters to type it with a controller.
+//! The search text, and the letters to type it with a controller.
 use super::{BAR, KEYS, Layout, TOP};
-use crate::words::{name, say};
 use crate::{
     grid::{self, Part},
     input::Click,
-    motion::{Feel, Spring, Still, snap, stretch},
-    parts::{Covered, Fade, Flow, Icon, Pose, Press, at, dark_pill, filling, icon, label, pill, plate},
+    motion::{Feel, Spring, snap, stretch},
+    parts::{Covered, Fade, Flow, Icon, Press, at, centered, dark_pill, filling, icon, label, pill, plate},
     rest::Calm,
     state::{Action, App, Tab},
     theme,
-    views::{Screen, home},
+    views::{Screen, kit::Kit},
+    words::{name, say},
 };
 use bevy::prelude::*;
 
@@ -20,46 +20,46 @@ const ABOVE: Vec2 = Vec2::new(0.0, -150.0);
 
 #[derive(Default)]
 pub struct Field {
-    /// The row, the words, the line behind them, and the count.
+    /// The row, the text, the cursor, and the count.
     parts: Option<[Entity; 4]>,
     typed: String,
     age: f32,
 }
 
 pub fn field(
-    time: Res<Time>,
     app: Res<App>,
     screens: Query<(Entity, &Screen)>,
-    mut flows: Query<&mut Flow>,
     mut texts: Query<&mut Text>,
-    mut fades: Query<&mut Fade>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Field>,
 ) {
     let Some(typed) = app.grid.search.as_ref().filter(|_| app.tab != Tab::Library) else {
-        if let Some(mut flow) = memory.parts.take().and_then(|parts| flows.get_mut(parts[0]).ok()) {
-            flow.leave(0, ABOVE);
+        if let Some(parts) = memory.parts.take() {
+            kit.leave(parts[0], 0, ABOVE);
         }
         return;
     };
     let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Search) else { return };
     let found = match (app.grid.shown.len(), typed.trim().is_empty()) {
         (0, _) => String::new(),
-        (1, _) => "1 game".into(),
-        (count, _) => format!("{count} games"),
+        (count, _) => crate::words::games(count),
     };
     let Some([_, words, caret, count]) = memory.parts else {
         let row = Node { column_gap: px(22), align_items: AlignItems::Center, ..at(theme::EDGE, TOP, 1400.0, BAR) };
-        let row = commands.spawn((row, Flow::arrive(1, ABOVE), ZIndex(1), Pickable::IGNORE, ChildOf(screen))).id();
-        commands.spawn((icon(Icon::Search, 46.0, theme::WHITE), ChildOf(row)));
+        let row = kit.commands.spawn((row, Flow::arrive(1, ABOVE), ZIndex(1), Pickable::IGNORE, ChildOf(screen))).id();
+        kit.commands.spawn((icon(Icon::Search, 46.0, theme::WHITE), ChildOf(row)));
         let line = Node { column_gap: px(8), align_items: AlignItems::Center, ..default() };
-        let line = commands.spawn((line, Pickable::IGNORE, ChildOf(row))).id();
-        let words = commands.spawn((label(name(typed), 62.0, 800, theme::WHITE), ChildOf(line))).id();
+        let line = kit.commands.spawn((line, Pickable::IGNORE, ChildOf(row))).id();
+        let words = kit.commands.spawn((label(name(typed), 62.0, 800, theme::WHITE), ChildOf(line))).id();
         let caret = Node { width: px(4), height: px(58), ..default() };
-        let caret = commands.spawn((pill(caret, theme::WHITE), Fade(1.0), Calm, Pickable::IGNORE, ChildOf(line))).id();
+        let caret =
+            kit.commands.spawn((pill(caret, theme::WHITE), Fade(1.0), Calm, Pickable::IGNORE, ChildOf(line))).id();
         let place = Node { margin: px(16).left(), ..default() };
-        let count =
-            commands.spawn((label(found, 25.0, 600, theme::WHITE.with_alpha(0.85)), ChildOf(row))).insert(place).id();
+        let count = kit
+            .commands
+            .spawn((label(found, 25.0, 600, theme::WHITE.with_alpha(0.85)), ChildOf(row)))
+            .insert(place)
+            .id();
         memory.parts = Some([row, words, caret, count]);
         memory.typed.clone_from(typed);
         return;
@@ -72,16 +72,14 @@ pub fn field(
     if let Ok(mut text) = texts.get_mut(count) {
         text.set_if_neq(Text(say(&found)));
     }
-    // The line stands still while somebody types, and blinks softly after that.
-    memory.age += time.delta_secs();
+    // The cursor stays visible while somebody types, and blinks softly after that.
+    memory.age += kit.time.delta_secs();
     if memory.typed != *typed {
         memory.typed.clone_from(typed);
         memory.age = 0.0;
     }
     let seen = 0.55 + 0.75 * (memory.age.max(0.4) * 5.0 + 0.6).sin();
-    if let Ok(mut fade) = fades.get_mut(caret) {
-        fade.set_if_neq(Fade(seen.clamp(0.0, 1.0)));
-    }
+    kit.fade(caret, seen);
 }
 
 #[derive(Default)]
@@ -95,7 +93,7 @@ pub struct Keys {
     typed: usize,
 }
 
-/// Left end and width of a key.
+/// Left edge and width of a key.
 fn key(index: usize, room: f32) -> (f32, f32) {
     let letters = (grid::KEYS - 2) as f32;
     let pitch = (room - 2.0 * PADDING - SPACE - KEY) / letters;
@@ -108,49 +106,41 @@ fn key(index: usize, room: f32) -> (f32, f32) {
 }
 
 pub fn keys(
-    time: Res<Time>,
     app: Res<App>,
-    still: Res<Still>,
     layout: Res<Layout>,
     screens: Query<(Entity, &Screen)>,
-    mut flows: Query<&mut Flow>,
     mut nodes: Query<&mut Node>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut presses: Query<&mut Press>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Keys>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let (x, width) = key(app.grid.key, layout.room);
     let Some(typed) = app.grid.search.as_ref().filter(|_| app.tab != Tab::Library) else {
-        if let Some(mut flow) = memory.parts.take().and_then(|parts| flows.get_mut(parts[0]).ok()) {
-            flow.leave(0, ABOVE);
+        if let Some(parts) = memory.parts.take() {
+            kit.leave(parts[0], 0, ABOVE);
         }
         return;
     };
     if memory.room != layout.room
         && let Some([old, ..]) = memory.parts.take()
     {
-        commands.entity(old).despawn();
+        kit.commands.entity(old).despawn();
     }
     let Some([_, plate, dark]) = memory.parts else {
         let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Search) else { return };
         memory.room = layout.room;
-        memory.parts = Some(spawn(&mut commands, screen, layout.room));
+        memory.parts = Some(spawn(&mut kit.commands, screen, layout.room));
         (memory.x, memory.width) = (Spring::rest(x), Spring::rest(width));
         (memory.seen, memory.typed) = (Spring::rest(0.0), typed.len());
         return;
     };
-    memory.x.follow(snap(x, layout.unit), still.feel(Feel::QUICK), dt);
-    memory.width.follow(width, still.feel(Feel::QUICK), dt);
+    memory.x.follow(snap(x, layout.unit), kit.still.feel(Feel::QUICK), dt);
+    memory.width.follow(width, kit.still.feel(Feel::QUICK), dt);
     let here = app.grid.part == Part::Keys && !app.menu && app.gamepad;
     memory.seen.follow(here as u8 as f32, Feel::QUICK, dt);
-    if std::mem::replace(&mut memory.typed, typed.len()) != typed.len()
-        && let Ok(mut press) = presses.get_mut(plate)
-    {
-        press.tap();
+    if std::mem::replace(&mut memory.typed, typed.len()) != typed.len() {
+        kit.tap(plate);
     }
     if let Ok(mut node) = nodes.get_mut(plate)
         && node.width != px(memory.width.at)
@@ -158,11 +148,9 @@ pub fn keys(
         node.width = px(memory.width.at);
     }
     let shape = stretch(memory.x.speed() * 1.6).yx() * (0.8 + 0.2 * memory.seen.at);
-    home::put(&mut commands, &mut poses, plate, Vec2::new(memory.x.at, 0.0), shape);
+    kit.put(plate, Vec2::new(memory.x.at, 0.0), shape);
     for part in [plate, dark] {
-        if let Ok(mut fade) = fades.get_mut(part) {
-            fade.set_if_neq(Fade(memory.seen.at.clamp(0.0, 1.0)));
-        }
+        kit.fade(part, memory.seen.at);
     }
 }
 
@@ -174,11 +162,7 @@ fn spawn(commands: &mut Commands, screen: Entity, room: f32) -> [Entity; 3] {
         let color = if dark { theme::DARK } else { theme::WHITE.with_alpha(0.8) };
         for index in 0..grid::KEYS {
             let (left, width) = key(index, room);
-            let node = Node {
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..at(left, 0.0, width, KEY)
-            };
+            let node = centered(at(left, 0.0, width, KEY));
             let mut key = commands.spawn((node, ChildOf(parent)));
             if dark {
                 key.insert(Pickable::IGNORE);

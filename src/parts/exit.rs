@@ -1,8 +1,8 @@
-//! What a part does when a game takes over: it leaves towards its own edge, and comes back the same way.
+//! The animation of a part when a game takes over: it leaves towards its own edge, and comes back the same way.
 use super::{Animate, Pose};
 use crate::{
     aside::Trip,
-    motion::{Feel, Spring, Still},
+    motion::{Feel, Spring, Still, passed},
 };
 use bevy::prelude::*;
 
@@ -10,10 +10,10 @@ pub fn plugin(app: &mut bevy::app::App) {
     app.add_systems(Update, exit.in_set(Animate));
 }
 
-/// Seconds between one part and the next.
+/// Seconds between two parts.
 const STEP: f32 = 0.025;
 
-/// Everything in this node goes with it, and fades on the way.
+/// Everything in this node moves with it, and fades out.
 #[derive(Component)]
 #[require(Pose)]
 pub struct Exit {
@@ -21,7 +21,7 @@ pub struct Exit {
     order: usize,
     wait: f32,
     away: bool,
-    /// 0 in its place, 1 gone. None until the first frame, since a part can be made while everything is away.
+    /// 0 in its place, 1 gone. None until the first frame, since a part can be created while everything is away.
     at: Option<Spring>,
 }
 
@@ -32,13 +32,13 @@ impl Exit {
 
     /// How visible it is, from 0 to 1.
     pub fn seen(&self) -> f32 {
-        // Gone a little before it arrives, so that the slow end of the way isn't watched.
+        // Invisible a little before it arrives, so that the slow end is not seen.
         self.at.map_or(1.0, |spring| (1.0 - spring.at * 1.2).clamp(0.0, 1.0))
     }
 }
 
 fn exit(time: Res<Time>, trip: Res<Trip>, still: Res<Still>, mut parts: Query<(&mut Exit, &mut Pose)>) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let away = trip.is_away() || trip.resting;
     let goal = away as u8 as f32;
     for (mut exit, mut pose) in &mut parts {
@@ -68,7 +68,7 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn parts_leave_turn_around_and_land_where_they_were() {
+    fn parts_that_turn_around_return_to_their_place() {
         let mut app = App::new();
         app.init_resource::<Time>().init_resource::<Still>().init_resource::<Trip>().add_systems(Update, exit);
         let part = app.world_mut().spawn(Exit::towards(1, Vec2::new(0.0, 200.0))).id();

@@ -1,4 +1,4 @@
-//! Trailers from Steam's store, and how ffmpeg is asked to turn them into raw frames.
+//! Trailers from Steam's store, and the ffmpeg commands that turn them into raw frames.
 //!
 //! Steam gives each trailer as a list of versions (HLS, H.264 with AAC), each cut into pieces of a few seconds.
 use super::{fetch, list, text};
@@ -72,7 +72,7 @@ impl Stream {
     }
 }
 
-/// Every limit is on what is read, so they come before the address.
+/// The options apply to the input, so they come before the address.
 fn reader(ffmpeg: &Path, address: &str, codec: &str) -> Command {
     let mut command = Command::new(ffmpeg);
     command
@@ -104,7 +104,7 @@ fn is_steam(address: &str) -> bool {
         return false;
     };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    // A name or port in front or behind would need characters that are not allowed here.
+    // A user name or a port would need characters that are not allowed here.
     let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-';
     host.ends_with(".steamstatic.com")
         && host.bytes().all(plain)
@@ -140,7 +140,7 @@ fn attribute<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     }
 }
 
-/// The smallest version that fills `height`, or else the largest there is.
+/// The smallest version that fills `height`, or else the largest one.
 fn choose(playlist: &str, base: &str, height: u32) -> Option<Stream> {
     let lines: Vec<&str> = playlist.lines().map(str::trim).collect();
     if lines.first() != Some(&"#EXTM3U") {
@@ -163,7 +163,7 @@ fn choose(playlist: &str, base: &str, height: u32) -> Option<Stream> {
     let enough = versions.iter().filter(|v| v.2 >= height).min_by_key(|v| v.2);
     let (video, wide, tall, rate) = enough.or_else(|| versions.iter().max_by_key(|v| v.2))?.clone();
 
-    // Never larger than it is shown, and never made larger than it is.
+    // Never larger than the place for it, and never scaled up.
     let tall_shown = tall.min(height);
     let wide_shown = (f64::from(wide) * f64::from(tall_shown) / f64::from(tall)).round() as u32;
     let audio = lines
@@ -199,7 +199,7 @@ mod tests {
 
     const BASE: &str = "https://video.akamai.steamstatic.com/store_trailers/1/2/abc/3/hls_264_master.m3u8?t=17";
     const FOLDER: &str = "https://video.akamai.steamstatic.com/store_trailers/1/2/abc/3";
-    // As Steam sent it in December 2026.
+    // A real answer from December 2026.
     const MASTER: &str = r#"#EXTM3U
 #EXT-X-VERSION:7
 #EXT-X-INDEPENDENT-SEGMENTS
@@ -219,7 +219,7 @@ hls_264_2_video.m3u8
         let app = json!({"movies": [movie("a", false), movie("b", true), movie("c", true)]});
         assert_eq!(address(&app), Some(format!("{FOLDER}/b")));
         assert_eq!(address(&json!({"movies": [movie("a", false)]})), Some(format!("{FOLDER}/a")));
-        // The format before 2025, and nonsense.
+        // The format before 2025, and invalid ones.
         let old = json!({"movies": [{"webm": {"max": "http://cdn.akamai.steamstatic.com/a.webm"}}, 5, null]});
         assert_eq!((address(&old), address(&json!({"movies": 3}))), (None, None));
     }

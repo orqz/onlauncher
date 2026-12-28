@@ -17,9 +17,9 @@ pub fn handshake(pipe: &mut (impl Read + Write), id: &str) -> io::Result<()> {
     if answer["evt"] == "READY" { Ok(()) } else { Err(refused()) }
 }
 
-/// What Discord made of the activity, or None when it does not accept it like this.
+/// What Discord made of the activity, or None when it refused this form.
 pub fn set_activity(pipe: &mut (impl Read + Write), activity: &Value) -> io::Result<Option<Value>> {
-    // Discord looks for the game itself by its process. This is only about the one that asks.
+    // Discord finds the game itself by its process. This is the process that asks.
     let args = json!({ "pid": std::process::id(), "activity": activity });
     write_frame(pipe, FRAME, &json!({ "cmd": "SET_ACTIVITY", "args": args, "nonce": "onlauncher" }))?;
     let mut answer = read_answer(pipe)?;
@@ -29,8 +29,6 @@ pub fn set_activity(pipe: &mut (impl Read + Write), activity: &Value) -> io::Res
 pub fn refused() -> io::Error {
     io::Error::other("Discord refused")
 }
-
-// ---- Frames ----
 
 /// Kind and length, both little-endian, then JSON.
 pub(super) fn write_frame(pipe: &mut impl Write, kind: u32, body: &Value) -> io::Result<()> {
@@ -70,8 +68,6 @@ fn read_answer(pipe: &mut (impl Read + Write)) -> io::Result<Value> {
     }
 }
 
-// ---- Finding Discord ----
-
 #[cfg(unix)]
 pub type Pipe = std::os::unix::net::UnixStream;
 #[cfg(windows)]
@@ -97,9 +93,9 @@ pub fn open(path: &std::path::Path) -> io::Result<Pipe> {
     std::fs::OpenOptions::new().read(true).write(true).open(path)
 }
 
-/// Where Discord may be listening. Nowhere in tests and screenshots, so that these never end up on a profile.
+/// Where Discord may be listening. Nowhere in tests, so that these never end up on a profile.
 pub fn places() -> Vec<PathBuf> {
-    if crate::desk::only_pretends() || std::env::var_os("ONLAUNCHER_GAMES").is_some() {
+    if crate::desk::only_pretends() {
         return Vec::new();
     }
     #[cfg(windows)]

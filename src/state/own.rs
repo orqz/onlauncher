@@ -1,4 +1,4 @@
-//! The user's own pictures of a game, between their stars and the news. No drawing here.
+//! The user's own screenshots of a game, between the rating and the news.
 use super::{Action, App, Strip, page::step};
 use crate::{
     sound::Cue,
@@ -11,13 +11,12 @@ use onlauncher_core::{
 
 #[derive(Default)]
 pub struct Own {
-    /// The game they are of.
     game: String,
     asked: bool,
     shots: Vec<OwnShot>,
-    /// All there are, also those that are not in the list.
+    /// The total, including those that are not in the list.
     pub count: usize,
-    /// The picture to go back to from below.
+    /// The picture to return to from below.
     pub at: usize,
 }
 
@@ -34,18 +33,18 @@ impl App {
         if self.game().is_some_and(|game| game.id == own.game) { &own.shots } else { &[] }
     }
 
-    /// The pictures, then the button for their folder. Nothing without a picture.
+    /// The pictures and the button for their folder. 0 without a picture.
     pub(super) fn own_places(&self) -> usize {
         let count = self.own_shots().len();
         if count > 0 { count + 1 } else { 0 }
     }
 
-    /// The button for the folder has the focus, not a picture.
+    /// Whether the button for the folder has the focus.
     pub fn at_own_folder(&self) -> bool {
         self.strip == Strip::Pictures && self.focus >= self.own_shots().len()
     }
 
-    /// True when that was all there is to do.
+    /// True when the action is done.
     pub(super) fn act_pictures(&mut self, action: Action) -> bool {
         let count = self.own_shots().len();
         if self.at_own_folder() {
@@ -81,7 +80,7 @@ impl App {
 
     pub(super) fn fetch_pictures_of(&mut self, game: &Game, worker: &Worker) {
         let own = &mut self.page.own;
-        // Steam's folders are left alone while a game runs. They are looked at once it is over.
+        // Steam's folders are not read while a game runs, but once it is over.
         if own.asked && own.game == game.id || self.playing.is_some() {
             return;
         }
@@ -96,7 +95,7 @@ impl App {
         });
     }
 
-    pub(super) fn learn_own(&mut self, id: String, shots: Vec<OwnShot>, count: usize) {
+    pub(super) fn receive_own(&mut self, id: String, shots: Vec<OwnShot>, count: usize) {
         if self.page.own.game != id {
             return;
         }
@@ -105,7 +104,7 @@ impl App {
         let find = |at: usize| {
             shots.iter().position(|shot| self.page.own.shots.get(at).is_some_and(|old| old.path == shot.path))
         };
-        // New ones come first, and the focus stays on what it is on.
+        // New ones come first, and the focus stays on its picture.
         let (focus, at) = (find(self.focus).unwrap_or(0), find(self.page.own.at).unwrap_or(0));
         let left = shots.len();
         let own = &mut self.page.own;
@@ -128,7 +127,7 @@ pub mod tests {
         range.rev().map(|at| OwnShot { path: format!("/none/{at}.jpg").into(), day: None }).collect()
     }
 
-    /// The page with so many pictures, at the first one.
+    /// The page with this many pictures, at the first one.
     pub fn page(count: u32) -> App {
         let mut app = yours_tests::page(Achievements::None, 0);
         app.page.own = Own { game: "steam:7".into(), asked: true, ..Own::default() };
@@ -148,7 +147,7 @@ pub mod tests {
         assert!(app.at_own_folder() && !app.viewing);
         more_tests::go(&mut app, &[Up]);
         assert_eq!(app.focus, 2);
-        // Looking at one never ends up on the folder.
+        // The large view never moves to the folder.
         more_tests::go(&mut app, &[Accept, Right, Right, Right, Right]);
         assert!(app.viewing && app.focus == 4);
         more_tests::go(&mut app, &[Back]);

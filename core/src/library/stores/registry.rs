@@ -6,7 +6,6 @@ pub enum Hive {
     LocalMachine,
 }
 
-/// A non-empty text value.
 pub fn text(hive: Hive, path: &str, name: &str) -> Option<String> {
     system::text(hive, path, name).filter(|value| !value.is_empty())
 }
@@ -15,7 +14,6 @@ pub fn number(hive: Hive, path: &str, name: &str) -> Option<u32> {
     system::number(hive, path, name)
 }
 
-/// The names of the keys directly below `path`.
 pub fn subkeys(hive: Hive, path: &str) -> Vec<String> {
     system::subkeys(hive, path).unwrap_or_default()
 }

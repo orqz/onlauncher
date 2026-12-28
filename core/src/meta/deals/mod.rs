@@ -1,24 +1,25 @@
-//! Everything about paying as little as possible: prices in many stores, whether now is a good
-//! time, a wishlist, free games, bundles, and rows of deals worth a look.
+//! Prices in many stores, whether now is a good time to buy, a wishlist, free games, bundles, and rows of deals.
 //!
-//! Where it comes from, and what may be done with it. Without any key:
-//! - Steam's public store answers, in the user's own currency. Valve does not document them.
-//! - CheapShark (<https://apidocs.cheapshark.com>) compares many stores and knows the lowest price
-//!   ever, all for the United States. It is free as long as people reach the stores through its
-//!   links, and it wants to be asked when the user looks for something, not in the background.
+//! The sources, and how they may be used. Without any key:
+//!
+//! - Steam's public store answers, in the user's own currency. Valve does not document them. [`Pages`] goes through the
+//!   whole store with them.
+//! - CheapShark (<https://apidocs.cheapshark.com>) compares many stores and knows the lowest price ever, all for the
+//!   United States. It is free as long as people reach the stores through its links, and it wants to be asked when the
+//!   user looks for something, not in the background.
 //! - Epic's public list of free games. It is not documented either.
 //! - GamerPower (<https://www.gamerpower.com/api-read>) lists giveaways, for a visible link back.
-//! - The European Central Bank's daily rates, to give a dollar price as "about" so many euros. The
-//!   bank must be named as the source, and that the amount was worked out from its rate.
+//! - The European Central Bank's daily rates, for "about" amounts in the user's currency. The bank must be named as the
+//!   source of the rate.
 //! - AllKeyShop (<https://www.allkeyshop.com/blog/>) compares key shops. See [`shops`] for how it may be used.
 //!
 //! With a free key of the user's own:
+//!
 //! - IsThereAnyDeal knows local prices, the lowest ever, and bundles.
 //! - GG.deals knows the best price on key sites. It must be named as the source.
 //!
-//! Only linked to: Humble Bundle, whose terms rule out reading its pages by program. GOG's catalogue is left out because its user
-//! agreement is quoted as ruling out programs that use its services; its American prices come
-//! from CheapShark.
+//! Humble Bundle is only linked to, as its terms rule out reading its pages by program. GOG's catalogue is left out for
+//! a similar reason; its American prices come from CheapShark.
 //!
 //! Amounts in different currencies are never compared: [`Money`] has no order between them.
 use super::*;
@@ -32,6 +33,7 @@ mod free;
 mod itad;
 mod judge;
 mod keys;
+mod pages;
 mod pick;
 mod rates;
 mod sales;
@@ -48,7 +50,8 @@ pub use free::{Gift, gifts, weekends};
 pub use itad::{Bundle, Tier, check as check_itad, ready as itad_ready};
 pub use judge::{Advice, Known, Lowest, Mark, Set, Verdict, mark, sets_with};
 pub use keys::{KEY_SITES_NOTE, KeySites, bundle_pages, check as check_gg_deals, ready as key_sites_ready};
-pub use pick::{Context, Filter, GENRES, Mine, Order, Row, Taste, arrange, more_for, rows, surprise, taste};
+pub use pages::{Pages, Shelf};
+pub use pick::{Context, Filter, GENRES, Mine, Order, Row, Taste, Topic, arrange, more_for, rows, surprise, taste};
 pub use rates::{Rates, rates};
 pub use sales::{Sale, next_sale, running};
 pub use seen::{History, Point, histories};
@@ -72,7 +75,7 @@ impl Money {
         Self { cents, currency: currency.into() }
     }
 
-    /// None for nonsense.
+    /// None for amounts that make no sense.
     fn from_units(amount: f64, currency: &str) -> Option<Self> {
         let sane = (0.0..1e12).contains(&amount) && is_currency(currency);
         sane.then(|| Self::new((amount * 100.0).round() as u64, currency))
@@ -92,8 +95,8 @@ impl Money {
     }
 }
 
-/// None between two currencies: stores set prices per country, so an exchange rate would compare
-/// prices that nobody can choose between.
+/// None between two currencies: stores set prices per country, so a conversion would compare prices that nobody can
+/// choose between.
 impl PartialOrd for Money {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         (self.currency == other.currency).then(|| self.cents.cmp(&other.cents))
@@ -115,7 +118,7 @@ impl Deal {
         Money::new((f64::from(self.price.max(0.0)) * 100.0).round() as u64, &self.currency)
     }
 
-    /// The better known of the two ratings: what players say, else what critics say.
+    /// What players say, or else what critics say.
     pub fn rating(&self) -> Option<u32> {
         self.steam_positive.or(self.metacritic)
     }
@@ -129,10 +132,9 @@ impl Deal {
     }
 }
 
-/// Who sells a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seller {
-    /// Where the game itself lives, such as Steam or GOG.
+    /// The store that the game itself is on, such as Steam or GOG.
     Store,
     /// A shop that gets its keys from the publishers.
     KeySeller,
@@ -149,8 +151,8 @@ impl Seller {
         }
     }
 
-    /// None for a shop that is not known here. It is left out then, so that a service adding a
-    /// marketplace to its official shops changes nothing.
+    /// None for unknown shops. They are left out, so a service that adds a marketplace to its official shops changes
+    /// nothing.
     pub fn of(store: &str) -> Option<Self> {
         const STORES: &[&str] = &[
             "steam",
@@ -227,29 +229,11 @@ pub fn day(time: u64) -> String {
 fn month(time: u64) -> String {
     let date = Date::of(time);
     let year = if date.year == Date::today().year { String::new() } else { format!(" {}", date.year) };
-    format!("{}{year}", month_name(date))
+    format!("{}{year}", date.month_name())
 }
 
 fn date_words(date: Date) -> String {
-    format!("{} {}", date.day, month_name(date))
-}
-
-fn month_name(date: Date) -> &'static str {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    MONTHS.get(usize::from(date.month).wrapping_sub(1)).copied().unwrap_or_default()
+    format!("{} {}", date.day, date.month_name())
 }
 
 /// How old a price is: "just now", "3 hours ago".

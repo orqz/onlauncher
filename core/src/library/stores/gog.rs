@@ -26,7 +26,7 @@ fn game(id: &str, value: impl Fn(&str) -> Option<String>) -> Option<Game> {
     Some(game)
 }
 
-/// The folder a game is started in. Those that run in DOSBox look for their files from there.
+/// The folder a game is started in. Games in DOSBox look for their files from there.
 pub fn working_dir(game: &str) -> Option<PathBuf> {
     let id = game.strip_prefix("gog:")?;
     start_dir(|name| registry::text(Hive::LocalMachine, &format!(r"{GAMES}\{id}"), name))

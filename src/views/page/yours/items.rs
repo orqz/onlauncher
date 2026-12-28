@@ -1,15 +1,15 @@
-//! What belongs on the third part right now, and where. Nothing is drawn here.
+//! The elements of the third part, and their positions.
 use super::{super::words::shorten, place::Plan, words};
-use crate::words::name;
 use crate::{
     parts::Icon,
     state::{App, Spot},
+    words::name,
 };
 use bevy::math::{Rect, Vec2};
 use onlauncher_core::{Game, achievements::Achievements, history::Date};
 use std::path::PathBuf;
 
-/// Where a day stands below its session.
+/// The alignment of a day below its session.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Side {
     Left,
@@ -20,13 +20,13 @@ pub enum Side {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Item {
     Heading(&'static str, String),
-    /// Stands for something that is still loading, with this radius.
+    /// A placeholder while something is loading, with this corner radius.
     Shape(f32),
-    /// How many are unlocked. The number itself counts up.
+    /// The number of unlocked achievements, which counts up.
     Number {
         total: usize,
     },
-    /// How much of all that is.
+    /// Their share of all achievements.
     Part,
     Card {
         at: usize,
@@ -51,10 +51,10 @@ pub enum Item {
     Note {
         size: f32,
     },
-    /// A short sentence without a function.
+    /// A short sentence that can't be clicked.
     Remark(String),
     Session,
-    /// How long a session was.
+    /// The length of a session.
     Length(String),
     Day(String, Side),
 }
@@ -64,32 +64,32 @@ pub struct Wanted {
     pub item: Item,
     pub place: Rect,
     pub spot: Option<Spot>,
-    /// Those further down come in later.
+    /// Those further down come later.
     pub order: usize,
 }
 
-/// Room for a day, and closer than this two of them would touch.
+/// Width of a day. Two of them that are closer would overlap.
 const DAY: f32 = 150.0;
 
-/// What a caption says about an achievement.
+/// The caption of an achievement.
 pub fn caption(app: &App, at: usize) -> (String, String) {
     let Some(one) = app.achieved().get(at) else { return (String::new(), String::new()) };
     let about = if one.hidden && !one.unlocked { "Hidden".into() } else { name(&one.description) };
     (name(&one.name), about)
 }
 
-/// The words in the place of the note.
+/// The text in the place of the note.
 pub fn note(app: &App, room: f32, size: f32) -> String {
     let words = app.note().split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() {
         return "Add a note".into();
     }
-    // A note from elsewhere may be longer than two lines.
+    // A note from another program may be longer than two lines.
     let most = (2.0 * room / (size * 0.54)) as usize;
     name(&format!("“{}”", shorten(&words, most.saturating_sub(4))))
 }
 
-/// In the order in which they are made, so what is seen first comes first.
+/// In the order in which they are built, so visible ones come first.
 pub fn wanted(app: &App, game: &Game, plan: &Plan, today: Date) -> Vec<Wanted> {
     let mut items = vec![];
     achievements(app, game, plan, today, &mut items);
@@ -110,7 +110,7 @@ fn achievements(app: &App, game: &Game, plan: &Plan, today: Date, items: &mut Ve
     put(items, 0, Item::Heading("Achievements", String::new()), plan.heading(), None);
     let (title, about, button, icon) = match answer {
         None => {
-            // About where everything will be.
+            // An estimate of where everything will be.
             let number = plan.number();
             let shape = Rect { min: number.min + Vec2::new(6.0, 4.0), max: number.min + Vec2::new(236.0, 148.0) };
             put(items, 0, Item::Shape(26.0), shape, None);
@@ -159,7 +159,7 @@ fn achievements(app: &App, game: &Game, plan: &Plan, today: Date, items: &mut Ve
             return;
         }
     };
-    // Where these words end is not known before they are drawn, so this is a careful guess.
+    // The width of this text is not known before it is drawn, so this is a careful estimate.
     let room = plan.heading().width() / 13.5;
     let lines = (crate::words::count(&about) as f32 / room).ceil().max(1.0) as usize;
     let [fan, title_place, words, button_place] = plan.help(lines);
@@ -190,7 +190,7 @@ fn rating(app: &App, plan: &Plan, items: &mut Vec<Wanted>) {
     } else {
         put(items, 2, Item::Remark("Not rated yet".into()), place, None);
     }
-    // A long note without a rating takes the place of the button, and the stars can still be picked up.
+    // A long note without a rating takes the place of the button, and the stars can still be focused.
     if button && !app.has_note() {
         put(items, 2, Item::Button("Rate it", Icon::Star), plan.rate(), Some(Spot::Rating));
     } else if button && let Some(stars) = items.iter_mut().find(|wanted| matches!(wanted.item, Item::Stars(_))) {
@@ -201,7 +201,7 @@ fn rating(app: &App, plan: &Plan, items: &mut Vec<Wanted>) {
 fn sessions(app: &App, game: &Game, plan: &Plan, today: Date, items: &mut Vec<Wanted>) {
     let sessions = app.played();
     let Some(longest) = sessions.iter().map(|session| session.seconds()).max() else {
-        // The store may know more than the history does.
+        // The store may know more than the history.
         if let Some(last) = game.last_played.filter(|last| *last > 0) {
             put(items, 2, Item::Heading("Played", String::new()), plan.chart_heading(), None);
             let heading = plan.chart_heading();
@@ -250,7 +250,7 @@ fn sessions(app: &App, game: &Game, plan: &Plan, today: Date, items: &mut Vec<Wa
     put(items, 3, Item::Length(words::length(sessions[chosen].seconds())), above, None);
 }
 
-/// The session that is white: the one in focus, or the longest.
+/// The white session: the one in focus, or the longest.
 pub fn lit(app: &App) -> usize {
     if let Some(Spot::Session(at)) = app.spot() {
         return at;

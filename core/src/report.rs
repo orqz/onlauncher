@@ -1,4 +1,4 @@
-//! A file that says what went wrong, for the user to send if they want to. Nothing leaves the PC by itself.
+//! Writes a file about a crash, for the user to send if they want to. Nothing is sent automatically.
 use crate::data_dir;
 use std::{
     fs,
@@ -37,11 +37,11 @@ fn write_in(folder: &Path, now: u128, text: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Leaves out the name of the user, which is part of every path at home.
+/// Removes the user's name, which is part of every path in the home folder.
 fn private(text: &str, home: &Path) -> String {
     let mut text: String = text.chars().take(LONGEST).collect();
     let home = home.to_string_lossy();
-    // An empty or tiny one would replace half of the text.
+    // A very short one would replace half of the text.
     if home.len() > 3 {
         text = text.replace(&*home, "~");
     }

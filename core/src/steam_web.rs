@@ -1,7 +1,6 @@
-//! Steam's Web API, with the user's own key.
+//! Steam's Web API, with the user's own key: <https://partner.steamgames.com/doc/webapi>
 //!
-//! <https://partner.steamgames.com/doc/webapi>
-//! The key goes to this one address only, in a header, so it is never part of a URL.
+//! The key is only sent to this address, in a header, so it is never part of a URL.
 use crate::meta::agent;
 use crate::model::Secret;
 use serde_json::Value;
@@ -10,14 +9,13 @@ use std::sync::Mutex;
 const API: &str = "https://api.steampowered.com";
 /// Some accounts hold tens of thousands of games.
 const ANSWER_LIMIT: u64 = 32 << 20;
-/// The first id of a normal account. The lower half counts up from here.
+/// The first id of a normal account. The numbers of accounts are added to it.
 pub(crate) const FIRST_ID: u64 = 76_561_197_960_265_728;
 
 pub(crate) const BAD_KEY: &str = "Steam did not accept the Web API key. Check it in the settings.";
 pub(crate) const NO_PROFILE: &str = "Steam does not know this profile. Check it in the settings.";
 pub(crate) const UNREADABLE: &str = "Steam's answer could not be read.";
 
-/// One sentence each.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Trouble {
     /// Worth another try later.
@@ -33,7 +31,7 @@ pub(crate) enum Profile {
     Name(String),
 }
 
-/// The status and the answer, if that could be read. Errors leave out the one from below, as it could repeat what was
+/// The status and the answer, if it could be read. The errors leave out the original one, as it could repeat what was
 /// sent. Blocking.
 pub(crate) fn get(path: &str, key: Option<&Secret>) -> Result<(u16, Option<Value>), Trouble> {
     let mut request = agent().get(format!("{API}/{path}")).config().http_status_as_error(false).build();

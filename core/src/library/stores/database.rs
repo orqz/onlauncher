@@ -1,4 +1,4 @@
-//! The databases of other launchers, which are only ever read.
+//! The databases of other launchers. They are only read.
 use rusqlite::{Connection, OpenFlags, Row, types::FromSql};
 use std::path::Path;
 

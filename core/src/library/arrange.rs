@@ -1,15 +1,14 @@
-//! Which games to show and in which order. Quick enough for thousands of games, but still meant to run
-//! only when something changed.
+//! Which games to show and in which order. Fast enough for thousands of games, but only run it when something changed.
 use super::facts::{AllFacts, Controller, Facts};
 use crate::model::*;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-/// Everything there is to know about the library when choosing from it.
+/// What the choice of games depends on.
 #[derive(Clone, Copy)]
 pub struct Shown<'a> {
     pub games: &'a [Game],
-    /// So many of `games` are installed. The others follow them.
+    /// The first so many of `games` are installed.
     pub installed: usize,
     pub config: &'a Config,
     pub facts: &'a AllFacts,
@@ -34,7 +33,7 @@ pub enum Choice {
 }
 
 impl Choice {
-    /// Choices of one kind stand together.
+    /// Choices of one kind are shown together.
     pub fn kind(&self) -> u8 {
         match self {
             Choice::Shelf(_) => 0,
@@ -96,7 +95,7 @@ impl Rule {
         }
     }
 
-    /// Asks for it, or stops asking for it.
+    /// Adds the choice, or removes it.
     pub fn toggle(&mut self, choice: &Choice) {
         match choice {
             Choice::Shelf(shelf) => flip(&mut self.shelves, shelf),
@@ -127,7 +126,7 @@ impl Rule {
             Choice::Console(_) => rule.consoles.clear(),
             Choice::Source(_) => rule.sources.clear(),
             Choice::Drive(_) => rule.drives.clear(),
-            // These add up instead of standing in for each other.
+            // These narrow the list down instead of widening it.
             Choice::Controller | Choice::Coop | Choice::Couch => {}
             Choice::Favourites | Choice::Unplayed | Choice::AlmostFinished => {}
             Choice::Installed(_) => rule.installed = None,
@@ -136,7 +135,7 @@ impl Rule {
     }
 }
 
-/// A [`Rule`] made ready to be asked about many games.
+/// A [`Rule`] prepared for many games.
 struct Test<'a> {
     rule: &'a Rule,
     /// Games and rules of the collections asked for.
@@ -158,7 +157,7 @@ impl<'a> Shown<'a> {
     fn passes(&self, at: usize, test: &Test) -> bool {
         let id = self.games[at].id.as_str();
         let inside = |(games, rule): &(HashSet<&str>, Option<&Rule>)| {
-            // Collections asked for by a smart collection are left out here, so two can not go round in circles.
+            // Collections asked for by a smart collection are left out here, so two can't refer to each other forever.
             games.contains(id) || rule.is_some_and(|rule| !rule.is_empty() && self.fits(at, rule))
         };
         // Collections that are gone hold nothing.
@@ -223,12 +222,12 @@ impl<'a> Shown<'a> {
         Shown { ..*self }.matching(&rest).iter().filter(|at| unknown(at)).count()
     }
 
-    /// Hours to the end of the story for a game that is well into it, by how long it takes others.
+    /// Hours to the end of the story, for a game that is well into it.
     pub fn left(&self, game: &Game) -> Option<f32> {
         let whole = self.facts.get(&game.id)?.hours.filter(|hours| *hours > 0.0)?;
         let played = game.playtime? as f32 / 60.0;
         let finished = self.config.shelves.get(&game.id) == Some(&Shelf::Finished);
-        // Far beyond the end, the time has gone into something else than the story.
+        // Far beyond the end, the time went into something else than the story.
         ((0.6..1.3).contains(&(played / whole)) && !finished).then(|| (whole - played).max(0.0))
     }
 
@@ -275,7 +274,7 @@ impl<'a> Shown<'a> {
         let mut found = Vec::with_capacity(wanted.len());
         let mut base: Option<(u8, usize, Vec<usize>)> = None;
         for choice in wanted {
-            // Within a kind the others do not count, as any of them will do.
+            // Choices of the same kind don't count here, as any of them will do.
             if base.as_ref().is_none_or(|(kind, ..)| *kind != choice.kind()) {
                 let rest = rule.without(&choice);
                 let test = Shown { ..*self }.test(&rest);
@@ -349,7 +348,7 @@ impl<'a> Shown<'a> {
     }
 }
 
-/// As far as anyone counted.
+/// As far as is known.
 pub fn never_played(game: &Game) -> bool {
     game.playtime.unwrap_or(0) == 0 && game.last_played.is_none()
 }

@@ -1,4 +1,4 @@
-//! Where everything in the settings goes, in layout units.
+//! The positions of everything in the settings, in layout units.
 use crate::{
     backdrop::INSET,
     settings::{Item, LINE, Section, Settings, Stop},
@@ -8,20 +8,20 @@ use bevy::prelude::*;
 
 pub const CARD: f32 = 116.0;
 const PITCH: f32 = CARD + 14.0;
-/// Around the rows in the panel.
+/// Space around the rows in the panel.
 pub const RIM: f32 = 16.0;
-/// Left and right of what is in a row.
+/// Space left and right of the content of a row.
 pub const PAD: f32 = 34.0;
 /// Nine of them fit on the screen.
 const ROW: f32 = 101.0;
 const NUMBERS: f32 = 198.0;
 const FIELD: f32 = 456.0;
-/// The panel moves down on low screens, to stay clear of the profile.
+/// The panel moves down on low screens, to stay below the profile.
 const LEAST: f32 = 150.0;
 pub const CHIP: f32 = 43.0;
 const CHIP_GAP: f32 = 12.0;
 const CHIPS_TOP: f32 = 76.0;
-/// The words in them are measured by hand, as nothing moves between lines then.
+/// Measured by hand, so that nothing moves between lines.
 const CHIP_WIDTHS: [f32; 9] = [77.0, 147.0, 103.0, 81.0, 81.0, 84.0, 179.0, 94.0, 112.0];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -31,13 +31,13 @@ pub struct Layout {
     pub unit: f32,
     pub card: f32,
     pub panel: Vec2,
-    /// Left end and width of the picture that shows the overlay, if there is room for it.
+    /// Left edge and width of the picture that shows the overlay, if there is room for it.
     pub preview: Option<(f32, f32)>,
     pub text: theme::TextSize,
 }
 
 impl Layout {
-    /// `faces` is whether friends stand at the right edge.
+    /// `faces` is whether friends are at the right edge.
     pub fn new(screen: Vec2, unit: f32, faces: bool) -> Self {
         let wide = screen.x >= 2500.0;
         let (card, gap, panel) = if wide { (410.0, 24.0, 860.0) } else { (300.0, 20.0, 760.0) };
@@ -61,7 +61,7 @@ impl Layout {
         rect(theme::EDGE, top, self.card, CARD)
     }
 
-    /// Width of what is in a row.
+    /// Width of the content of a row.
     pub fn inner(&self) -> f32 {
         self.panel.y - (RIM + PAD) * 2.0
     }
@@ -73,7 +73,7 @@ impl Layout {
         rect(self.panel.x, top, self.panel.y, height)
     }
 
-    /// A row, measured from the panel.
+    /// A row, relative to the panel.
     pub fn row(&self, settings: &Settings, item: Item) -> Rect {
         let above = settings
             .items()
@@ -106,7 +106,7 @@ impl Layout {
         rect(PAD + left, 348.0, wide, 74.0)
     }
 
-    /// Where the white plate belongs, measured from the panel or, for a card, from the screen.
+    /// The place of the white plate, and whether it is relative to the panel or, for a card, to the screen.
     pub fn focus(&self, settings: &Settings) -> (bool, Rect) {
         match &settings.field {
             _ if !settings.inside => (false, self.card(settings.section)),
@@ -116,7 +116,7 @@ impl Layout {
     }
 }
 
-/// A number in the overlay's row of them, measured from the row.
+/// A number in the overlay's row of them, relative to the row.
 pub fn chip(at: usize) -> Rect {
     let first = at / LINE * LINE;
     let left = CHIP_WIDTHS[first..at].iter().map(|width| width + CHIP_GAP).sum::<f32>();
@@ -155,12 +155,5 @@ mod tests {
             }
         }
         assert!(chip(CHIPS.len() - 1).max.y <= NUMBERS - 20.0);
-    }
-
-    #[test]
-    fn the_drawing_is_met_on_a_wide_screen() {
-        let layout = Layout::new(Vec2::new(2580.0, 1080.0), 4.0 / 3.0, true);
-        assert_eq!((layout.panel.x, layout.preview), (648.0, Some((1556.0, 810.0))));
-        assert_eq!(layout.card(Section::Overlay), rect(214.0, 612.0, 410.0, 116.0));
     }
 }

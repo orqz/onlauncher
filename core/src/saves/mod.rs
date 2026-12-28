@@ -1,7 +1,7 @@
-//! Backs up the saves of a game, and puts a backup back.
+//! Backs up the saves of a game, and restores backups.
 //!
-//! A backup is a folder of its own that is never written to again. Putting one back starts with a backup of what is
-//! there now, so no save is ever the only copy of something that gets replaced. Links are never followed.
+//! A backup is a folder of its own that is never written to again. Restoring one first backs up what is there now, so a
+//! save that gets replaced always has a copy. Links are never followed.
 //!
 //! `saves/<game>/<time>/` in [`data_dir`] holds `about.json`, and one numbered copy for each place.
 mod copy;
@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-/// Backups made without being asked for. Older ones make room for new ones.
+/// Automatic backups to keep. New ones replace the oldest.
 const KEEP: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,11 +28,10 @@ pub enum Reason {
     Asked,
     /// Made before a start.
     Start,
-    /// Made before another backup was put back.
+    /// Made before another backup was restored.
     Restore,
 }
 
-/// Where a game keeps its saves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Saves {
     /// Files and folders. Never empty.
@@ -57,11 +56,10 @@ pub struct Backup {
     pub reason: Reason,
     pub files: usize,
     pub bytes: u64,
-    /// Damage would be noticed. Not so in older ones.
+    /// Damage would be detected. Older backups have no checksums.
     pub checked: bool,
 }
 
-/// `about.json` of a backup.
 #[derive(Debug, Serialize, Deserialize)]
 struct About {
     id: String,
@@ -108,12 +106,12 @@ pub fn back_up(game: &Game, config: &Config, reason: Reason) -> Result<Option<Ba
     back_up_to(&home_of(game), game, &saves.places, reason, now())
 }
 
-/// Backs up before a start. The error is why that was not possible, and then the user decides. What is returned is only
-/// for the user to know later. Blocking.
+/// Backs up before a start. The error is the reason why that was not possible, and then the user decides. The text in
+/// the result is only for information. Blocking.
 pub fn before_start(game: &Game, config: &Config) -> Result<Option<String>, String> {
     let places = Finder::new(game, config, true)?.places();
     if places.is_empty() {
-        // Also so before a game is played for the first time.
+        // Also the case before a game is played for the first time.
         return Ok(Some("No saves were found. If the game has some, choose their folder.".into()));
     }
     let mut size = copy::Size::default();
@@ -126,7 +124,7 @@ pub fn before_start(game: &Game, config: &Config) -> Result<Option<String>, Stri
     Ok(None)
 }
 
-/// Puts a backup back, after backing up what is there now, which is returned. Blocking.
+/// Restores a backup, after backing up what is there now. Returns that new backup. Blocking.
 pub fn restore(game: &Game, config: &Config, backup: &Backup) -> Result<Option<Backup>, String> {
     match anticheat::check(game) {
         Verdict::Clear => {}
@@ -157,10 +155,10 @@ fn home_of(game: &Game) -> PathBuf {
     data_dir().join("saves").join(folder_name(&game.id))
 }
 
-/// A folder name for a game id. Readable, and different for every id.
+/// A readable folder name that is different for every game id.
 pub(crate) fn folder_name(id: &str) -> String {
     let readable: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    // From the end, because ids of files start with the same folders.
+    // The end, because ids of files start with the same folders.
     let start = readable.len().saturating_sub(40);
     format!("{}-{:016x}", readable[start..].trim_matches('-'), hash(id))
 }
@@ -179,7 +177,7 @@ fn backups_in(home: &Path) -> Vec<Backup> {
     backups
 }
 
-/// None for unfinished ones, which do not have the name of a finished one yet.
+/// None for unfinished ones, which do not have their final name yet.
 fn about(folder: &Path) -> Option<About> {
     if folder.extension().is_some() {
         return None;
@@ -203,7 +201,7 @@ fn back_up_to(home: &Path, game: &Game, places: &[PathBuf], reason: Reason, at: 
     }
     let folder = home.join(name.to_string());
     let partial = folder.with_extension("partial");
-    // Left behind by a crash. Only ever written here.
+    // Left over from a crash. Only onlauncher writes here.
     let _ = fs::remove_dir_all(&partial);
     let made: Result<Backup, String> = (|| {
         fs::create_dir(&partial).map_err(failed)?;
@@ -235,7 +233,7 @@ fn back_up_to(home: &Path, game: &Game, places: &[PathBuf], reason: Reason, at: 
     }
     let made = made?;
     if reason == Reason::Start {
-        // Only what nobody asked for goes, and never the newest.
+        // Only automatic ones are deleted, and never the newest.
         let old = known.iter().filter(|backup| backup.reason == Reason::Start).skip(KEEP - 1);
         old.for_each(|backup| drop(fs::remove_dir_all(&backup.folder)));
     }
@@ -252,7 +250,7 @@ fn restore_from(home: &Path, game: &Game, finder: &Finder, backup: &Backup, at: 
         return Err(broken());
     }
     let about = about(&backup.folder).filter(|about| about.id == game.id).ok_or_else(broken)?;
-    // The list is a file like any other, so it does not decide alone where something is written.
+    // The list is a file that anyone could change, so each place is checked before anything is written.
     if !about.places.iter().all(|place| finder.allows(place)) {
         return Err("The game now keeps its saves somewhere else, so nothing was changed.".into());
     }
@@ -274,7 +272,7 @@ fn restore_from(home: &Path, game: &Game, finder: &Finder, backup: &Backup, at: 
         }
     }
 
-    // What is there now, and also what is about to be replaced.
+    // What is there now, and what is about to be replaced.
     let mut current = finder.places();
     let more =
         about.places.iter().filter(|place| place.exists() && !current.iter().any(|known| place.starts_with(known)));

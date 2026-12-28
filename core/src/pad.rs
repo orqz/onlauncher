@@ -1,10 +1,10 @@
-//! Controllers: which kind it is, what its buttons are called, and which button does what.
+//! Controllers: their kind, the names of their buttons, and which button does what.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Brand {
-    /// Also for controllers nobody knows, as most copy its letters.
+    /// Also for unknown controllers, as most copy its letters.
     #[default]
     Xbox,
     PlayStation,
@@ -12,7 +12,7 @@ pub enum Brand {
 }
 
 impl Brand {
-    /// `vendor` is the USB number of the maker. Steam makes every controller look like one from Xbox.
+    /// `vendor` is the USB number of the maker. Steam presents every controller as one from Xbox.
     pub fn of(vendor: Option<u16>, name: &str) -> Self {
         match vendor {
             Some(0x054c) => return Brand::PlayStation,
@@ -123,7 +123,7 @@ pub fn sign(place: Place, brand: Brand) -> Sign {
     }
 }
 
-/// Which button does the job of which. Jobs are named after the place where Xbox has them, so `Bottom` confirms.
+/// Which button does which job. Jobs are named after their place on an Xbox controller, so `Bottom` confirms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Buttons([Place; Place::ALL.len()]);
 
@@ -134,14 +134,14 @@ impl Default for Buttons {
 }
 
 impl Buttons {
-    /// `moved` holds what the user changed, from a button to its job. If two buttons had the same job another job
-    /// would be out of reach, so such a list is not used at all.
+    /// `moved` holds the user's changes, from a button to its job. A list that gives two buttons the same job is not
+    /// used, as another job would be out of reach.
     pub fn new(brand: Brand, swap: bool, moved: &BTreeMap<Place, Place>) -> Self {
         let mut jobs = Place::ALL.map(|place| moved.get(&place).copied().unwrap_or(place));
         if Place::ALL.iter().any(|job| !jobs.contains(job)) {
             jobs = Place::ALL;
         }
-        // Nintendo confirms with the right button.
+        // On Nintendo controllers the right button confirms.
         if swap != (brand == Brand::Nintendo) {
             for job in &mut jobs {
                 *job = match *job {
@@ -158,19 +158,19 @@ impl Buttons {
         self.0[button as usize]
     }
 
-    /// The button to show for a job.
+    /// The button that does this job.
     pub fn button(&self, job: Place) -> Place {
         Place::ALL.into_iter().find(|button| self.job(*button) == job).unwrap_or(job)
     }
 }
 
-/// Like [`assign`], for the job that the button has in the end, after confirm and back changed places.
+/// Like [`assign`], but for the final job of the button, after confirm and back were swapped.
 pub fn give(moved: &mut BTreeMap<Place, Place>, brand: Brand, swap: bool, button: Place, job: Place) {
-    // Doing it twice changes nothing, so this also takes it back.
+    // Applying the swap twice undoes it.
     assign(moved, button, Buttons::new(brand, swap, &BTreeMap::new()).job(job));
 }
 
-/// Gives `button` a new job. The button that had it takes over the old one, so nothing gets lost.
+/// Gives `button` a new job. The button that had it gets the old one, so no job is lost.
 pub fn assign(moved: &mut BTreeMap<Place, Place>, button: Place, job: Place) {
     let job_of = |moved: &BTreeMap<Place, Place>, place: Place| moved.get(&place).copied().unwrap_or(place);
     let old = job_of(moved, button);
@@ -192,7 +192,7 @@ mod tests {
     fn knows_the_makers() {
         assert_eq!(Brand::of(Some(0x054c), "Wireless Controller"), Brand::PlayStation);
         assert_eq!(Brand::of(Some(0x057e), "Pro Controller"), Brand::Nintendo);
-        // Steam's own copy of a PlayStation controller has the buttons of an Xbox one.
+        // Steam's copy of a PlayStation controller has the buttons of an Xbox one.
         assert_eq!(Brand::of(Some(0x28de), "PS5 Controller"), Brand::Xbox);
         assert_eq!(Brand::of(Some(0x0f0d), "HORI PS4 Pad"), Brand::PlayStation);
         assert_eq!(Brand::of(Some(0x2dc8), "8BitDo Ultimate"), Brand::Xbox);
@@ -246,7 +246,7 @@ mod tests {
         assign(&mut moved, Place::LeftShoulder, Place::LeftShoulder);
         assign(&mut moved, Place::Top, Place::Top);
         assert!(moved.is_empty());
-        // Written by hand, with no button left to go back.
+        // Changed by hand, with no button left to go back.
         let broken = BTreeMap::from([(Place::Right, Place::Bottom)]);
         assert_eq!(Buttons::new(Brand::Xbox, false, &broken), Buttons::default());
     }

@@ -15,20 +15,20 @@ use decode::{Decoder, News, PICTURES};
 use onlauncher_core::meta::trailer::{Stream, ffmpeg};
 use std::{collections::VecDeque, sync::Arc};
 
-/// Frames to have before it starts, so that a moment without news from ffmpeg goes unnoticed.
+/// Frames to have before it starts, so that a short delay of ffmpeg goes unnoticed.
 const READY: usize = PICTURES - 3;
-/// The renderer is a frame behind, so a picture is left alone for this many frames after it was replaced.
+/// The renderer is a frame behind, so a picture is not reused for this many frames after it was replaced.
 const LEFT_ALONE: u8 = 3;
-/// A trailer that stops this many seconds early broke off.
+/// A trailer that stops this many seconds early was interrupted.
 const EARLY: f64 = 3.0;
 
-/// The trailer that plays right now.
+/// The current trailer.
 #[derive(Resource, Default)]
 pub struct Player {
     reel: Option<Reel>,
-    /// The picture to show, once there is one. It stays for as long as somebody holds it.
+    /// The picture to show, once there is one. It stays for as long as something holds it.
     pub picture: Option<Handle<Image>>,
-    /// How much of it was seen, from 0 to 1.
+    /// Progress from 0 to 1.
     pub part: f32,
 }
 
@@ -38,18 +38,18 @@ struct Reel {
     track: Option<Arc<Track>>,
     clock: Clock,
     pictures: Vec<Handle<Image>>,
-    /// The pictures with the frames to come. `first` is the number of the first of them.
+    /// The pictures with the next frames. `first` is the number of the first of them.
     frames: VecDeque<usize>,
     first: u64,
     shown: Option<usize>,
-    /// Replaced pictures, and for how many frames to leave them alone.
+    /// Replaced pictures, and the frames until they can be reused.
     replaced: VecDeque<(usize, u8)>,
-    /// Every frame is here or was shown.
+    /// Every frame was decoded.
     complete: bool,
 }
 
 impl Reel {
-    /// Gives back the pictures that the renderer is done with. Call it in every frame, or no more will come.
+    /// Gives back the pictures that the renderer no longer uses. Call it in every frame, or no more will come.
     fn tidy(&mut self) {
         for (_, left) in &mut self.replaced {
             *left -= 1;
@@ -59,7 +59,7 @@ impl Reel {
         }
     }
 
-    /// Goes on to the frame with this number, or as close to it as there are frames.
+    /// Moves to the frame with this number, or the closest one there is.
     fn turn_to(&mut self, due: u64) -> Option<&Handle<Image>> {
         let before = self.shown;
         while self.first <= due
@@ -81,7 +81,7 @@ impl Drop for Reel {
 }
 
 pub fn plugin(app: &mut bevy::app::App) {
-    // Also while the app has stepped aside, since nothing may play then.
+    // Also while onlauncher is hidden, since nothing may play then.
     app.init_resource::<Player>().add_systems(Update, play.after(crate::receive).before(crate::views::Draw));
 }
 
@@ -155,11 +155,11 @@ fn play(
         }
     }
     let Some((rate, seconds)) = reel.stream.as_ref().map(|stream| (stream.rate, stream.seconds)) else {
-        return rest.stir();
+        return rest.keep_active();
     };
 
     reel.tidy();
-    // Sound is only heard while the window has the focus, and the picture waits for it.
+    // Sound is only played while the window has the focus, and the picture waits for it.
     let focused = window.is_some_and(|window| window.focused);
     let wanted = focused && !trailer.paused;
     let mut stage = trailer.stage;
@@ -186,7 +186,7 @@ fn play(
     player.part = (reel.clock.at / seconds).clamp(0.0, 1.0) as f32;
     let broke = reel.clock.at < seconds - EARLY;
     if wanted {
-        rest.stir();
+        rest.keep_active();
     }
     match late && reel.complete {
         true if broke => app.trailer_failed("it broke off"),

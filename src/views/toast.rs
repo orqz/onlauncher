@@ -1,14 +1,14 @@
-//! Messages, such as "Added to favourites". They come where they cover no button of the screen below them.
+//! Messages, such as "Added to favourites". They appear where they cover no button of the screen below them.
 use super::{
-    Draw, home,
+    Draw,
     shell::{EDGE, LOGO, TOP},
     unit,
 };
 use crate::{
     backdrop::INSET,
     input::Click,
-    motion::{Feel, Spring, Still, snap},
-    parts::{Fade, Flow, Paint, Pop, Pose, at, dark_pill, filling},
+    motion::{Feel, Spring, Still, passed, snap},
+    parts::{Fade, Flow, Paint, Pop, Pose, at, dark_pill, filling, wrapped},
     state::App,
     theme::{self, TextSize},
     words,
@@ -20,9 +20,9 @@ const PADDING: Vec2 = Vec2::new(32.0, 17.0);
 /// Distance to the buttons around it.
 const GAP: f32 = 10.0;
 const MOST_LINES: usize = 3;
-/// How far it comes and goes.
+/// How far it moves when it comes and goes.
 const TRAVEL: f32 = 90.0;
-/// Seconds that something has to be in the way before the message moves. Screens pass by quicker than that.
+/// Seconds that something has to be in the way before the message moves. Changing the screen is quicker than that.
 const PATIENCE: f32 = 0.25;
 
 #[derive(Component)]
@@ -39,7 +39,7 @@ fn setup(mut commands: Commands) {
 struct Shown {
     message: String,
     entity: Entity,
-    /// Where it belongs, and how it gets there.
+    /// Its place, and the animation to get there.
     place: Rect,
     x: Spring,
     y: Spring,
@@ -122,7 +122,7 @@ fn toast(
         });
         return;
     };
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let covered = cover(shown.place, &around);
     shown.covered = if covered > 0.0 { shown.covered + dt } else { 0.0 };
     let Ok((_, mut pose, mut node)) = toasts.get_mut(shown.entity) else { return };
@@ -142,16 +142,16 @@ fn toast(
     }
 }
 
-/// It comes from the edge that is closer.
+/// It comes from the closer edge.
 fn way(place: Rect, screen: Vec2) -> Vec2 {
     Vec2::new(0.0, if place.center().y < screen.y / 2.0 { -TRAVEL } else { TRAVEL })
 }
 
-/// Where the buttons are that can be seen.
+/// The places of all visible buttons.
 fn areas(buttons: &Buttons, unit: f32, screen: Vec2) -> Vec<Rect> {
     let window = Rect::from_corners(Vec2::ZERO, screen);
     let seen = buttons.iter().filter(|(node, .., fade, seen)| {
-        // Rows that are scrolled past the edge of a list are see-through.
+        // Rows that are scrolled beyond the edge of a list are transparent.
         seen.get() && node.size.min_element() > 0.0 && fade.is_none_or(|fade| fade.0 > 0.05)
     });
     let areas = seen.filter_map(|(node, place, clip, ..)| {
@@ -171,17 +171,16 @@ fn areas(buttons: &Buttons, unit: f32, screen: Vec2) -> Vec<Rect> {
         }
         Some(Rect::from_corners(area.min / unit, area.max / unit).intersect(window)).filter(|area| !area.is_empty())
     });
-    // What fills the screen only closes something when it is pressed.
+    // Something that fills the screen only closes something when it is pressed.
     areas.filter(|area| area.size().element_product() < screen.element_product() / 2.0).collect()
 }
 
-/// The sizes the message can have, with one line first.
+/// The possible sizes of the message, with one line first.
 fn shapes(said: &str, size: f32, screen: Vec2) -> Vec<Vec2> {
     let widest = screen.x - 2.0 * EDGE;
     let shape = |most: usize| {
         let rooms = (4..).map(|step| step as f32 * 40.0).take_while(|room| *room < widest - 2.0 * PADDING.x);
-        let (width, lines) =
-            rooms.filter_map(|room| home::wrapped(said, size, room)).find(|(_, lines)| *lines <= most)?;
+        let (width, lines) = rooms.filter_map(|room| wrapped(said, size, room)).find(|(_, lines)| *lines <= most)?;
         Some(Vec2::new(width.ceil(), (lines as f32 * size * 1.2).ceil()) + 2.0 * PADDING)
     };
     let mut shapes: Vec<Vec2> = (1..=MOST_LINES).filter_map(shape).collect();
@@ -216,7 +215,7 @@ fn find(shapes: &[Vec2], around: &[Rect], screen: Vec2) -> Rect {
     best.map_or(Rect::from_center_size(screen / 2.0, size), |(_, place)| place)
 }
 
-/// The free place in a row that is closest to the middle, or the middle itself.
+/// The free place in a row that is closest to the centre, or the centre itself.
 fn beside(top: f32, size: Vec2, around: &[Rect], screen: Vec2) -> Rect {
     let middle = (screen.x - size.x) / 2.0;
     let place = |left: f32| Rect::from_corners(Vec2::new(left, top), Vec2::new(left + size.x, top + size.y));
@@ -226,7 +225,7 @@ fn beside(top: f32, size: Vec2, around: &[Rect], screen: Vec2) -> Rect {
     place(free.min_by(|a, b| (a - middle).abs().total_cmp(&(b - middle).abs())).unwrap_or(middle))
 }
 
-/// How much of the buttons would be under it.
+/// The area of the buttons that it would cover.
 fn cover(place: Rect, around: &[Rect]) -> f32 {
     around.iter().map(|area| area.inflate(GAP).intersect(place).size().element_product()).sum()
 }
@@ -251,11 +250,11 @@ mod tests {
     }
 
     #[test]
-    fn it_goes_where_no_button_is() {
+    fn it_appears_where_no_button_is() {
         let shell = [area(64.0, 58.0, 76.0, 76.0), area(1500.0, 58.0, 356.0, 76.0)];
         let place = free("Added to favourites", &shell);
         assert_eq!((place.center().x, place.height()), (960.0, 62.0));
-        // Next to a bar with many words it is short of room.
+        // Next to a bar with many words there is little room.
         let bar = [shell[0], shell[1], area(160.0, 58.0, 700.0, 76.0), area(160.0, 170.0, 1600.0, 900.0)];
         assert!(free(LONG, &bar).height() > 62.0);
         // The bar reaches the profile, so it goes below.

@@ -160,7 +160,6 @@ GG.deals key | GG.deals-sleutel | GG.deals-Schlüssel | Clé GG.deals | Clave de
 Free with an account there. It adds the best price on key sites, next to the one from official stores. | Gratis met een account daar. Je ziet dan ook de beste prijs op keysites, naast die van officiële winkels. | Kostenlos mit einem Konto dort. Zeigt den besten Preis in Key-Shops neben dem der offiziellen Shops. | Gratuite avec un compte. Elle ajoute le meilleur prix des sites de clés, à côté de celui des boutiques officielles. | Gratis con una cuenta allí. Añade el mejor precio de las webs de claves, junto al de las tiendas oficiales. | Δωρεάν με λογαριασμό εκεί. Δείχνει και την καλύτερη τιμή κλειδιού, δίπλα σε αυτήν των επίσημων καταστημάτων.
 IsThereAnyDeal key | IsThereAnyDeal-sleutel | IsThereAnyDeal-Schlüssel | Clé IsThereAnyDeal | Clave de IsThereAnyDeal | Κλειδί IsThereAnyDeal
 Free with an account there: register an app and copy its API key. It adds more stores in your own currency, and the lowest price ever. | Gratis met een account daar: registreer een app en kopieer de API-sleutel. Je krijgt meer winkels in je eigen munt en de laagste prijs ooit. | Kostenlos mit einem Konto dort: App registrieren und API-Schlüssel kopieren. Bringt mehr Shops in deiner Währung und den tiefsten Preis aller Zeiten. | Gratuite avec un compte : enregistrez une app et copiez sa clé API. Elle ajoute des boutiques dans votre devise et le prix le plus bas de tous les temps. | Gratis con una cuenta allí: registra una app y copia su clave API. Añade más tiendas en tu moneda y el precio más bajo de siempre. | Δωρεάν με λογαριασμό εκεί: δήλωσε μια εφαρμογή και αντίγραψε το κλειδί API. Προσθέτει καταστήματα στο νόμισμά σου και τη χαμηλότερη τιμή όλων των εποχών.
-Hyprland does not seem to run startup entries by itself. If so, add a command. | Hyprland lijkt opstartprogramma's niet zelf te starten. Voeg dan een opdracht toe. | Hyprland startet Autostart-Einträge offenbar nicht selbst. Füge dann einen Befehl hinzu. | Hyprland ne semble pas lancer lui-même les programmes au démarrage. Ajoutez alors une commande. | Parece que Hyprland no ejecuta los programas de inicio. En ese caso, añade un comando. | Το Hyprland μάλλον δεν τρέχει μόνο του τις εκκινήσεις. Τότε πρόσθεσε μια εντολή.
 {} does not seem to run startup entries by itself | {} lijkt opstartprogramma's niet zelf te starten | {} startet Autostart-Einträge offenbar nicht selbst | {} ne semble pas lancer les programmes au démarrage | Parece que {} no ejecuta los programas de inicio | Το {} μάλλον δεν τρέχει μόνο του τις εκκινήσεις
 Discord is not open right now | Discord is nu niet open | Discord ist gerade nicht offen | Discord n'est pas ouvert | Discord no está abierto ahora | Το Discord δεν είναι ανοιχτό τώρα
 Twitch does not know this client ID and secret. | Twitch kent deze client-ID en secret niet. | Twitch kennt diese Client-ID und dieses Secret nicht. | Twitch ne connaît pas ce client ID et ce secret. | Twitch no reconoce este client ID y secret. | Το Twitch δεν γνωρίζει αυτό το client ID και secret.
@@ -332,6 +331,17 @@ To play this | Om dit te spelen | Um das zu spielen | Pour y jouer | Para jugar 
 Ready | Klaar | Bereit | Prêt | Listo | Έτοιμο
 Full controller support | Volledige controllerondersteuning | Volle Controller-Unterstützung | Manette entièrement prise en charge | Compatible con mando | Πλήρης υποστήριξη χειριστηρίου
 Partial controller support | Deels met controller | Teilweise mit Controller | Manette partiellement prise en charge | Compatible en parte con mando | Μερική υποστήριξη χειριστηρίου
+New games | Nieuwe games | Neue Spiele | Nouveaux jeux | Juegos nuevos | Νέα παιχνίδια
+Looking in the store | Zoeken in de winkel | Suche im Shop | Recherche dans la boutique | Buscando en la tienda | Αναζήτηση στο κατάστημα
+Loading more games… | Meer games laden… | Weitere Spiele werden geladen… | Chargement d'autres jeux… | Cargando más juegos… | Φόρτωση κι άλλων παιχνιδιών…
+None of the next games fit your filters. | Geen van de volgende games past bij je filters. | Keines der nächsten Spiele passt zu deinen Filtern. | Aucun des jeux suivants ne correspond à vos filtres. | Ninguno de los siguientes juegos encaja con tus filtros. | Κανένα από τα επόμενα παιχνίδια δεν ταιριάζει στα φίλτρα σου.
+Look further | Zoek verder | Weitersuchen | Chercher plus loin | Seguir buscando | Ψάξε κι άλλο
+That is all. | Dat is alles. | Das ist alles. | C'est tout. | Eso es todo. | Αυτά είναι όλα.
+No game fits so far | Nog geen game past | Bisher passt kein Spiel | Aucun jeu ne correspond pour l'instant | Ningún juego encaja todavía | Κανένα παιχνίδι δεν ταιριάζει ως τώρα
+The store has more to look through. | De winkel heeft nog meer. | Der Shop hat noch mehr. | La boutique en a d'autres. | La tienda tiene más. | Το κατάστημα έχει κι άλλα.
+Go right at the end to try again. | Ga aan het eind naar rechts om het opnieuw te proberen. | Geh am Ende nach rechts, um es noch einmal zu versuchen. | Allez à droite à la fin pour réessayer. | Ve a la derecha al final para reintentar. | Πήγαινε δεξιά στο τέλος για να ξαναδοκιμάσεις.
+Go right at the end to look further. | Ga aan het eind naar rechts om verder te zoeken. | Geh am Ende nach rechts, um weiterzusuchen. | Allez à droite à la fin pour chercher plus loin. | Ve a la derecha al final para seguir buscando. | Πήγαινε δεξιά στο τέλος για να ψάξεις κι άλλο.
+More than {n} games | Meer dan {n} games | Mehr als {n} Spiele | Plus de {n} jeux | Más de {n} juegos | Πάνω από {n} παιχνίδια
 Coming soon | Binnenkort | Demnächst | Bientôt | Próximamente | Έρχεται σύντομα
 Your games will show up here | Hier verschijnen je games | Hier erscheinen deine Spiele | Vos jeux apparaîtront ici | Aquí aparecerán tus juegos | Εδώ θα εμφανιστούν τα παιχνίδια σου
 Install a game, or add one from the menu on the left. | Installeer een game, of voeg er een toe via het menu links. | Installiere ein Spiel oder füge links im Menü eins hinzu. | Installez un jeu, ou ajoutez-en un depuis le menu à gauche. | Instala un juego o añade uno desde el menú de la izquierda. | Εγκατέστησε ένα παιχνίδι ή πρόσθεσε ένα από το μενού αριστερά.
@@ -342,6 +352,20 @@ Still starting {} | {} start nog | {} startet noch | {} démarre encore | {} aú
 {} is still running | {} draait nog | {} läuft noch | {} tourne encore | {} sigue en marcha | Το {} τρέχει ακόμα
 Still waiting for {}. Its store may be updating it or asking something | Nog aan het wachten op {}. De winkel werkt het misschien bij of vraagt iets | Warte noch auf {}. Vielleicht wird es aktualisiert oder der Shop fragt etwas | Toujours en attente de {}. Sa boutique le met peut-être à jour ou pose une question | Aún esperando a {}. Puede que su tienda lo actualice o pregunte algo | Ακόμα περιμένουμε το {}. Ίσως ενημερώνεται ή κάτι ρωτά το κατάστημα
 Steam wants to know something before {} can start | Steam wil iets weten voordat {} kan starten | Steam fragt etwas, bevor {} starten kann | Steam pose une question avant de lancer {} | Steam pregunta algo antes de iniciar {} | Το Steam ρωτά κάτι πριν ξεκινήσει το {}
+Starting {} | {} wordt gestart | {} wird gestartet | Démarrage de {} | Iniciando {} | Το {} ξεκινά
+Starting Steam | Steam wordt gestart | Steam wird gestartet | Démarrage de Steam | Iniciando Steam | Το Steam ξεκινά
+Steam is updating {} | Steam werkt {} bij | Steam aktualisiert {} | Steam met à jour {} | Steam está actualizando {} | Το Steam ενημερώνει το {}
+Getting the graphics ready. This can take a while the first time. | De graphics worden klaargezet. De eerste keer kan dat even duren. | Die Grafik wird vorbereitet. Beim ersten Mal kann das dauern. | Préparation des graphismes. La première fois, cela peut prendre un moment. | Preparando los gráficos. La primera vez puede tardar un poco. | Ετοιμάζονται τα γραφικά. Την πρώτη φορά μπορεί να πάρει λίγη ώρα.
+Getting the graphics ready, {}% done. This can take a while the first time. | De graphics worden klaargezet, {}% klaar. De eerste keer kan dat even duren. | Die Grafik wird vorbereitet, {} % fertig. Beim ersten Mal kann das dauern. | Préparation des graphismes, {} % terminé. La première fois, cela peut prendre un moment. | Preparando los gráficos, {} % listo. La primera vez puede tardar un poco. | Ετοιμάζονται τα γραφικά, {}% έτοιμα. Την πρώτη φορά μπορεί να πάρει λίγη ώρα.
+Back | Terug | Zurück | Retour | Volver | Πίσω
+Still starting {}, {w} so far. This can take a while the first time. | {} start nog, al {w}. De eerste keer kan dat even duren. | {} startet noch, seit {w}. Beim ersten Mal kann das dauern. | {} démarre encore, depuis {w}. La première fois, cela peut prendre un moment. | {} aún se está iniciando, desde hace {w}. La primera vez puede tardar un poco. | Το {} ξεκινά ακόμα, εδώ και {w}. Την πρώτη φορά μπορεί να πάρει λίγη ώρα.
+Stopping {} | {} wordt gestopt | {} wird beendet | Arrêt de {} | Deteniendo {} | Το {} σταματά
+Stopped {} | {} is gestopt | {} wurde beendet | {} a été arrêté | {} se detuvo | Το {} σταμάτησε
+Stop the start | Starten stoppen | Start abbrechen | Arrêter le lancement | Detener el inicio | Διακοπή εκκίνησης
+Press again to stop it | Druk nog eens om te stoppen | Zum Beenden noch einmal drücken | Appuyez encore pour arrêter | Pulsa otra vez para detenerlo | Πάτα ξανά για διακοπή
+Force it to stop | Stoppen forceren | Beenden erzwingen | Forcer l'arrêt | Forzar la detención | Αναγκαστική διακοπή
+Show the desktop | Bureaublad tonen | Desktop zeigen | Afficher le bureau | Mostrar el escritorio | Εμφάνιση επιφάνειας εργασίας
+Show Steam | Steam tonen | Steam zeigen | Afficher Steam | Mostrar Steam | Εμφάνιση Steam
 {} closed right after it started | {} sloot meteen na het starten | {} hat sich gleich nach dem Start beendet | {} s'est fermé juste après son lancement | {} se cerró nada más empezar | Το {} έκλεισε μόλις ξεκίνησε
 {} did not start | {} startte niet | {} ist nicht gestartet | {} n'a pas démarré | {} no se inició | Το {} δεν ξεκίνησε
 Started {}. onlauncher can't tell when it closes, so it stays open | {} is gestart. onlauncher kan niet zien wanneer het sluit en blijft dus open | {} gestartet. onlauncher merkt nicht, wann es endet, und bleibt offen | {} est lancé. onlauncher ne peut pas savoir quand il se ferme et reste ouvert | {} iniciado. onlauncher no sabe cuándo se cierra y sigue abierto | Το {} ξεκίνησε. Το onlauncher δεν ξέρει πότε κλείνει και μένει ανοιχτό
@@ -679,6 +703,7 @@ Keys for other editions | Keys voor andere edities | Keys für andere Editionen 
 The cheapest shop for each. | De goedkoopste winkel voor elk. | Jeweils der günstigste Shop. | La boutique la moins chère pour chacune. | La tienda más barata para cada una. | Το φθηνότερο κατάστημα για την καθεμία.
 Asking key shops… | Keywinkels worden gevraagd… | Key-Shops werden gefragt… | On demande aux boutiques de clés… | Preguntando a las tiendas de claves… | Ρωτάμε τα καταστήματα κλειδιών…
 No key prices found for this game on AllKeyShop. | Geen keyprijzen voor dit spel gevonden op AllKeyShop. | Keine Key-Preise für dieses Spiel auf AllKeyShop gefunden. | Aucun prix de clé trouvé pour ce jeu sur AllKeyShop. | No se han encontrado precios de claves de este juego en AllKeyShop. | Δεν βρέθηκαν τιμές κλειδιών για αυτό το παιχνίδι στο AllKeyShop.
+AllKeyShop, {w} | AllKeyShop, {w} | AllKeyShop, {w} | AllKeyShop, {w} | AllKeyShop, {w} | AllKeyShop, {w}
 Key prices from AllKeyShop, {w} | Keyprijzen van AllKeyShop, {w} | Key-Preise von AllKeyShop, {w} | Prix des clés : AllKeyShop, {w} | Precios de claves de AllKeyShop, {w} | Τιμές κλειδιών από το AllKeyShop, {w}
 No shop on AllKeyShop has a key that works here right now. | Geen winkel op AllKeyShop heeft nu een key die hier werkt. | Kein Shop auf AllKeyShop hat gerade einen Key, der hier gilt. | Aucune boutique sur AllKeyShop n'a de clé valable ici pour l'instant. | Ninguna tienda en AllKeyShop tiene ahora una clave que valga aquí. | Κανένα κατάστημα στο AllKeyShop δεν έχει τώρα κλειδί που να ισχύει εδώ.
 AllKeyShop does not answer right now. | AllKeyShop antwoordt nu niet. | AllKeyShop antwortet gerade nicht. | AllKeyShop ne répond pas pour l'instant. | AllKeyShop no responde ahora mismo. | Το AllKeyShop δεν απαντά αυτή τη στιγμή.
@@ -953,10 +978,10 @@ Taken off the list | Van de lijst gehaald | Von der Liste genommen | Retiré de 
 Back up your library | Back-up van je bibliotheek maken | Bibliothek sichern | Sauvegarder votre bibliothèque | Hacer copia de la biblioteca | Αντίγραφο της βιβλιοθήκης
 Your library is backed up | Je bibliotheek is geback-upt | Deine Bibliothek ist gesichert | Votre bibliothèque est sauvegardée | Copia de la biblioteca hecha | Έγινε αντίγραφο της βιβλιοθήκης
 Go back to a backup | Een back-up terugzetten | Sicherung zurückholen | Revenir à une sauvegarde | Volver a una copia | Επιστροφή σε αντίγραφο
-Go back to this backup | Deze back-up terugzetten | Diese Sicherung zurückholen | Revenir à cette sauvegarde | Volver a esta copia | Επιστροφή σε αυτό το αντίγραφο
+Go back to this backup | Deze back-up terugzetten | Diese Sicherung zurückholen | Revenir à cette sauvegarde | Volver a esta copia | Επιστροφή σε αυτό
 Go back to | Terug naar | Zurück zu | Revenir à | Volver a | Επιστροφή σε
 There is no backup yet | Er is nog geen back-up | Es gibt noch keine Sicherung | Pas encore de sauvegarde | Aún no hay ninguna copia | Δεν υπάρχει ακόμα αντίγραφο
-What you have now is backed up first | Van wat je nu hebt komt eerst een back-up | Der jetzige Stand wird vorher gesichert | L'état actuel est d'abord sauvegardé | Antes se guarda copia de lo que tienes | Πρώτα κρατιέται αντίγραφο από ό,τι έχεις τώρα
+What you have now is backed up first | Van wat je nu hebt komt eerst een back-up | Der jetzige Stand wird vorher gesichert | L'état actuel est d'abord sauvegardé | Antes se guarda copia de lo que tienes | Γίνεται πρώτα νέο αντίγραφο
 Your library is as it was then | Je bibliotheek is weer zoals toen | Deine Bibliothek ist wieder wie damals | Votre bibliothèque est comme avant | Tu biblioteca está como entonces | Η βιβλιοθήκη είναι όπως τότε
 Save a list of your games | Lijst van je games opslaan | Liste deiner Spiele speichern | Enregistrer la liste de vos jeux | Guardar una lista de tus juegos | Αποθήκευση λίστας παιχνιδιών
 {} is in your documents | {} staat in je documenten | {} liegt in deinen Dokumenten | {} est dans vos documents | {} está en tus documentos | Το {} είναι στα έγγραφά σου
@@ -973,6 +998,12 @@ Keep mine | Die van mij houden | Meine behalten | Garder les miennes | Quedarme 
 Take those from the file | Die uit het bestand nemen | Die aus der Datei nehmen | Prendre celles du fichier | Usar las del archivo | Βάλε αυτές του αρχείου
 Go to | Ga naar | Gehe zu | Aller à | Ir a | Μετάβαση σε
 Go to a letter | Naar een letter | Zu einem Buchstaben | Aller à une lettre | Ir a una letra | Μετάβαση σε γράμμα
+Find pictures on Steam | Afbeeldingen op Steam zoeken | Bilder auf Steam suchen | Chercher des images sur Steam | Buscar imágenes en Steam | Εύρεση εικόνων στο Steam
+Looking on Steam | Zoeken op Steam | Suche auf Steam | Recherche sur Steam | Buscando en Steam | Αναζήτηση στο Steam
+Nothing on Steam has a name like this | Niets op Steam heet zo | Auf Steam heißt nichts so | Rien ne porte ce nom sur Steam | Nada en Steam se llama así | Τίποτα στο Steam δεν έχει τέτοιο όνομα
+Which game is it? | Welke game is het? | Welches Spiel ist es? | De quel jeu s'agit-il ? | ¿Qué juego es? | Ποιο παιχνίδι είναι;
+The pictures could not be saved. | De afbeeldingen konden niet worden opgeslagen. | Die Bilder konnten nicht gespeichert werden. | Impossible d'enregistrer les images. | No se han podido guardar las imágenes. | Δεν ήταν δυνατή η αποθήκευση των εικόνων.
+None of these | Geen van deze | Keines davon | Aucun de ceux-ci | Ninguno de estos | Κανένα από αυτά
 Choose a cover | Omslag kiezen | Cover wählen | Choisir une jaquette | Elegir carátula | Διάλεξε εξώφυλλο
 Choose a background | Achtergrond kiezen | Hintergrund wählen | Choisir un fond | Elegir fondo | Διάλεξε φόντο
 Choose a logo | Logo kiezen | Logo wählen | Choisir un logo | Elegir logo | Διάλεξε λογότυπο
@@ -1106,7 +1137,7 @@ You played {} for {w} | Je speelde {w} {} | Du hast {w} {} gespielt | Vous avez 
 Update | Update | Update | Mise à jour | Actualización | Ενημέρωση
 update waiting | update wacht | Update wartet | de mise à jour en attente | de actualización pendiente | ενημέρωση σε αναμονή
 left to update | nog bij te werken | Update übrig | restants à mettre à jour | por actualizar | απομένουν για ενημέρωση
-Games waiting for an update | Games die op een update wachten | Spiele, die auf ein Update warten | Jeux en attente de mise à jour | Juegos con actualización pendiente | Παιχνίδια που περιμένουν ενημέρωση
+Games waiting for an update | Games die op een update wachten | Spiele, die auf ein Update warten | Jeux en attente de mise à jour | Juegos con actualización pendiente | Παιχνίδια για ενημέρωση
 Waiting for an update | Wacht op een update | Warten auf ein Update | En attente de mise à jour | Con actualización pendiente | Περιμένουν ενημέρωση
 No Steam game waits for an update | Geen Steam-game wacht op een update | Kein Steam-Spiel wartet auf ein Update | Aucun jeu Steam n'attend de mise à jour | Ningún juego de Steam espera una actualización | Κανένα παιχνίδι του Steam δεν περιμένει ενημέρωση
 Your pictures | Jouw screenshots | Deine Bilder | Vos images | Tus imágenes | Οι εικόνες σου

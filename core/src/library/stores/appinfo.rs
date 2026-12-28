@@ -26,8 +26,7 @@ fn collect<T>(appcache: &Path, wanted: &HashSet<u32>, pick: Pick<T>) -> HashMap<
     if let Ok(bytes) = std::fs::read(appcache.join("appinfo.vdf")) {
         single_file(&bytes, wanted, pick, &mut found);
     }
-    // Newer Steam versions split the cache over a folder of files. A single file
-    // next to it is a leftover, so the folder has the last word.
+    // Newer versions of Steam split the cache over a folder of files. A single file next to it is out of date.
     for file in std::fs::read_dir(appcache.join("appinfo")).into_iter().flatten().flatten() {
         if let Ok(bytes) = std::fs::read(file.path()) {
             split_file(&bytes, wanted, pick, &mut found);
@@ -36,7 +35,6 @@ fn collect<T>(appcache: &Path, wanted: &HashSet<u32>, pick: Pick<T>) -> HashMap<
     found
 }
 
-/// Takes what is needed from the data of one app.
 type Pick<T> = fn(&Value) -> Option<T>;
 
 fn kind(info: &Value) -> Option<String> {
@@ -90,7 +88,7 @@ fn store_facts(info: &Value) -> Option<Facts> {
     Some(facts)
 }
 
-/// Start options, test results and versions give anti-cheats away.
+/// Start options, test results and versions show anti-cheat.
 fn mentions(value: &Value) -> bool {
     let named = |text: &str| {
         let text = text.to_lowercase().replace([' ', '-', '_'], "");

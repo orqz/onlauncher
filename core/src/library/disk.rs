@@ -1,7 +1,7 @@
-//! How much room games take, and how much is left on the drives they are on.
+//! How much room games take, and how much is left on their drives.
 //!
-//! Steam counts for itself. Everything else is measured one game at a time on a thread that steps
-//! aside for anything else, and remembered for a month.
+//! Steam counts its own games. Everything else is measured one game at a time on a thread of the lowest priority, and
+//! remembered for a month.
 use super::{roms, stores};
 use crate::files::write_atomic;
 use crate::meta::cache_dir;
@@ -12,17 +12,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const FRESH: u64 = 30 * 24 * 60 * 60;
-/// Files looked at before taking a breath.
+/// Files looked at before a pause.
 const STEP: usize = 200;
 const LONGEST_BREATH: Duration = Duration::from_millis(250);
-/// The drive the system is on.
 pub const MAIN: &str = "Main drive";
 
 #[derive(Clone, Debug, Default)]
 pub struct Sizes {
     /// By game id.
     steam: HashMap<String, u64>,
-    /// By what was measured.
     measured: BTreeMap<PathBuf, Measured>,
 }
 
@@ -43,7 +41,7 @@ fn own_place(game: &Game) -> Option<PathBuf> {
         }
         _ => game.install_dir.clone().filter(|dir| dir.components().count() > 2),
     };
-    // Others could not be saved.
+    // Other paths can't be saved.
     place.filter(|path| path.to_str().is_some())
 }
 
@@ -58,7 +56,7 @@ pub(super) fn place(game: &Game) -> Option<&Path> {
 }
 
 impl Sizes {
-    /// What is known without measuring anything.
+    /// Reads what is known. Measures nothing.
     pub fn load() -> Self {
         let bytes = std::fs::read(file()).unwrap_or_default();
         Self { steam: stores::steam_sizes(), measured: serde_json::from_slice(&bytes).unwrap_or_default() }
@@ -90,7 +88,7 @@ impl Sizes {
         Some(game.id.clone())
     }
 
-    /// Forgets the sizes of what is not in the library any more.
+    /// Forgets the sizes of games that left the library.
     pub fn keep(&mut self, games: &[Game]) {
         let places: std::collections::HashSet<PathBuf> = games.iter().filter_map(own_place).collect();
         self.measured.retain(|path, _| places.contains(path));
@@ -101,7 +99,7 @@ fn file() -> PathBuf {
     cache_dir().join("sizes.json")
 }
 
-/// Rests three times as long as it works.
+/// Pauses three times as long as it works.
 struct Pace<'a> {
     wanted: &'a dyn Fn() -> bool,
     steps: usize,
@@ -152,17 +150,14 @@ fn walk(path: &Path, pace: &mut Pace) -> Option<u64> {
     Some(total)
 }
 
-/// Gives this thread the lowest priority there is, for the processor and for the disk.
+/// Gives this thread the lowest priority, for the processor and the disk.
 pub fn quiet() {
     system::quiet();
 }
 
-// ---- Drives ----
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drive {
     pub name: String,
-    /// Bytes.
     pub total: u64,
     pub free: u64,
     /// Taken by games whose size is known.
@@ -202,12 +197,12 @@ pub(super) struct Drives(Option<Vec<Mount>>);
 #[derive(Clone, Debug, PartialEq)]
 struct Mount {
     at: PathBuf,
-    /// The same for all folders that share a drive, as the parts of a Btrfs drive do.
+    /// The same for all folders that share a drive, such as subvolumes of Btrfs.
     device: String,
 }
 
 impl Drives {
-    /// None for what is not there, as on a drive that is not connected.
+    /// None for what is not there, such as on a drive that is not connected.
     pub fn name_of(&mut self, path: &Path) -> Option<String> {
         if !path.exists() {
             return None;
@@ -238,7 +233,7 @@ fn drive_name(path: &Path, mounts: &[Mount]) -> Option<String> {
     let mount =
         mounts.iter().filter(|mount| path.starts_with(&mount.at)).max_by_key(|mount| mount.at.as_os_str().len())?;
     let main = mounts.iter().any(|other| other.at == Path::new("/") && other.device == mount.device);
-    // A home folder on a drive of its own is still what people think of as this computer.
+    // A home folder on a drive of its own still counts as the main drive.
     let home =
         mount.at.starts_with("/home") && !mount.at.starts_with("/home/linuxbrew") && mount.at.components().count() <= 3;
     if main || home { Some(MAIN.into()) } else { last(&mount.at) }
@@ -291,7 +286,6 @@ mod system {
         }
     }
 
-    /// All and free bytes of the drive that holds `path`.
     #[allow(clippy::unnecessary_cast, reason = "the types differ between systems")]
     pub fn space(path: &Path) -> Option<(u64, u64)> {
         let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
@@ -324,7 +318,6 @@ mod system {
         unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
     }
 
-    /// All and free bytes of the drive that holds `path`.
     pub fn space(path: &Path) -> Option<(u64, u64)> {
         let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         let (mut free, mut total) = (0, 0);

@@ -1,13 +1,11 @@
-//! The prices onlauncher has come across, kept on this PC. It only knows what it saw itself, so
-//! whatever is shown from here says since when.
+//! The prices onlauncher has seen, kept on this PC. Everything shown from here says since when.
 use super::*;
 
-/// The same price is taken to have stayed when it is seen again within this time.
+/// A price that is seen again within this time is taken to have stayed the same in between.
 const GAP: u64 = 14 * 24 * 60 * 60;
 const GAMES: usize = 3000;
 const POINTS: usize = 200;
 
-/// A price, and from when until when it was seen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Point {
     pub from: u64,
@@ -16,7 +14,7 @@ pub struct Point {
     pub normal: u64,
 }
 
-/// What one game has cost on Steam in one currency, oldest first. Amounts are in hundredths.
+/// The prices of one game on Steam in one currency, oldest first. Amounts are in hundredths.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct History {
     pub currency: String,
@@ -28,7 +26,7 @@ impl History {
         saved::load::<Seen>(&file(), None).remove(&key(appid, currency)).unwrap_or_default()
     }
 
-    /// What the cheapest key has cost in all shops.
+    /// The cheapest key in all shops.
     pub(super) fn of_keys(appid: u32, currency: &str) -> Self {
         saved::load::<Seen>(&file(), None).remove(&key_of_keys(appid, currency)).unwrap_or_default()
     }
@@ -75,7 +73,7 @@ pub fn histories(currency: &str) -> HashMap<u32, History> {
 
 type Seen = BTreeMap<String, History>;
 
-/// Not in the cache folder, as it cannot be fetched again.
+/// Not in the cache folder, as it can't be fetched again.
 fn file() -> PathBuf {
     data_dir().join("prices.json")
 }
@@ -88,12 +86,10 @@ fn key_of_keys(appid: u32, currency: &str) -> String {
     format!("keys:{appid}:{currency}")
 }
 
-/// Remembers the prices of an answer that just came in.
 pub(super) fn note(items: &[Item]) {
     change(|seen| add_all(seen, items));
 }
 
-/// Remembers the cheapest key for a game.
 pub(super) fn note_key(appid: u32, price: &Money, time: u64) {
     change(|seen| add_key(seen, appid, price, time));
 }
@@ -160,7 +156,7 @@ pub mod tests {
             (90, 1000, 2000),
         ]);
         let spans: Vec<_> = seen.points.iter().map(|p| (p.from / DAY, p.until / DAY, p.now)).collect();
-        // Nobody looked between day 10 and 90, so nothing is claimed about that time.
+        // Nothing was seen between day 10 and 90, so nothing is claimed about that time.
         assert_eq!(spans, [(1, 3, 2000), (9, 10, 1000), (90, 90, 1000)]);
         assert_eq!(seen.lowest(), Some((Money::new(1000, "EUR"), 90 * DAY)));
         assert_eq!(seen.since(), Some(DAY));
@@ -187,7 +183,7 @@ pub mod tests {
         assert_eq!(history(&many).points.len(), POINTS);
         add_all(&mut seen, &[item(9_999, "free", None)]);
         assert!(!seen.contains_key("steam:9999:EUR"));
-        // Keys never mix with what Steam asks.
+        // Keys never mix with Steam's prices.
         add_key(&mut seen, 9_999, &Money::new(400, "EUR"), 5000);
         assert!(!seen.contains_key("steam:9999:EUR") && seen["keys:9999:EUR"].points.len() == 1);
     }

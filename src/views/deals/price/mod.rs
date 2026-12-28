@@ -1,5 +1,5 @@
-//! Everything about the price of one game: what it costs and whether to buy it now on the left, every place that
-//! sells it on the right, and what it has cost so far, or what it is about, at the bottom.
+//! The page about the price of one game: the price and the advice on the left, every place that sells it on the right,
+//! and the price history or the description at the bottom.
 mod chart;
 mod film;
 mod shops;
@@ -7,16 +7,16 @@ mod words;
 
 use super::{LEFT, Look, saving};
 use crate::{
-    backdrop::{Boot, INSET, Other, Stage},
+    backdrop::{INSET, Other, Stage},
     state::App,
-    views::{Draw, Screen, Slide, unit},
+    views::{Draw, Screen, Slide, drawn, unit},
 };
 use bevy::prelude::*;
 
 /// Width of a card on the right, and its distance from the right edge of the screen.
 const CARD: f32 = 410.0;
 const ASIDE: f32 = 218.0;
-/// How much further the selected card reaches to the left.
+/// How much further the selected card extends to the left.
 const REACH: f32 = 36.0;
 /// Heights from the top of the screen.
 const HEAD: f32 = 58.0;
@@ -34,16 +34,8 @@ pub fn plugin(app: &mut bevy::app::App) {
             .chain()
             .in_set(Draw)
             .after(super::Deals)
-            .run_if(ready),
+            .run_if(drawn(Screen::Price)),
     );
-}
-
-/// Also while the page is on its way out.
-fn ready(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>, mut was: Local<bool>) -> bool {
-    let leaving = screens.iter().any(|(screen, slide)| *screen == Screen::Price && slide.seen() > 0.0);
-    let now = boot.ready() && (leaving || Screen::of(&app) == Screen::Price);
-    // Once more at the end, to let go of everything.
-    now || std::mem::replace(&mut *was, now)
 }
 
 /// Sizes in layout units.
@@ -57,12 +49,12 @@ struct Layout {
 }
 
 impl Layout {
-    /// Where the cards start.
+    /// Left edge of the cards.
     fn shops(&self) -> f32 {
         self.screen.x - ASIDE - CARD
     }
 
-    /// Width of what stands on the left.
+    /// Width of the left side.
     fn room(&self) -> f32 {
         (self.shops() - REACH - 40.0 - LEFT).clamp(400.0, 1330.0)
     }
@@ -78,7 +70,7 @@ fn measure(
     layout.set_if_neq(Layout { screen: window.size() / scale.0, unit: unit(&window, &scale), seen });
 }
 
-/// The art of the game, as it was where the page was opened.
+/// Keeps the background art of the screen that opened the page.
 fn stage(mut app: ResMut<App>, layout: Res<Layout>, screens: Query<(&Screen, &Slide)>, mut stage: ResMut<Stage>) {
     let app = app.bypass_change_detection();
     if let Some(sheet) = &mut app.shop.sheet {
@@ -87,7 +79,7 @@ fn stage(mut app: ResMut<App>, layout: Res<Layout>, screens: Query<(&Screen, &Sl
     let row = screens.iter().find(|(screen, _)| **screen == Screen::Deals).map_or(0.0, |(_, slide)| slide.seen());
     // One of them comes while the other goes, and the shade stays.
     stage.row = (row + layout.seen).min(1.0);
-    // Less of the art fits next to the words there, so more of them stand on it.
+    // Narrow screens show less of the art next to the text, so it is darker there.
     if layout.screen.x < 2200.0 {
         stage.veil = Vec2::new(0.42, 0.16) * layout.seen;
     }
@@ -97,7 +89,7 @@ fn stage(mut app: ResMut<App>, layout: Res<Layout>, screens: Query<(&Screen, &Sl
         None => {
             let id = format!("deal {} {}", app.deal, sheet.title);
             match Look::of(&sheet.deal, app.deal_art(&sheet.deal), sheet.since + app.settle) {
-                // What is there stays until it is known what comes next.
+                // The current art stays until the next one is known.
                 Look::Waiting => return,
                 Look::Wide(hero) => (id, Some(hero), false),
                 Look::Small { picture, .. } => (id, Some(picture), true),
@@ -109,7 +101,7 @@ fn stage(mut app: ResMut<App>, layout: Res<Layout>, screens: Query<(&Screen, &Sl
     stage.other = Some(Other { id, title: sheet.title.clone(), picture, soft, near: vec![], origin, travel: Vec2::X });
 }
 
-/// The node of a page, which goes with it. A new page starts over.
+/// The node of a page, which is removed with it. A new page starts over.
 #[derive(Default)]
 struct Root {
     number: u64,
@@ -118,8 +110,8 @@ struct Root {
 }
 
 impl Root {
-    /// The number of the page to draw on and its node, and whether that is new. None when nothing is open.
-    /// What a closed page showed stays until it has faded out.
+    /// The number of the page to draw on, its node, and whether it is new. None when nothing is open. The content of a
+    /// closed page stays until it has faded out.
     fn keep(&mut self, app: &App, layout: &Layout, screen: Entity, commands: &mut Commands) -> Option<(Entity, bool)> {
         let open = app.shop.sheet.as_ref().map(|sheet| sheet.number);
         let gone = open.is_none() && layout.seen <= 0.0;
@@ -145,7 +137,7 @@ mod tests {
     use crate::{
         input::Click,
         state::{Action, Tab, prices::News},
-        views::parts::tests::{run, stage as headless},
+        views::testing::{run, stage as headless},
     };
     use onlauncher_core::{
         Deal,
@@ -153,7 +145,7 @@ mod tests {
     };
 
     #[test]
-    fn draws_every_shop_and_clears_up() {
+    fn draws_every_shop_and_removes_them() {
         let deal = Deal {
             title: "Cake".into(),
             store: "Steam".into(),
@@ -189,8 +181,8 @@ mod tests {
             let mut state = app.world_mut().resource_mut::<App>();
             state.shop.wishes = Some(Wishes::default());
             state.open_prices(deal, &worker);
-            state.hear_shop(News::Prices(1, Ok(Box::new(prices))));
-            state.hear_shop(News::Shops(1, Ok(Some(Box::new(shops)))));
+            state.receive_shop(News::Prices(1, Ok(Box::new(prices))));
+            state.receive_shop(News::Shops(1, Ok(Some(Box::new(shops)))));
         }
         run(&mut app, 1.0);
         let count = |app: &mut bevy::app::App| {
@@ -199,7 +191,7 @@ mod tests {
         };
         let all = app.world().resource::<App>().shop.sheet.as_ref().unwrap().offers().count();
         assert_eq!((count(&mut app), all), (10, 10));
-        // A window of another size draws it anew, and closing leaves nothing.
+        // A window of another size draws it again, and closing leaves nothing.
         app.world_mut().query::<&mut Window>().single_mut(app.world_mut()).unwrap().resolution.set(2560.0, 1080.0);
         run(&mut app, 1.0);
         assert_eq!(count(&mut app), 10);

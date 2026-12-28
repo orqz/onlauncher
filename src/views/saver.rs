@@ -1,15 +1,16 @@
-//! The screen saver: the art of the user's games over the whole screen, with the time.
+//! The screensaver: the art of the user's games on the whole screen, with the time.
 use super::{Draw, unit};
 use crate::{
     art::{Art, Hero},
     aside::{Phase, Trip},
-    backdrop::{Backdrop, Boot, Glass},
+    backdrop::{Backdrop, Glass},
     clock,
-    motion::{Feel, Spring, Still},
+    motion::{Feel, Spring},
     parts::{Animate, Fade, Fit, Flow, filling, label, picture},
     rest::Rest,
     state::App,
     theme,
+    views::{booted, kit::Kit},
     worker::Worker,
 };
 use bevy::prelude::*;
@@ -25,12 +26,12 @@ const LOGO: Vec2 = Vec2::new(420.0, 120.0);
 struct Hours;
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.add_systems(Update, doze.before(Draw))
-        .add_systems(Update, show.after(Draw).before(Animate).run_if(|boot: Res<Boot>| boot.ready()));
+    app.add_systems(Update, start_saver.before(Draw))
+        .add_systems(Update, show.after(Draw).before(Animate).run_if(booted));
 }
 
-/// Falls asleep when nobody has touched anything for a while. `input::read` wakes it.
-fn doze(mut app: ResMut<App>, rest: Res<Rest>, trip: Res<Trip>, window: Option<Single<&Window>>) {
+/// Starts when there was no input for a while. `input::read` ends it.
+fn start_saver(mut app: ResMut<App>, rest: Res<Rest>, trip: Res<Trip>, window: Option<Single<&Window>>) {
     let minutes = app.config.comfort.screensaver;
     if app.asleep || minutes == 0 || rest.untouched().as_secs() < minutes as u64 * 60 {
         return;
@@ -41,7 +42,7 @@ fn doze(mut app: ResMut<App>, rest: Res<Rest>, trip: Res<Trip>, window: Option<S
     }
 }
 
-/// Installed games with art, favourites first, in another order every day.
+/// Installed games with art, favourites first, in a different order every day.
 fn album(app: &App) -> Vec<&Game> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let day = now.map_or(0, |time| time.as_secs() / 86_400);
@@ -57,7 +58,7 @@ fn album(app: &App) -> Vec<&Game> {
 struct Show {
     seen: Spring,
     root: Option<Entity>,
-    /// Seconds that the picture on screen, or on its way, has been there.
+    /// The age in seconds of the current picture, or of the one that comes.
     age: f32,
     turn: usize,
     album: Vec<(String, String, Option<PathBuf>, Option<PathBuf>)>,
@@ -67,8 +68,8 @@ struct Show {
 }
 
 impl Show {
-    /// Whether the next picture can be shown now. Nothing is the next one when none of them can be read, so that at
-    /// least the time appears.
+    /// Whether the next picture can be shown now. When none of them can be read it is an empty one, so that at least
+    /// the time appears.
     fn arrives(&mut self, loaded: bool, failed: bool) -> bool {
         if self.waiting && failed && !self.album.is_empty() {
             self.album.remove(self.turn % self.album.len());
@@ -82,8 +83,6 @@ impl Show {
 
 fn show(
     app: Res<App>,
-    time: Res<Time>,
-    still: Res<Still>,
     window: Single<&Window>,
     scale: Res<UiScale>,
     glass: Res<Glass>,
@@ -91,15 +90,13 @@ fn show(
     mut art: ResMut<Art>,
     mut trip: ResMut<Trip>,
     mut materials: ResMut<Assets<Backdrop>>,
-    mut flows: Query<&mut Flow>,
-    mut roots: Query<&mut Fade>,
     mut hours: Query<&mut Text, With<Hours>>,
+    mut kit: Kit,
     mut show: Local<Show>,
-    mut commands: Commands,
 ) {
     let show = &mut *show;
-    let dt = time.delta_secs().min(0.05);
-    // The year in review has the whole window as well.
+    let dt = kit.dt();
+    // The year in review uses the whole window as well.
     let alone = app.asleep || app.review.is_some();
     if trip.resting != alone {
         trip.resting = alone;
@@ -115,21 +112,19 @@ fn show(
             .take(60)
             .map(|game| (game.id.clone(), game.title.clone(), app.scene(game), app.logo(game)));
         *show = Show { album: games.collect(), waiting: true, spread: Spring::rest(1.0), ..default() };
-        let root = commands.spawn((filling(), MaterialNode(glass.saver.clone()), Fade(0.0), GlobalZIndex(60))).id();
+        let root = kit.commands.spawn((filling(), MaterialNode(glass.saver.clone()), Fade(0.0), GlobalZIndex(60))).id();
         show.root = Some(root);
     }
     let Some(root) = show.root else { return };
-    // Falling asleep is slow, waking up is not.
+    // It starts slowly and ends quickly.
     show.seen.follow(app.asleep as u8 as f32, if app.asleep { Feel::from(2.6) } else { Feel::NORMAL }, dt);
     let seen = show.seen.at.clamp(0.0, 1.0);
     if !app.asleep && seen < 0.01 {
-        commands.entity(root).despawn();
+        kit.commands.entity(root).despawn();
         *show = default();
         return;
     }
-    if let Ok(mut fade) = roots.get_mut(root) {
-        fade.set_if_neq(Fade(seen));
-    }
+    kit.fade(root, seen);
 
     let Some(mut material) = materials.get_mut(&glass.saver) else { return };
     show.age += dt;
@@ -145,7 +140,7 @@ fn show(
     {
         art.hero(next, &worker);
     }
-    show.spread.follow(1.0, if still.0 { Feel::from(2.0) } else { Feel::from(1.6) }, dt);
+    show.spread.follow(1.0, if kit.still.0 { Feel::from(2.0) } else { Feel::from(1.6) }, dt);
     let failed = current.is_some_and(|(_, _, scene, _)| scene.as_ref().is_some_and(|scene| art.failed(scene)));
     let arrived = show.arrives(hero.is_some(), failed);
     if arrived {
@@ -164,12 +159,12 @@ fn show(
     let screen = window.physical_size().as_vec2();
     let side = if show.turn.is_multiple_of(2) { 1.0 } else { -1.0 };
     let scene = &mut material.scene;
-    scene.screen = Vec4::new(screen.x, screen.y, unit, time.elapsed_secs());
+    scene.screen = Vec4::new(screen.x, screen.y, unit, kit.time.elapsed_secs());
     // From just beside the screen, so that it crosses as one wave.
     let origin = Vec2::new(if side > 0.0 { 1.08 } else { -0.08 } * screen.x, screen.y * 0.5);
-    scene.wave = origin.extend(show.spread.at.min(1.0)).extend(still.0 as u8 as f32);
-    // The art comes 3% closer while it is here.
-    let closer = if still.0 { 0.3 } else { 0.3 + 0.43 * (show.age / TURN).min(1.0) };
+    scene.wave = origin.extend(show.spread.at.min(1.0)).extend(kit.still.0 as u8 as f32);
+    // The art zooms in by 3% while it is visible.
+    let closer = if kit.still.0 { 0.3 } else { 0.3 + 0.43 * (show.age / TURN).min(1.0) };
     let dark = match () {
         _ if count == 0 => 1.0,
         _ if is_night(clock::hour()) => 0.72,
@@ -177,16 +172,14 @@ fn show(
     };
     scene.moves = Vec4::new(side, 0.0, closer, dark);
     scene.shape = Vec4::new(1.0, 0.0, 0.55, 0.0);
-    scene.rest = Vec4::new(if still.0 { 1.0 } else { seen }, 1.0 - seen, 0.0, 0.0);
+    scene.rest = Vec4::new(if kit.still.0 { 1.0 } else { seen }, 1.0 - seen, 0.0, 0.0);
 
     let words = clock::now(app.config.comfort.clock);
     if arrived {
         for part in show.words.drain(..) {
-            if let Ok(mut flow) = flows.get_mut(part) {
-                flow.leave(0, Vec2::ZERO);
-            }
+            kit.leave(part, 0, Vec2::ZERO);
         }
-        // They change sides with every second picture and never stand in quite the same place, so nothing burns in.
+        // They change sides with every second picture and are never in quite the same place, to avoid burn-in.
         let turn = show.turn;
         let left = (turn / 2).is_multiple_of(2);
         let by = Vec2::new((turn * 7 % 5) as f32 * 4.0, (turn * 3 % 5) as f32 * 4.0);
@@ -198,13 +191,14 @@ fn show(
             ..default()
         };
         let order = if fresh { 10 } else { 24 };
-        let hours = commands
+        let hours = kit
+            .commands
             .spawn((place(left, 34.0), Flow::arrive(order, Vec2::new(0.0, 40.0)), Pickable::IGNORE, ChildOf(root)))
             .with_child((label(&words, 200.0, 800, theme::WHITE), Hours))
             .id();
         show.words.push(hours);
         if let Some((_, title, _, logo)) = show.album.get(turn % count.max(1)) {
-            let mut name = commands.spawn((
+            let mut name = kit.commands.spawn((
                 place(!left, 76.0),
                 Flow::arrive(order + 4, Vec2::new(0.0, 40.0)),
                 Pickable::IGNORE,

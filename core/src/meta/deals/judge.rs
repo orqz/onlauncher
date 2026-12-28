@@ -1,19 +1,19 @@
-//! Whether a price is a good one. Every answer says why, and nothing is called the lowest ever
-//! unless the source it comes from follows prices all the time.
+//! Whether a price is a good one. Every answer gives its reason, and nothing is called the lowest ever unless its
+//! source follows prices all the time.
 //!
-//! Only official prices come in here, and none that were converted from another currency.
+//! Only takes official prices, and none that were converted from another currency.
 use super::*;
 
-/// Percent above the lowest price that is as good as the lowest, and that is still good.
+/// Up to this many percent above the lowest price counts as the lowest, and up to `GOOD` as good.
 const SAME: u32 = 3;
 const GOOD: u32 = 15;
-/// In hundredths: so little more is good too, whatever the percentage. Nobody waits for that.
+/// In hundredths. A difference this small is good too, whatever the percentage.
 const CHANGE: u64 = 100;
-/// Days a sale may be away to be worth waiting for.
+/// A sale this many days away is worth waiting for.
 const SOON: u32 = 45;
-/// A lowest price seen here means something after this long.
+/// A lowest price seen here only counts after this long.
 const WATCHED: u64 = 30 * 24 * 60 * 60;
-/// Bundles looked into for one game.
+/// Bundles compared for one game.
 const BUNDLES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,7 +30,7 @@ pub struct Lowest {
     /// When it was that low, in Unix seconds.
     pub when: Option<u64>,
     pub known: Known,
-    /// Only true for the United States, shown to someone elsewhere.
+    /// Only for the United States, shown to users elsewhere.
     pub us_only: bool,
 }
 
@@ -52,7 +52,6 @@ impl Lowest {
         if self.us_only { " in US stores" } else { "" }
     }
 
-    /// " in March", if that is known.
     fn time(&self) -> String {
         self.when.map(|when| format!(" in {}", month(when))).unwrap_or_default()
     }
@@ -60,9 +59,9 @@ impl Lowest {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
-    /// It has never been cheaper.
+    /// It was never cheaper.
     BestEver,
-    /// It has not been cheaper for as long as onlauncher has watched.
+    /// It was not cheaper since onlauncher has watched.
     BestSeen,
     /// This many percent above the lowest price.
     Above(u32),
@@ -114,11 +113,9 @@ impl Verdict {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Advice {
     pub verdict: Verdict,
-    /// One plain sentence.
     pub reason: String,
 }
 
-/// What is known about a game when somebody wants to buy it.
 pub struct Case<'a> {
     pub price: &'a Price,
     /// The best sources first.
@@ -134,12 +131,12 @@ impl Case<'_> {
     pub fn advice(&self) -> Option<Advice> {
         let on_sale = self.price.now < self.price.normal;
         let known = self.lowest.iter().find_map(|lowest| {
-            // An American price is compared to the American lowest.
+            // An American price is only compared to the American lowest.
             let price = if lowest.us_only { self.abroad? } else { &self.price.now };
             Some((mark(price, lowest, self.now)?, lowest, price))
         });
         let (verdict, reason) = match known {
-            // At full price it only means that there was no sale yet.
+            // At full price this only means that there was no sale yet.
             Some((Mark::BestEver | Mark::BestSeen, ..)) if !on_sale => return self.by_calendar(on_sale),
             Some((Mark::BestEver, lowest, _)) => (Verdict::Buy, format!("It was never cheaper{}.", lowest.place())),
             Some((Mark::BestSeen, lowest, _)) => (Verdict::Buy, format!("{}.", lowest.words())),
@@ -166,31 +163,28 @@ impl Case<'_> {
     }
 }
 
-// ---- Bundles on Steam ----
-
-/// A bundle, against buying what is in it one by one.
+/// A bundle, compared to buying its games one by one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Set {
     pub title: String,
     pub url: String,
     pub price: Money,
-    /// What the games in it that the user does not own cost apart, without soundtracks and the like.
+    /// The price of the missing games one by one, without soundtracks and the like.
     pub games: Money,
-    /// The same with everything else in the bundle.
+    /// The same with everything in the bundle.
     pub everything: Money,
     /// The games that are missing.
     pub missing: Vec<String>,
-    /// Steam takes something off for these, which the price here does not show.
+    /// Games in it that the user owns. Steam takes something off for these, which the price here does not include.
     pub owned: usize,
 }
 
 impl Set {
-    /// Whether the bundle is the cheapest way to get all the games in it.
     pub fn is_cheapest(&self) -> bool {
         self.price < self.games
     }
 
-    /// What is best to do, in a few words.
+    /// What to do, in a few words.
     pub fn words(&self) -> String {
         if self.missing.is_empty() {
             return "You have all the games in it.".into();
@@ -202,7 +196,7 @@ impl Set {
         format!("The games one by one are cheaper, {}{extras}.", self.games)
     }
 
-    /// The same for next to its price, where there is little room.
+    /// A shorter text for next to its price.
     pub fn note(&self) -> String {
         let count = self.missing.len();
         match count {
@@ -213,7 +207,7 @@ impl Set {
             _ if self.is_cheapest() => {
                 format!("{count} games, {} less than apart", self.price.same(self.games.cents - self.price.cents))
             }
-            // Steam takes something off for those, so apart need not be cheaper.
+            // Steam takes something off for the owned ones, so one by one need not be cheaper.
             _ if self.owned > 0 => format!("Costs you less, you have {} of it", self.owned),
             _ if self.price == self.games => "The same as apart".into(),
             _ => format!("{count} game{} apart: only {}", if count == 1 { "" } else { "s" }, self.games),
@@ -230,7 +224,7 @@ pub fn sets_with(appid: u32, owned: &BTreeSet<u32>, config: &Config) -> Result<V
     }
 }
 
-/// The bundles a game is in, best first. One question per bundle.
+/// The bundles a game is in, best first. One request per bundle.
 pub(super) fn sets(item: &Item, owned: &BTreeSet<u32>, country: &str) -> Result<Vec<Set>, String> {
     let bundles = item.choices.iter().filter_map(|choice| Some((choice, choice.bundle?))).take(BUNDLES);
     let mut sets = Vec::new();
@@ -242,7 +236,7 @@ pub(super) fn sets(item: &Item, owned: &BTreeSet<u32>, country: &str) -> Result<
     Ok(sets)
 }
 
-/// None when something in it has no price of its own, as the comparison would be wrong then.
+/// None when something in it has no price of its own, as the comparison would be wrong.
 fn compare(title: &str, id: u32, price: &Price, inside: &[Item], owned: &BTreeSet<u32>) -> Option<Set> {
     let (mut games, mut everything, mut missing) = (0, 0, Vec::new());
     let mut mine = 0;
@@ -298,7 +292,7 @@ mod tests {
         assert_eq!(mark(&usd(625), &ever(usd(624), true), now), Some(Mark::Above(1)));
         assert_eq!(mark(&eur(100), &ever(usd(624), true), now), None);
         assert_eq!(mark(&usd(500), &ever(usd(0), true), now), None);
-        // First seen last week, so of course it was never lower.
+        // First seen last week, so "never lower" means nothing yet.
         let seen = |since| Lowest { known: Known::Since(since * DAY), ..ever(eur(500), false) };
         assert_eq!(mark(&eur(500), &seen(95), now), None);
         assert_eq!(mark(&eur(500), &seen(10), now), Some(Mark::BestSeen));

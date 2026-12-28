@@ -21,7 +21,7 @@ fn installs() -> [(PathBuf, PathBuf); 2] {
     .map(|(data, cache)| (data.join("lutris"), cache.join("lutris")))
 }
 
-/// What Lutris last saw in the user's accounts, with Steam's part on its own.
+/// What Lutris last saw in the user's accounts. Steam's part is separate.
 pub fn owned() -> (Vec<SteamApp>, Vec<Game>) {
     let mut found = (Vec::new(), Vec::new());
     for (data, _) in installs() {

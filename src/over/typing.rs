@@ -1,6 +1,6 @@
-//! Writing in the window of another program with a controller, and moving the mouse there.
+//! Types in the window of another program with a controller, and moves the mouse there.
 //!
-//! What is typed goes out key by key, as each one is pressed. Only the user's own press of Enter sends a message.
+//! Every key is sent as it is pressed. Only the user's own press of Enter sends a message.
 use super::{
     hand::{Hand, Press},
     pads::Button,
@@ -20,12 +20,12 @@ use onlauncher_core::{
     typing::Visit,
 };
 
-/// Seconds a button is held until its other job starts, and from one deleted letter to the next.
+/// Seconds to hold a button for its second action, and between two deleted letters.
 const HOLD: f32 = 0.4;
 const RUN: f32 = 0.055;
-/// A stick at rest is never quite in the middle.
+/// A stick at rest is never exactly in the centre.
 const REST: f32 = 0.15;
-/// Of the mouse with the stick all the way out, per second.
+/// Speed of the mouse with the stick fully out, per second.
 const SPEED: f32 = 1500.0;
 const SCROLL: f32 = 900.0;
 
@@ -34,7 +34,7 @@ pub struct Typing {
     pub visit: Option<Visit>,
     hand: Hand,
     mouse: Option<Mouse>,
-    /// The confirm button clicks, since the mouse was moved last.
+    /// The confirm button clicks, as the mouse was moved last.
     pub clicks: bool,
     sticks: [Vec2; 2],
     held: Option<(Place, f32)>,
@@ -54,7 +54,7 @@ impl Typing {
         self.sticks[right as usize] = tilt;
     }
 
-    /// Whether the left stick scrolls, as there are no keys to move between.
+    /// Whether the left stick scrolls, because there are no keys to move between.
     pub fn scrolls(&self, app: &App) -> bool {
         app.writing.as_ref().is_none_or(|writing| !writing.keys)
     }
@@ -76,7 +76,7 @@ impl Typing {
         app.touch();
     }
 
-    /// `place` is the job of the button.
+    /// `place` is the button by its job.
     pub fn press(&mut self, place: Place, app: &mut App) {
         let Some(writing) = &mut app.writing else { return };
         self.held = Some((place, 0.0));
@@ -101,14 +101,14 @@ impl Typing {
             && let Some(writing) = &mut app.writing
             && writing.typist.choice.is_some()
         {
-            // The form in focus when the button comes up is the one.
+            // The form in focus when the button is released is chosen.
             writing.typist.press();
             writing.typist.before().into_iter().for_each(|letter| self.hand.press(Press::Letter(letter)));
             app.touch();
         }
     }
 
-    pub fn tend(&mut self, dt: f32, app: &mut App) {
+    pub fn update(&mut self, dt: f32, app: &mut App) {
         let [left, right] = self.sticks.map(curve);
         if right != Vec2::ZERO {
             self.clicks = true;
@@ -143,12 +143,12 @@ impl Typing {
     }
 }
 
-/// What is worth telling now.
+/// The hints that are useful now.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Hints {
     keys: bool,
     clicks: bool,
-    /// Its signs are shown.
+    /// Its button labels are shown.
     brand: Brand,
 }
 
@@ -186,13 +186,13 @@ pub fn draw(hints: Hints, fresh: bool, app: &App, root: Entity, commands: &mut C
     hint.id()
 }
 
-/// Slow near the middle, for small things.
+/// Slow near the centre, for precise movement.
 fn curve(tilt: Vec2) -> Vec2 {
     let far = ((tilt.length().min(1.0) - REST) / (1.0 - REST)).max(0.0);
     tilt.normalize_or_zero() * far * far
 }
 
-/// What a press does to the keyboard on screen, and the keys that go out for it.
+/// Handles a press on the on-screen keyboard and returns the keys to send.
 fn press(writing: &mut Writing, place: Place) -> Vec<Press> {
     let typist = &mut writing.typist;
     match place {
@@ -210,7 +210,7 @@ fn press(writing: &mut Writing, place: Place) -> Vec<Press> {
                 vec![]
             }
         },
-        // The other program may have more text than what was written here.
+        // The other program may have more text than was typed here.
         Place::Left => {
             typist.delete();
             vec![Press::Delete]
@@ -234,7 +234,7 @@ fn press(writing: &mut Writing, place: Place) -> Vec<Press> {
     }
 }
 
-/// Offers the other forms of the letter that was just typed, and takes that letter back.
+/// Offers the other forms of the letter that was just typed, and deletes that letter.
 fn hold(typist: &mut Typist) -> Vec<Press> {
     if typist.hold() { vec![Press::Delete] } else { vec![] }
 }
@@ -254,7 +254,7 @@ mod tests {
     fn only_enter_sends() {
         let mut app = app();
         let writing = app.writing.as_mut().unwrap();
-        // The keyboard starts on the h, in small letters.
+        // The keyboard starts on the h, in lowercase.
         assert_eq!(press(writing, Place::Bottom), [Press::Letter('h')]);
         for place in Place::ALL {
             let sends = press(writing, place).contains(&Press::Enter);
@@ -288,7 +288,7 @@ mod tests {
         typist.step(1, 0);
         typist.press();
         assert_eq!(typist.before(), Some('é'));
-        // Nothing else looks like an h.
+        // The h has no other forms.
         typist.point(2, 5);
         typist.press();
         assert_eq!(hold(typist), []);

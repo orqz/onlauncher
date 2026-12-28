@@ -101,7 +101,7 @@ pub static CONSOLES: &[Console] = &[
         emulators: &["cemu"],
         cores: &[],
     },
-    // No emulator is named here on purpose: people hook up the one they use.
+    // No emulator is named here on purpose: people add the one they use.
     Console {
         id: "switch",
         name: "Switch",

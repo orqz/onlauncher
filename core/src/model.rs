@@ -94,13 +94,13 @@ pub struct Game {
     pub playtime: Option<u32>,
     /// Unix seconds.
     pub last_played: Option<u64>,
-    /// The title before the user gave it a name of their own, which `title` then is.
+    /// The title from before the user renamed it.
     #[serde(default)]
     pub original: Option<String>,
 }
 
 impl Game {
-    /// A game for the PC of which nothing else is known yet.
+    /// A PC game of which nothing else is known yet.
     pub fn new(id: impl Into<String>, title: impl Into<String>, source: Source, launch: LaunchTarget) -> Self {
         Self {
             id: id.into(),
@@ -119,7 +119,7 @@ impl Game {
         }
     }
 
-    /// What the game is really called. For looking it up, and for telling others about it.
+    /// The title without the user's own name for it, for lookups and for telling others about it.
     pub fn original_title(&self) -> &str {
         self.original.as_deref().unwrap_or(&self.title)
     }
@@ -131,11 +131,10 @@ pub struct Requirement {
     pub name: String,
     /// None when it cannot be checked automatically.
     pub ready: Option<bool>,
-    /// One sentence on what to do about it.
+    /// One sentence on how to fix it.
     pub hint: String,
 }
 
-/// Saved as `config.json` in [`data_dir`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -156,7 +155,7 @@ pub struct Config {
     pub starts: std::collections::BTreeMap<String, StartOptions>,
     /// Game ids.
     pub favourites: std::collections::BTreeSet<String>,
-    /// Things fade in place of travelling.
+    /// Fades instead of movement.
     pub reduce_motion: bool,
     /// The user's own free Twitch application, which IGDB asks for.
     pub twitch_client_id: Option<String>,
@@ -165,7 +164,7 @@ pub struct Config {
     pub steam_api_key: Option<Secret>,
     /// The user's Steam id, profile address or custom profile name.
     pub steam_profile: Option<String>,
-    /// Another Discord application than the one onlauncher has, for trying things out.
+    /// Another Discord application than onlauncher's own, for testing.
     pub discord_app_id: Option<String>,
     pub discord: Discord,
     pub overlay: Overlay,
@@ -175,7 +174,6 @@ pub struct Config {
     pub itad_key: Option<Secret>,
     /// The user's own free GG.deals key, for the best price on key sites.
     pub gg_deals_key: Option<Secret>,
-    /// Leaves out the sites where people resell keys.
     pub hide_key_sites: bool,
     pub sound: Sound,
     pub library: Library,
@@ -191,7 +189,6 @@ pub struct Discord {
     pub stores: Showing,
     /// Games for a console.
     pub emulated: Showing,
-    /// Own programs, games for adults, and games that are set to [`Showing::Nothing`].
     pub private: Private,
     /// Also while no game runs.
     pub browsing: bool,
@@ -250,13 +247,12 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// What a service said about the keys in the settings.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Check {
     Works,
-    /// Has to be corrected; one sentence without the key.
+    /// Has to be corrected. One sentence, without the key.
     Refused(String),
-    /// Could not be found out right now; one sentence.
+    /// Could not be checked right now. One sentence.
     Unsure(String),
 }
 
@@ -271,7 +267,7 @@ pub struct Overlay {
     /// Height of the text in pixels. A game that is already running keeps the old size.
     pub size: u32,
     pub fps: bool,
-    /// Next to the frame rate, so not without it.
+    /// Shown next to the frame rate, so not without it.
     pub frame_time: bool,
     /// The frame rate that all but the slowest 1% of frames reach.
     pub low: bool,
@@ -313,7 +309,6 @@ pub enum Corner {
     BottomRight,
 }
 
-/// Interface sounds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sound {
@@ -323,7 +318,7 @@ pub struct Sound {
     pub tone: Tone,
 }
 
-/// How high the interface sounds are.
+/// The pitch of the interface sounds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tone {
     Deep,
@@ -366,7 +361,6 @@ pub struct Details {
     pub trailer_url: Option<String>,
     /// The trailer itself, for `meta::trailer`.
     pub trailer: Option<String>,
-    /// Downloaded images.
     pub cover: Option<PathBuf>,
     pub hero: Option<PathBuf>,
     pub screenshots: Vec<PathBuf>,
@@ -395,31 +389,31 @@ pub struct Deal {
     pub ends: Option<u64>,
     /// When the store was asked for this price, in Unix seconds.
     pub seen: Option<u64>,
-    /// About what a foreign price is in the user's own currency. Has to be shown as such.
+    /// About what a foreign price is in the user's own currency. Has to be marked as such.
     pub about: Option<crate::meta::deals::Money>,
     /// None when only the price is known.
     pub facts: Option<StoreFacts>,
 }
 
-/// What a store tells about a game besides its price.
+/// Facts from the store besides the price.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StoreFacts {
     pub kind: Kind,
     /// How many people reviewed it.
     pub reviews: u32,
-    /// Made for a controller from start to end.
+    /// Full controller support.
     pub controller: bool,
     /// Has a Linux version of its own.
     pub linux: bool,
     pub deck: Deck,
-    /// Made of sexual content. Only shown to someone who looks for it.
+    /// Mainly sexual content. Only shown when the user looks for it.
     pub adult: bool,
     /// Several people can play on one screen.
     pub couch: bool,
     /// Unix seconds.
     pub released: Option<u64>,
-    /// Steam's numbers for the words players describe it with, most fitting first.
+    /// Steam's numbers for its tags, most fitting first.
     pub tags: Vec<u32>,
     /// The series, as the store names it.
     pub series: Option<String>,
@@ -444,8 +438,7 @@ pub enum Deck {
     Verified,
 }
 
-/// `~/.onlauncher`, the same place on every system. Tests get a folder of their own instead, so they can never
-/// change what the user has.
+/// `~/.onlauncher` on every system. Tests get a folder of their own, so they can't change the user's files.
 pub fn data_dir() -> PathBuf {
     if cfg!(any(test, feature = "throwaway-home")) {
         return std::env::temp_dir().join(format!("onlauncher-test-{}", std::process::id())).join(".onlauncher");
@@ -467,7 +460,7 @@ pub fn damage() -> Option<&'static str> {
 }
 
 impl Config {
-    /// How a game is started, which is the usual way unless the user chose something.
+    /// The usual way unless the user chose something.
     pub fn start(&self, id: &str) -> StartOptions {
         self.starts.get(id).cloned().unwrap_or_default()
     }
@@ -488,7 +481,7 @@ impl Config {
         saved::save(&Self::file(), self)
     }
 
-    /// Says why nothing is saved, if the settings could not be read.
+    /// The reason why nothing is saved, if the settings could not be read.
     pub fn closed() -> Option<&'static str> {
         saved::is_closed(&Self::file()).then_some(SETTINGS.closed)
     }
@@ -498,7 +491,7 @@ impl Config {
     }
 }
 
-/// The settings hold keys, so other users of the PC must not read them.
+/// The settings hold keys, so other users of the PC must not be able to read them.
 pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     // Permissions are only applied to new files.

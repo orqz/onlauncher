@@ -1,4 +1,4 @@
-//! What stands below the games or in their place: the way to the settings, and what to do when there is nothing.
+//! The text below the games or in their place: the link to the settings, and what to do when there are none.
 use super::{GAP, Kind, Layout};
 use crate::{
     backdrop::INSET,
@@ -6,14 +6,14 @@ use crate::{
     input::Click,
     motion::{Feel, Spring},
     parts::{
-        Fade, Flow, Icon, Paint, Pose, at, dark_pill, label, light_up, main_button,
+        Fade, Flow, Icon, Paint, Pose, at, centered, dark_pill, fit, label, main_button,
         prompt::{Prompt, prompt},
         second_button,
     },
     sift::Spot,
     state::{Action, App, Tab},
     theme,
-    views::{Screen, differs, home},
+    views::{Screen, differs, kit::Kit},
 };
 use bevy::{prelude::*, text::LineHeight};
 use onlauncher_core::pad::Place;
@@ -29,38 +29,35 @@ pub struct Hint {
 }
 
 pub fn hint(
-    time: Res<Time>,
     app: Res<App>,
     layout: Res<Layout>,
     place: Res<super::grid::Bottom>,
     screens: Query<(Entity, &Screen)>,
-    children: Query<&Children>,
-    mut paints: Query<&mut Paint>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Hint>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let words = app.grid_hint();
     if differs(&mut memory.shown, words) {
         if let Some(old) = memory.part.take() {
-            commands.entity(old).despawn();
+            kit.commands.entity(old).despawn();
         }
         let screen = screens.iter().find(|(_, screen)| **screen == Screen::Search);
         if let (Some(words), Some((screen, _))) = (words, screen) {
             let node = Node { justify_content: JustifyContent::FlexEnd, ..at(layout.left, 0.0, layout.room, HEIGHT) };
-            let around = commands.spawn((node, Pose::default(), Fade(0.0), Pickable::IGNORE, ChildOf(screen))).id();
-            commands.entity(around).with_child((second_button(words, Icon::Add), Click(Action::Open(Tab::Settings))));
+            let around = kit.commands.spawn((node, Pose::default(), Fade(0.0), Pickable::IGNORE, ChildOf(screen))).id();
+            kit.commands
+                .entity(around)
+                .with_child((second_button(words, Icon::Add), Click(Action::Open(Tab::Settings))));
             memory.part = Some(around);
             memory.seen = Spring::rest(0.0);
         }
     }
     let Some(part) = memory.part else { return };
     memory.lit.follow((app.grid.part == Part::Hint && !app.menu) as u8 as f32, Feel::QUICK, dt);
-    if let Some(button) = children.iter_descendants(part).next() {
-        light_up(button, memory.lit.at.clamp(0.0, 1.0), &mut paints, &children);
+    if let Some(button) = kit.children.iter_descendants(part).next() {
+        kit.light_up(button, memory.lit.at.clamp(0.0, 1.0));
     }
     let y = match layout.kind {
         Kind::Row => layout.screen.y - INSET - HEIGHT - 2.0,
@@ -68,13 +65,11 @@ pub fn hint(
     };
     let here = Screen::of(&app) == Screen::Search && y < layout.screen.y - INSET - HEIGHT;
     memory.seen.follow(here as u8 as f32, Feel::QUICK, dt);
-    home::put(&mut commands, &mut poses, part, Vec2::new(0.0, y), Vec2::ONE);
-    if let Ok(mut fade) = fades.get_mut(part) {
-        fade.set_if_neq(Fade(memory.seen.at.clamp(0.0, 1.0)));
-    }
+    kit.put(part, Vec2::new(0.0, y), Vec2::ONE);
+    kit.fade(part, memory.seen.at);
 }
 
-/// What the words in an empty screen say, and what its button does.
+/// The text on an empty screen, and its button.
 type Empty = (String, Option<(&'static str, Icon, Action)>);
 
 fn reason(app: &App) -> Option<Empty> {
@@ -106,50 +101,47 @@ pub fn empty(
     app: Res<App>,
     layout: Res<Layout>,
     screens: Query<(Entity, &Screen)>,
-    mut flows: Query<&mut Flow>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Nothing>,
 ) {
     let now = reason(&app);
     if !differs(&mut memory.shown, now.clone()) {
         return;
     }
-    if let Some(mut flow) = memory.part.take().and_then(|part| flows.get_mut(part).ok()) {
+    if let Some(mut flow) = memory.part.take().and_then(|part| kit.flows.get_mut(part).ok()) {
         flow.leave(0, Vec2::new(0.0, -30.0));
     }
     let Some((words, button)) = now else { return };
     let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Search) else { return };
     let node = Node {
         flex_direction: FlexDirection::Column,
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
         row_gap: px(38),
-        ..at(layout.left, layout.screen.y * 0.36, layout.room, 300.0)
+        ..centered(at(layout.left, layout.screen.y * 0.36, layout.room, 300.0))
     };
-    let part = commands.spawn((node, Flow::arrive(1, Vec2::new(0.0, 40.0)), Pickable::IGNORE, ChildOf(screen))).id();
-    // It may be about a long search.
-    let (words, size) = home::fit(&words, layout.room, &[(52.0, 1), (40.0, 2)]);
+    let part =
+        kit.commands.spawn((node, Flow::arrive(1, Vec2::new(0.0, 40.0)), Pickable::IGNORE, ChildOf(screen))).id();
+    // It may contain a long search text.
+    let (words, size) = fit(&words, layout.room, &[(52.0, 1), (40.0, 2)]);
     let words = (theme::text(words, size, 700, Color::NONE), LineHeight::RelativeToFont(1.2), Paint(theme::WHITE));
     let shape = (
         TextLayout::new(Justify::Center, LineBreak::WordOrCharacter),
         Node { max_width: px(layout.room), ..default() },
     );
-    commands.entity(part).with_child((words, shape));
+    kit.commands.entity(part).with_child((words, shape));
     if let Some((words, icon, action)) = button {
-        commands.entity(part).with_child((main_button(words, icon), Click(action)));
+        kit.commands.entity(part).with_child((main_button(words, icon), Click(action)));
     }
     memory.part = Some(part);
 }
 
-/// Words, and the sign of the button that does it.
+/// Texts, each with the symbol of its button.
 type Signs = Vec<(Option<Prompt>, String)>;
 
-/// What the buttons do while games are being chosen, and the way back after a collection was deleted.
+/// The buttons for selecting several games, or the one to undo after a collection was deleted.
 pub fn signs(
     app: Res<App>,
     screens: Query<(Entity, &Screen)>,
-    mut flows: Query<&mut Flow>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut shown: Local<(Signs, Option<Entity>)>,
 ) {
     let on = Screen::of(&app) == Screen::Search && app.choices.is_none();
@@ -177,7 +169,7 @@ pub fn signs(
         return;
     }
     let below = Vec2::new(0.0, 90.0);
-    if let Some(mut old) = shown.1.take().and_then(|old| flows.get_mut(old).ok()) {
+    if let Some(mut old) = shown.1.take().and_then(|old| kit.flows.get_mut(old).ok()) {
         old.leave(0, below);
     }
     if !now.is_empty()
@@ -197,18 +189,18 @@ pub fn signs(
             align_items: AlignItems::Center,
             ..default()
         };
-        let row = commands.spawn((row, Flow::arrive(0, below), ZIndex(3), Pickable::IGNORE, ChildOf(screen))).id();
-        let pill = commands.spawn((dark_pill(node), Pickable::IGNORE, ChildOf(row))).id();
+        let row = kit.commands.spawn((row, Flow::arrive(0, below), ZIndex(3), Pickable::IGNORE, ChildOf(screen))).id();
+        let pill = kit.commands.spawn((dark_pill(node), Pickable::IGNORE, ChildOf(row))).id();
         for (index, (button, words)) in now.iter().enumerate() {
             if let Some(button) = button {
                 let around = Node { margin: px(if index > 0 { 18 } else { 0 }).left(), ..default() };
-                commands.spawn((around, Pickable::IGNORE, ChildOf(pill))).with_child(prompt(
+                kit.commands.spawn((around, Pickable::IGNORE, ChildOf(pill))).with_child(prompt(
                     *button,
                     34.0,
                     theme::WHITE,
                 ));
             }
-            commands.entity(pill).with_child(label(words.as_str(), 23.0, 600, theme::WHITE));
+            kit.commands.entity(pill).with_child(label(words.as_str(), 23.0, 600, theme::WHITE));
         }
         shown.1 = Some(row);
     }

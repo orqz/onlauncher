@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-/// Saves are small. Anything above is the wrong folder.
+/// Saves are small. More than this is the wrong folder.
 const MOST_FILES: usize = 20_000;
 const MOST_BYTES: u64 = 4 << 30;
 const MOST_DEEP: usize = 32;
@@ -26,11 +26,11 @@ impl Size {
     }
 }
 
-/// What is in each file: the number of its place, its path below that, and a sum of its contents. Only finds damage,
-/// so it does not have to withstand somebody who wants to fool it.
+/// The files of a backup: the number of the place, the path below it, and a checksum. It only finds damage and gives no
+/// protection against tampering.
 pub type Sums = Vec<(usize, String, u64)>;
 
-/// Reads all of it, and hands on each part.
+/// Reads the whole file and passes on each part.
 fn read(source: &mut File, mut each: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<(u64, u64)> {
     let mut part = vec![0; 1 << 16];
     // FNV-1a, in which every changed byte changes the result.
@@ -51,7 +51,7 @@ fn read(source: &mut File, mut each: impl FnMut(&[u8]) -> io::Result<()>) -> io:
 
 fn sum_of(path: &Path) -> io::Result<u64> {
     let mut file = open(path)?;
-    // From the drive, not from what is still in memory.
+    // Read from the drive, not from memory.
     #[cfg(target_os = "linux")]
     // SAFETY: the file is open for as long as this takes, and only a hint is given.
     unsafe {
@@ -75,7 +75,7 @@ fn below(path: &Path, place: &Path) -> String {
     path.strip_prefix(place).unwrap_or(path).to_string_lossy().into_owned()
 }
 
-/// Windows has more kinds of links than the usual one, and all of them count.
+/// Windows has several kinds of links, and all of them count.
 fn is_link(about: &Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -91,7 +91,7 @@ fn is_plain(kind: FileType) -> bool {
     kind.is_file() || kind.is_dir()
 }
 
-/// Opens a file, but not through a link that took its place a moment ago.
+/// Opens a file, but not a link that replaced it a moment ago.
 fn open(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -104,7 +104,7 @@ fn open(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// Goes through everything below `place`, folders before what is in them. Links and devices are left out.
+/// Visits everything below `place`, folders before their contents. Leaves out links and devices.
 fn walk(place: &Path, each: &mut dyn FnMut(&Path, &Metadata) -> Result<(), String>) -> Result<(), String> {
     fn inner(
         path: &Path,
@@ -136,7 +136,7 @@ pub fn measure(place: &Path, size: &mut Size) -> Result<(), String> {
 
 pub fn has_links(place: &Path) -> bool {
     fn inner(path: &Path, deep: usize) -> bool {
-        // What cannot be looked at counts as one.
+        // What can't be read counts as a link.
         let Ok(about) = fs::symlink_metadata(path) else { return true };
         if is_link(&about) || deep > MOST_DEEP {
             return true;
@@ -165,8 +165,8 @@ pub fn changed(place: &Path) -> Option<u64> {
     newest
 }
 
-/// Copies a file or folder to a place where nothing is yet, with the times games sort their saves by. Each copy is
-/// read again and compared.
+/// Copies a file or folder to a new place, with the times games sort their saves by. Each copy is read again and
+/// compared.
 pub fn copy(from: &Path, to: &Path, number: usize, size: &mut Size, sums: &mut Sums) -> Result<(), String> {
     walk(from, &mut |path, about| {
         let below = path.strip_prefix(from).unwrap_or(Path::new(""));
@@ -241,7 +241,7 @@ fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
-/// Puts a copy in the place of what is there, which must be backed up by now. The new files are complete before the
+/// Replaces what is there with a copy. The old files must be backed up already. The new files are complete before the
 /// old ones move, and the old ones return if that fails. `known` are the sums of all copies, if there are any.
 pub fn replace(copy: &Path, place: &Path, number: usize, known: Option<&Sums>) -> Result<(), String> {
     let failed = |_| format!("{} could not be replaced.", place.display());
@@ -285,7 +285,7 @@ fn free_name(place: &Path, kind: &str) -> PathBuf {
         .unwrap_or_else(|| place.with_file_name("onlauncher"))
 }
 
-/// Never goes through links. Whatever cannot be removed stays.
+/// Never follows links. Files that can't be removed stay.
 fn remove(path: &Path) {
     let Ok(about) = fs::symlink_metadata(path) else { return };
     let _ = if about.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };

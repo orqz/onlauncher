@@ -1,4 +1,4 @@
-//! How onlauncher feels to use.
+//! Settings for controls, screen and language.
 use crate::pad::Place;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -6,17 +6,16 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Comfort {
-    /// Confirm and back change places on the controller.
+    /// Confirm and back are swapped on the controller.
     pub swap: bool,
-    /// Buttons that were given another job, by [`crate::pad::assign`].
+    /// Buttons with another job, set by [`crate::pad::assign`].
     pub buttons: BTreeMap<Place, Place>,
     pub rumble: bool,
-    /// Recordings of games have the voice of the user in them.
     pub microphone: bool,
     pub clock: Clock,
-    /// Minutes without input until the art takes over. 0 is never.
+    /// Minutes without input until the screensaver starts. 0 is never.
     pub screensaver: u32,
-    /// Darker art late in the evening.
+    /// Darker art at night.
     pub dim_at_night: bool,
     pub contrast: bool,
     /// Steps above the usual size of small words, up to [`Comfort::SIZES`].
@@ -29,12 +28,12 @@ pub struct Comfort {
     pub monitor: Option<String>,
     /// Frames a second at most. 0 is what the screen can show.
     pub frames: u32,
-    /// Less work for a slow graphics card.
+    /// Fewer effects, for a slow graphics card.
     pub light: bool,
-    /// The buttons that open the kid lock, and whether it is on.
+    /// The buttons that unlock the kid lock, and whether it is on.
     pub lock: Vec<Place>,
     pub locked: bool,
-    /// The first start was gone through or skipped.
+    /// The welcome screens were finished or skipped.
     pub welcomed: bool,
 }
 
@@ -90,11 +89,11 @@ impl From<String> for Language {
 }
 
 impl Language {
-    /// In the order of the tables with texts.
+    /// In the same order as the tables with the texts.
     pub const ALL: [Language; 6] =
         [Language::English, Language::Dutch, Language::German, Language::French, Language::Spanish, Language::Greek];
 
-    /// What it calls itself, so that everybody can find their own.
+    /// In its own language, so that everybody can find theirs.
     pub fn name(self) -> &'static str {
         match self {
             Language::Automatic => "Automatic",
@@ -111,7 +110,7 @@ impl Language {
         (self as usize).saturating_sub(1)
     }
 
-    /// The language of the system instead of "automatic". None when there are no texts in it.
+    /// Replaces "automatic" with the language of the system. None when it has no texts.
     pub fn or_system(self) -> Option<Self> {
         match self {
             Language::Automatic => of_locale(&system_locale()?),
@@ -141,13 +140,12 @@ fn system_locale() -> Option<String> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn system_locale() -> Option<String> {
-    // The first one set is the one in force.
+    // The first one that is set wins.
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
 }
 
-/// The screen that onlauncher opens with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Start {
     #[default]
@@ -158,7 +156,7 @@ pub enum Start {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Clock {
-    /// As the system writes it.
+    /// As in the settings of the system.
     #[default]
     Automatic,
     Hours24,
@@ -166,7 +164,7 @@ pub enum Clock {
 }
 
 impl Clock {
-    /// `system` is whether the system counts to twelve and says AM or PM.
+    /// `system` is whether the system uses a 12-hour clock.
     pub fn text(self, hour: u32, minute: u32, system: bool) -> String {
         let twelve = match self {
             Clock::Automatic => system,
@@ -181,7 +179,7 @@ impl Clock {
     }
 }
 
-/// When art is easier on the eyes at half its brightness.
+/// Whether art is shown at half its brightness.
 pub fn is_night(hour: u32) -> bool {
     !(7..22).contains(&hour)
 }

@@ -80,82 +80,31 @@ fn at(seconds: f32) -> Duration {
 
 #[test]
 fn holding_a_direction_stays_calm() {
-    let mut taste = Taste::default();
-    let heard: Vec<_> = (0..=36).filter_map(|i| taste.pick(Cue::Move, at(1.0 + i as f32 * 0.055))).collect();
+    let mut limit = RepeatLimit::default();
+    let heard: Vec<_> = (0..=36).filter_map(|i| limit.pick(Cue::Move, at(1.0 + i as f32 * 0.055))).collect();
     assert!((15..=20).contains(&heard.len()), "{} in two seconds", heard.len());
     assert!(heard[heard.len() - 1].gain < heard[0].gain * 0.55);
     assert!(heard.windows(2).any(|w| w[0].pitch != w[1].pitch));
     assert!(heard.iter().all(|play| (0.97..1.03).contains(&play.pitch) && play.gain < 1.2));
     // A rest brings the full level back.
-    assert!(taste.pick(Cue::Move, at(4.0)).is_some_and(|play| play.gain > 0.8));
+    assert!(limit.pick(Cue::Move, at(4.0)).is_some_and(|play| play.gain > 0.8));
 }
 
 #[test]
-fn pushing_on_at_the_edge_is_heard_once() {
-    let mut taste = Taste::default();
+fn holding_at_the_edge_plays_one_sound() {
+    let mut limit = RepeatLimit::default();
     let repeats = [0.0, 0.36, 0.47, 0.58, 0.69, 0.8, 0.855, 0.91, 1.2];
-    assert_eq!(repeats.iter().filter(|&&t| taste.pick(Cue::Edge, at(5.0 + t)).is_some()).count(), 1);
-    assert!(taste.pick(Cue::Edge, at(7.0)).is_some());
+    assert_eq!(repeats.iter().filter(|&&t| limit.pick(Cue::Edge, at(5.0 + t)).is_some()).count(), 1);
+    assert!(limit.pick(Cue::Edge, at(7.0)).is_some());
 }
 
 #[test]
 fn quiet_after_a_launch() {
-    let mut taste = Taste::default();
-    assert!(taste.pick(Cue::Launch, at(1.0)).is_some());
-    assert!(taste.pick(Cue::Move, at(2.0)).is_none());
-    assert!(taste.pick(Cue::Launch, at(3.0)).is_none());
+    let mut limit = RepeatLimit::default();
+    assert!(limit.pick(Cue::Launch, at(1.0)).is_some());
+    assert!(limit.pick(Cue::Move, at(2.0)).is_none());
+    assert!(limit.pick(Cue::Launch, at(3.0)).is_none());
     // The game did not start, so the user is still here.
-    assert!(taste.pick(Cue::Error, at(4.0)).is_some());
-    assert!(taste.pick(Cue::Move, at(5.0)).is_some());
-}
-
-/// Writes every sound and a short session to a folder:
-/// `ONLAUNCHER_SOUNDS=/some/folder cargo test write_sounds -- --ignored`
-#[test]
-#[ignore = "writes files"]
-fn write_sounds() {
-    let folder =
-        std::path::PathBuf::from(std::env::var_os("ONLAUNCHER_SOUNDS").expect("ONLAUNCHER_SOUNDS is a folder"));
-    std::fs::create_dir_all(&folder).unwrap();
-    let save = |name: String, sound: &Sound| std::fs::write(folder.join(name + ".wav"), wav(sound)).unwrap();
-    for cue in Cue::ALL {
-        save(format!("{cue:?}").to_lowercase(), &make(cue));
-    }
-
-    let mut session = vec![(0.3, Cue::Start)];
-    session.extend([2.6, 2.95, 3.3, 3.5, 3.68].map(|t| (t, Cue::Move)));
-    // Holding right all the way to the end.
-    session.extend([4.4, 4.76].map(|t| (t, Cue::Move)));
-    session.extend((1..=8).map(|i| (4.76 + i as f32 * 0.11, Cue::Move)));
-    session.extend((1..=14).map(|i| (5.64 + i as f32 * 0.055, Cue::Move)));
-    session.extend((1..=8).map(|i| (6.41 + i as f32 * 0.055, Cue::Edge)));
-    session.extend([(7.8, Cue::Toggle), (8.3, Cue::Toggle), (9.0, Cue::Move), (9.3, Cue::Move), (10.0, Cue::Open)]);
-    session.extend([(11.2, Cue::Move), (11.6, Cue::Shelf), (12.6, Cue::Back), (13.6, Cue::Tab), (14.4, Cue::Move)]);
-    session.extend([(14.7, Cue::Move), (15.2, Cue::Choose), (16.2, Cue::Error), (17.2, Cue::Back), (18.0, Cue::Move)]);
-    session.extend([(18.3, Cue::Move), (18.9, Cue::Open), (20.0, Cue::Launch)]);
-    let (mut mixer, mut taste, mut next) = (Mixer::new(), Taste::default(), session.into_iter().peekable());
-    let demo: Sound = (0..23 * RATE)
-        .map(|frame| {
-            let now = frame as f32 / RATE as f32;
-            while let Some((_, cue)) = next.next_if(|(t, _)| *t <= now) {
-                taste.pick(cue, at(now)).into_iter().for_each(|play| mixer.play(play));
-            }
-            mixer.next(RATE as f32)
-        })
-        .collect();
-    save("demo".into(), &demo);
-}
-
-/// 16-bit stereo.
-fn wav(sound: &Sound) -> Vec<u8> {
-    let size = sound.len() as u32 * 4;
-    let mut file = b"RIFF".to_vec();
-    file.extend((36 + size).to_le_bytes());
-    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
-    file.extend(RATE.to_le_bytes());
-    file.extend((RATE * 4).to_le_bytes());
-    file.extend(b"\x04\0\x10\0data");
-    file.extend(size.to_le_bytes());
-    file.extend(sound.iter().flatten().flat_map(|value| ((value * 32767.0).round() as i16).to_le_bytes()));
-    file
+    assert!(limit.pick(Cue::Error, at(4.0)).is_some());
+    assert!(limit.pick(Cue::Move, at(5.0)).is_some());
 }

@@ -1,7 +1,7 @@
-//! Everything about one game, in two parts that move into each other.
+//! Everything about one game, in parts below each other that turn into one another.
 //!
-//! The selected game on the left belongs to the home screen and stays where it is when the page opens; `front.rs`
-//! only moves it. The three small screenshots of the first part are the large ones of the second.
+//! The selected game on the left belongs to the home screen and does not move when the page opens; `front.rs` only
+//! animates it. The three small screenshots of the first part are the large ones of the second.
 mod cards;
 mod front;
 mod more;
@@ -20,12 +20,14 @@ pub use words::shorten;
 
 use super::{Draw, Screen, Slide, home::Home, unit};
 use crate::{
-    backdrop::{Boot, INSET, Stage},
-    motion::{Feel, Spring, Still},
-    parts::{Fade, Pose, at, filling, plate},
+    backdrop::{INSET, Stage},
+    motion::{Feel, Spring, Still, passed},
+    parts::{Fade, Paint, Pose, at, filling, fit, label, plate},
     state::{App, Strip},
+    theme::text,
+    views::drawn,
 };
-use bevy::prelude::*;
+use bevy::{prelude::*, text::LineHeight};
 use place::Room;
 
 pub fn plugin(app: &mut bevy::app::App) {
@@ -35,7 +37,9 @@ pub fn plugin(app: &mut bevy::app::App) {
         .add_systems(
             Update,
             (
-                (advance, front::buttons, front::ready, front::title, front::travel).chain().run_if(front_shown),
+                (advance, front::buttons, front::ready, front::title, front::travel)
+                    .chain()
+                    .run_if(drawn(Screen::Front)),
                 (
                     shots::update,
                     cards::update,
@@ -49,7 +53,7 @@ pub fn plugin(app: &mut bevy::app::App) {
                     trailer::update,
                 )
                     .chain()
-                    .run_if(shown),
+                    .run_if(drawn(Screen::Page)),
             )
                 .chain()
                 .in_set(Draw)
@@ -58,17 +62,21 @@ pub fn plugin(app: &mut bevy::app::App) {
         );
 }
 
-/// The nodes that are always there, from back to front.
+/// How far the plate extends beyond the edge of a picture.
+const RING: f32 = 8.0;
+/// The distance that new parts rise.
+const FROM: Vec2 = Vec2::new(0.0, 26.0);
+
 #[derive(Resource, Clone, Copy)]
 struct Nodes {
-    /// The inside of the window. Whatever reaches over its edge is cut off.
+    /// The inside of the window, which clips its content.
     window: Entity,
     cards: Entity,
     plate: Entity,
     shots: Entity,
-    /// The dark copy of the cards, which shows only where the plate is.
+    /// The dark copy of the cards, which is only visible on the plate.
     covered: Entity,
-    /// Those of the third part.
+    /// The layers of the third part.
     yours: yours::Layers,
     viewer: Entity,
 }
@@ -79,33 +87,33 @@ struct Motion {
     /// Pixels per unit.
     unit: f32,
     open: bool,
-    /// The game that the page is about, also while it leaves.
+    /// The game of the page, also while it leaves.
     game: String,
     /// Seconds since the page opened.
     age: f32,
     /// 0 in the first part, 1 in the second.
     down: Spring,
-    /// How blurred the art is. Mostly the same, but it also clears up when another screen comes.
+    /// The blur of the art. Follows the page, but it also gets sharp when another screen comes.
     soft: Spring,
-    /// The third part: 0 above it, 1 in it. Then the list of achievements.
+    /// The third part: 0 above it, 1 in it. The next one is the list of achievements.
     deep: Spring,
     list: Spring,
     /// The fourth part, below the third.
     last: Spring,
-    /// Past the third part: in the user's own pictures or below them.
+    /// Beyond the third part: in the user's own pictures or below them.
     past: Spring,
-    /// How far those pictures are scrolled, and where they are compared to their place.
+    /// The scroll position of those pictures, and their offset from their place.
     own: Vec2,
-    /// 0 while nothing may travel.
+    /// 0 with reduced motion, 1 otherwise.
     far: f32,
-    /// Where the buttons of the first part end, and the corner of the screenshots that make way for them.
+    /// Right end of the buttons of the first part, and the corner of the screenshots that make room for them.
     buttons: f32,
     first: [Spring; 2],
-    /// Where the logo in the top row ends.
+    /// Right end of the logo in the top row.
     head: f32,
     reel: Spring,
     reel_goal: f32,
-    /// What is in focus, and where it is now.
+    /// The element in focus, and its current place.
     focus: Option<Focus>,
 }
 
@@ -149,16 +157,7 @@ fn setup(screens: Query<(Entity, &Screen)>, mut commands: Commands) {
     commands.insert_resource(Nodes { window, cards, plate, shots, covered, yours, viewer });
 }
 
-fn shown(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>) -> bool {
-    let leaving = screens.iter().any(|(screen, slide)| *screen == Screen::Page && slide.seen() > 0.0);
-    boot.ready() && (leaving || Screen::of(&app) == Screen::Page)
-}
-
-fn front_shown(boot: Res<Boot>, screens: Query<(&Screen, &Slide)>) -> bool {
-    boot.ready() && screens.iter().any(|(screen, slide)| *screen == Screen::Front && slide.seen() > 0.0)
-}
-
-/// Moves from one part to the other.
+/// Moves from one part to the next.
 fn advance(
     time: Res<Time>,
     still: Res<Still>,
@@ -169,14 +168,14 @@ fn advance(
     mut stage: ResMut<Stage>,
     mut motion: ResMut<Motion>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     motion.room = Room(window.size() / scale.0 - 2.0 * INSET);
     motion.unit = unit(&window, &scale);
     motion.age += dt;
 
     let open = Screen::of(&app) == Screen::Page;
     if open && !motion.open {
-        // Going back in while the page still leaves carries on from there.
+        // Opening it again while it still leaves continues from there.
         let gone = screens.iter().any(|(screen, slide)| *screen == Screen::Page && slide.seen() < 0.02);
         if gone {
             motion.down = Spring::rest(0.0);
@@ -196,7 +195,7 @@ fn advance(
 
     let lower = open && app.strip != Strip::Buttons;
     let options = app.options.is_some();
-    // Another screen takes the page away as it is.
+    // Another screen hides the page as it is.
     if open || options || app.tab == crate::state::Tab::Library {
         motion.down.follow((lower || options) as u8 as f32, still.feel(Feel::SOFT), dt);
     } else if screens.iter().any(|(screen, slide)| *screen == Screen::Front && slide.seen() < 0.02) {
@@ -212,13 +211,13 @@ fn advance(
     }
 }
 
-/// The plate goes with what it lies under, and travels when the focus changes.
+/// The plate moves with the element in focus, and glides when the focus changes.
 #[derive(Default)]
 struct Travel {
     last: Option<Focus>,
-    /// Way left: two corners and the radius.
+    /// Remaining distance: two corners and the radius.
     left: [Spring; 5],
-    /// How far it is gone, once the page closes.
+    /// How far it has faded out, once the page closes.
     gone: Spring,
 }
 
@@ -234,23 +233,23 @@ fn travel_plate(
     let Some(focus) = motion.focus else {
         travel.last = None;
         fade.set_if_neq(Fade(0.0));
-        // Without a size there is no place for dark copies to show in.
+        // Without a size the dark copies are not visible anywhere.
         size(&mut node, Vec2::ZERO, 0.0);
         return;
     };
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     if motion.open {
         travel.gone = Spring::rest(0.0);
     } else if focus.item.0 == Strip::Screenshots {
-        // The picture has a frame of its own now.
+        // The picture has its own frame now.
         travel.gone = Spring::rest(1.0);
     } else {
-        // Before the card on it turns see-through, or an empty frame would be left.
+        // Before the card on it gets transparent, or an empty frame would remain.
         travel.gone.follow(1.0, Feel::from(60.0), dt);
     }
     let edges =
         |focus: Focus| [focus.place.min.x, focus.place.min.y, focus.place.max.x, focus.place.max.y, focus.radius];
-    // The way to go is what separates the old thing from the new one, both where they are now.
+    // The distance is the difference between the old element and the new one, both at their current places.
     match travel.last {
         Some(last) if last.item != focus.item => {
             for ((left, old), new) in travel.left.iter_mut().zip(edges(last)).zip(edges(focus)) {
@@ -279,16 +278,35 @@ fn travel_plate(
     let area = if there > 0.05 { Vec2::new(right - left, bottom - top).max(Vec2::ZERO) } else { Vec2::ZERO };
     size(&mut node, area, radius);
     pose.set_if_neq(Pose { at: Vec2::new(left, top), press: focus.press, ..*pose });
-    // Under the first screenshot nobody sees it, so it is there before it is needed.
+    // Hidden behind the first screenshot, so it is there before it is needed.
     fade.set_if_neq(Fade((motion.down() * 5.0).min(1.0) * there));
 }
 
-/// Changes the size of a node that lies on nothing else, and only when it has to.
+/// Changes the size of a node without a position of its own, and only when necessary.
 fn size(node: &mut Mut<Node>, size: Vec2, radius: f32) {
-    // Two edges that move together differ by a hair in every frame, and each new size costs a new layout.
+    // Two edges that move together differ slightly in every frame, and each new size needs a new layout.
     let even = |value: f32| px((value * 32.0).round() / 32.0);
     let wanted = (even(size.x), even(size.y), BorderRadius::all(even(radius)));
     if (node.width, node.height, node.border_radius) != wanted {
         (node.width, node.height, node.border_radius) = wanted;
     }
+}
+
+/// A large text, and its label below it.
+fn fact(column: &mut ChildSpawnerCommands, word: &str, about: &'static str, wide: f32, colors: [Color; 2]) {
+    let (word, size) = fit(word, wide, &[62.0, 50.0, 42.0, 36.0, 32.0].map(|size| (size, 1)));
+    let big = text(word, size, 800, Color::NONE);
+    column.spawn((big, TextLayout::no_wrap(), LineHeight::RelativeToFont(1.0), Paint(colors[0])));
+    column.spawn(label(about, 23.0, 600, colors[1]));
+}
+
+/// The page on a wide screen, without a window.
+#[cfg(test)]
+fn staged(state: App) -> bevy::app::App {
+    let mut app = super::testing::stage(state, Screen::Page);
+    let room = Room(Vec2::new(2544.0, 1044.0));
+    app.init_resource::<yours::Icons>()
+        .insert_resource(Motion { open: true, unit: 1.0, room, game: "steam:7".into(), ..default() })
+        .add_systems(Startup, setup);
+    app
 }

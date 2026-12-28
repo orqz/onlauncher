@@ -1,4 +1,4 @@
-//! Draws less often while nothing moves. Input of any kind, and anything that changes, brings the full rate back.
+//! Draws less often while nothing moves. Any input or change brings the full rate back.
 use crate::{aside, backdrop::Boot, motion::Still, state::App};
 use bevy::{
     input::{
@@ -17,25 +17,30 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Longer than any part of an animation waits for its turn.
+/// Longer than any part of an animation waits before it starts.
 const LINGER: f32 = 0.6;
-/// The art drifts by less than three pixels a second, so nobody can tell this from the full rate.
+/// The art drifts by less than three pixels a second, so this looks the same as the full rate.
 const DRIFTING: Duration = Duration::from_nanos(1_000_000_000 / 30);
-/// With reduced motion the art stands still. Answers from threads are still looked for this often.
+/// With reduced motion the art stands still. Results from threads are still checked this often.
 const STILL: Duration = Duration::from_millis(100);
 
-/// Moves for as long as it is there, and so softly that the slower rate is enough for it.
+/// More input is likely soon after the last. This rate keeps the graphics card just above its lowest clock, where the
+/// first movement would stutter.
+const READY: Duration = Duration::from_nanos(1_000_000_000 / 120);
+const SOON: Duration = Duration::from_secs(45);
+
+/// For slow animations that go on as long as they are visible. The slower rate is enough for them.
 #[derive(Component)]
 pub struct Calm;
 
-/// Batteries last for hours, so there is no hurry.
+/// Batteries last for hours, so they are checked rarely.
 const BATTERIES: Duration = Duration::from_secs(30);
 
-/// A controller, for those who want to know how it is doing.
+/// A connected controller.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pad {
     pub brand: Brand,
-    /// None for one with a cable, and when nobody knows.
+    /// None with a cable, or when it is unknown.
     pub charge: Option<Charge>,
 }
 
@@ -45,6 +50,8 @@ struct Pads {
     events: AtomicU64,
     /// The next event has to wake the app.
     asleep: AtomicBool,
+    /// The PC runs on battery.
+    unplugged: AtomicBool,
 }
 
 #[derive(Resource)]
@@ -59,22 +66,22 @@ pub struct Rest {
 }
 
 impl Rest {
-    /// Something moved in this frame.
-    pub fn stir(&mut self) {
+    /// Called when something moved in this frame.
+    pub fn keep_active(&mut self) {
         self.stirred = Instant::now();
     }
 
-    /// The frame before this one was followed by a rest.
+    /// Whether the last frame was followed by a rest.
     pub fn is_quiet(&self) -> bool {
         self.quiet
     }
 
-    /// Input ended the rest right now.
+    /// Whether input ended the rest just now.
     pub fn is_woken(&self) -> bool {
         self.woken
     }
 
-    /// How long nobody has done anything.
+    /// Time since the last input.
     pub fn untouched(&self) -> Duration {
         self.touched.elapsed()
     }
@@ -105,14 +112,8 @@ pub fn plugin(app: &mut bevy::app::App) {
     .add_systems(Last, rest.run_if(aside::is_here));
 }
 
-/// Bevy asks for controller events once in a frame, which would be late during a rest.
+/// Bevy reads controller events once per frame, which would be late during a rest.
 fn listen(pads: Arc<Pads>, waker: bevy::winit::EventLoopProxy<WinitUserEvent>) {
-    if onlauncher_core::desk::is_scripted() {
-        if let Ok(mut all) = pads.all.lock() {
-            *all = vec![Pad { brand: Brand::default(), charge: Some(Charge { percent: 80, charging: false }) }];
-        }
-        return;
-    }
     std::thread::spawn(move || {
         let Ok(mut gilrs) = gilrs::GilrsBuilder::new().with_force_feedback(false).build() else { return };
         let mut looked: Option<Instant> = None;
@@ -123,6 +124,8 @@ fn listen(pads: Arc<Pads>, waker: bevy::winit::EventLoopProxy<WinitUserEvent>) {
             });
             if came || looked.is_none_or(|then| then.elapsed() >= BATTERIES) {
                 looked = Some(Instant::now());
+                let battery = onlauncher_core::desk::desk().battery();
+                pads.unplugged.store(battery.is_some_and(|battery| !battery.charging), SeqCst);
                 let all = gilrs.gamepads().map(|(_, pad)| Pad {
                     brand: Brand::of(pad.vendor_id(), pad.name()),
                     charge: charge(pad.power_info()),
@@ -133,11 +136,11 @@ fn listen(pads: Arc<Pads>, waker: bevy::winit::EventLoopProxy<WinitUserEvent>) {
                 }
             }
             let Some(event) = event else {
-                // Nothing worth telling. It must not spin when reading fails for good.
+                // Not relevant. It must not use a full core when reading keeps failing.
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
             };
-            // Sticks at rest are never quite still.
+            // Sticks at rest are never completely still.
             if matches!(event.event, gilrs::EventType::AxisChanged(_, tilt, _) if tilt.abs() < 0.3) {
                 continue;
             }
@@ -171,7 +174,7 @@ fn wake(
     rest.woken = rest.quiet && input;
     if input {
         rest.touched = Instant::now();
-        rest.stir();
+        rest.keep_active();
     }
 }
 
@@ -207,13 +210,13 @@ fn rest(
             pad.get_pressed().next().is_some() || pad.left_stick().length() > 0.3 || pad.right_stick().length() > 0.3
         });
     if news || held || app.launching || !boot.ready() || !changed.is_empty() {
-        rest.stir();
+        rest.keep_active();
     }
     rest.quiet = rest.stirred.elapsed().as_secs_f32() > LINGER;
     // The controller belongs to the game while one is in front.
     let focused = windows.iter().any(|window| window.focused);
     rest.pads.asleep.store(rest.quiet && focused, SeqCst);
-    // Something may have come in since the start of the frame, when nobody was to be woken yet.
+    // An event may have arrived since the start of the frame, when it could not wake the app yet.
     if rest.quiet && rest.pads.events.load(SeqCst) != rest.seen {
         rest.quiet = false;
     }
@@ -223,9 +226,11 @@ fn rest(
         frames if comfort.light => frames.min(60),
         frames => frames,
     };
+    let ready = rest.untouched() < SOON && !(1..=120).contains(&most) && !rest.pads.unplugged.load(SeqCst);
     let pace = match rest.quiet {
         false if most > 0 => UpdateMode::reactive_low_power(Duration::from_secs_f64(1.0 / most as f64)),
         false => UpdateMode::Continuous,
+        true if ready => UpdateMode::reactive_low_power(READY),
         true => UpdateMode::reactive_low_power(if still.0 { STILL } else { DRIFTING }),
     };
     if settings.focused_mode != pace {

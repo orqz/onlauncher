@@ -1,4 +1,4 @@
-//! The panel with the filters, left of the games they let through.
+//! The filter panel, left of its results.
 use super::Layout;
 use crate::{
     backdrop::INSET,
@@ -12,12 +12,13 @@ use crate::{
     theme,
     views::{
         Screen, differs,
-        rows::{End, Kit, Row, Rows},
+        kit::Kit,
+        rows::{End, Row, Rows},
     },
 };
 use bevy::prelude::*;
 
-/// From the left edge of the games' usual place.
+/// From the left edge of the usual place of the games.
 pub const WIDTH: f32 = 640.0;
 pub const GAP: f32 = 36.0;
 const TOP: f32 = 158.0;
@@ -51,14 +52,14 @@ pub fn update(
     let memory = &mut *memory;
     let away = Vec2::new(-70.0, 0.0);
     let Some(sift) = app.grid.sift.as_ref().filter(|_| app.tab == Tab::Search) else {
-        if let Some(mut flow) = memory.parts.take().and_then(|parts| kit.flows.get_mut(parts.root).ok()) {
-            flow.leave(0, away);
+        if let Some(parts) = memory.parts.take() {
+            kit.leave(parts.root, 0, away);
         }
         *memory = default();
         return;
     };
     if memory.parts.as_ref().is_some_and(|parts| parts.lines != sift.lines.len()) {
-        // Another panel, which was opened in the same moment.
+        // Another panel that was opened at the same moment.
         if let Some(parts) = memory.parts.take() {
             kit.commands.entity(parts.root).despawn();
         }
@@ -95,6 +96,7 @@ pub fn update(
         Some(list) => {
             let rows = app.sift_list().into_iter().enumerate().map(|(index, (words, more, chosen))| Row {
                 icon: None,
+                picture: None,
                 words,
                 note: String::new(),
                 more,
@@ -127,6 +129,7 @@ pub fn update(
                 };
                 Row {
                     icon: None,
+                    picture: None,
                     words: line.title().into(),
                     note,
                     more,

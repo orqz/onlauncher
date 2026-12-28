@@ -4,8 +4,7 @@
 //! documentation; the currencies are at <https://partner.steamgames.com/doc/store/pricing/currencies>.
 use super::*;
 
-/// Two-letter code of the country to show prices for: the one in the settings,
-/// else the system's. The network is never asked.
+/// Two-letter code of the country to show prices for: the one in the settings, or else the system's. Sends no request.
 pub fn price_country(config: &Config) -> String {
     let chosen = config.country.as_deref().and_then(country_code);
     chosen.or_else(system_country).unwrap_or_else(|| "US".into())
@@ -89,8 +88,8 @@ fn system_country() -> Option<String> {
         .or_else(|| read(r"Control Panel\International", "LocaleName").and_then(|l| locale_country(&l)))
 }
 
-/// The time zone comes first: many people outside the United States run their
-/// system in American English, but a clock is set to where one lives.
+/// The time zone comes first: many people outside the United States use American English, but set the clock to where
+/// they live.
 #[cfg(not(windows))]
 fn system_country() -> Option<String> {
     let table = fs::read_to_string("/usr/share/zoneinfo/zone.tab").unwrap_or_default();
@@ -103,7 +102,7 @@ fn system_country() -> Option<String> {
     let mut zones = zones.into_iter().flatten();
     zones.find_map(|zone| zone_country(&zone, &table)).or_else(|| {
         let set = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
-        // The first one set is the one in force.
+        // The first one that is set wins.
         let locale = ["LC_ALL", "LC_MONETARY", "LANG"].into_iter().find_map(set)?;
         locale_country(&locale)
     })

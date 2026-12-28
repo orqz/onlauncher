@@ -11,7 +11,7 @@ const MOST: u64 = 2 << 20;
 pub fn run(program: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
     let mut child = Command::new(program)
         .args(arguments)
-        // Some programs translate even what other programs read.
+        // Some programs translate even output that other programs read.
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -40,7 +40,7 @@ pub fn run(program: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
     if done { Ok(answer) } else { Err(format!("{program} did not do it")) }
 }
 
-/// Keeps Windows from opening a black window for the program.
+/// Keeps Windows from opening a console window.
 pub fn without_window(command: &mut Command) {
     #[cfg(windows)]
     {

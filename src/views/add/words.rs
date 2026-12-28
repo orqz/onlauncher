@@ -1,4 +1,4 @@
-//! What this screen says about folders and files. No drawing here.
+//! The texts about folders and files on this screen.
 use crate::{
     parts::Icon,
     state::{App, Choice, Known, Question, Row, home},
@@ -10,7 +10,7 @@ use onlauncher_core::{
 };
 use std::path::Path;
 
-/// A name for people, not the path.
+/// A readable name instead of the path.
 pub fn label(path: &Path) -> String {
     if path == home() {
         return "Home".into();
@@ -22,7 +22,7 @@ pub fn label(path: &Path) -> String {
     }
 }
 
-/// Names of folders are never translated, but ours for the two special ones are.
+/// Names of folders are never translated, except for the two special ones.
 fn shown(label: String) -> String {
     if matches!(&*label, "Home" | "This computer") { label } else { words::name(&label) }
 }
@@ -71,7 +71,7 @@ fn shorten(name: &str, most: usize) -> String {
 pub struct Item {
     pub icon: Icon,
     pub name: String,
-    /// Only when there is something to say.
+    /// Only when there is something to report.
     pub tag: Option<String>,
 }
 
@@ -116,14 +116,10 @@ pub fn item(app: &App, index: usize) -> Option<Item> {
 }
 
 fn games(look: &Peek) -> String {
-    match (look.games, look.more) {
-        (1, false) => "1 game".into(),
-        (games, false) => format!("{games} games"),
-        (games, true) => format!("{games}+ games"),
-    }
+    if look.more { format!("{}+ games", look.games) } else { crate::words::games(look.games) }
 }
 
-/// Something known about the selection: a word or number, and what it says.
+/// A fact about the selection: a value and its label.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Fact {
     Count(u32, &'static str),
@@ -131,10 +127,10 @@ pub enum Fact {
     Sentence(String),
 }
 
-/// What the left side says.
+/// The content of the left side.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Page {
-    /// Tells pages apart, so that the words only move when they are about something else.
+    /// Different for every page, so that the text only moves when the page changes.
     pub about: String,
     pub within: String,
     pub title: String,
@@ -205,7 +201,7 @@ fn facts(look: &Peek, folder: bool) -> Vec<Fact> {
     facts
 }
 
-/// The main button can't do anything for what is selected.
+/// Whether the main button has no action for the selection.
 pub fn useless(app: &App) -> bool {
     let refused = |look: &Peek| matches!(look.kind, Kind::Refused(_));
     let look = app.subject().and_then(|path| app.browse.look(path));
@@ -265,6 +261,7 @@ mod tests {
     fn a_folder_says_what_is_in_it() {
         let look = |games, more, consoles: &[&str], needs: Option<(&str, bool)>| Peek {
             kind: Kind::Folder,
+            program: None,
             games,
             more,
             covers: vec![],

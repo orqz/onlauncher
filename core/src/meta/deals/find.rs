@@ -1,25 +1,22 @@
-//! Finding a game to buy, and everything there is to know about its price.
+//! Finding a game to buy, and its prices.
 use super::*;
 use crate::files::hash;
 
-/// Games a search looks at.
+/// Results per search.
 const RESULTS: usize = 20;
 /// Pictures are only fetched for the first ones.
 const PICTURES: usize = 12;
 
-/// A game that a search found.
 #[derive(Clone, Debug, Default)]
 pub struct Found {
     pub title: String,
     pub steam_appid: Option<u32>,
-    /// What it costs here.
     pub local: Option<Deal>,
-    /// What it costs in the United States, cheapest first, for someone elsewhere.
+    /// Prices in the United States, cheapest first, for users elsewhere.
     pub abroad: Vec<Deal>,
     pub coming: bool,
     pub free: bool,
     pub image: Option<PathBuf>,
-    /// What Steam says about it.
     pub facts: Option<StoreFacts>,
 }
 
@@ -38,11 +35,10 @@ pub fn search(term: &str, country: &str) -> Result<Vec<Found>, String> {
     if let (Ok(currency), Ok(rates)) = (steam::currency(country), rates()) {
         found.iter_mut().for_each(|found| rates::fill(&mut found.abroad, &currency, &rates));
     }
-    let art = |found: &Found| {
-        let header = found.steam_appid.map(|id| format!("{STEAM_ART}/{id}/header.jpg"));
-        header.into_iter().collect::<Vec<_>>()
-    };
-    let wanted: Vec<Vec<String>> = found.iter().take(PICTURES).map(art).collect();
+    let shown = || found.iter().take(PICTURES).map(|found| found.steam_appid);
+    let mut known = sharp::addresses(&shown().flatten().collect::<Vec<_>>());
+    let wanted: Vec<Vec<String>> =
+        shown().map(|id| id.and_then(|id| known.remove(&id)).unwrap_or_default().header).collect();
     for (found, image) in found.iter_mut().zip(download_all(&wanted)) {
         found.image = image;
     }
@@ -76,10 +72,10 @@ fn search_stores(term: &str) -> Result<Vec<Deal>, String> {
     Ok(list(&raw).iter().filter_map(deal).map(|deal| Deal { seen, ..deal }).collect())
 }
 
-/// Words that only stand in the names of things that are no games.
+/// Words that only appear in the names of things that are no games.
 const EXTRAS: [&str; 6] = ["soundtrack", "ost", "artbook", "dlc", "season pass", "art book"];
 
-/// Whether this is something for a game, or music, and not a game. By its name where Steam says nothing.
+/// Whether this is an add-on or music, and not a game. Judged by its name when Steam says nothing.
 pub(super) fn is_extra(title: &str, facts: Option<&StoreFacts>) -> bool {
     if let Some(facts) = facts {
         return facts.kind != Kind::Game;
@@ -90,8 +86,8 @@ pub(super) fn is_extra(title: &str, facts: Option<&StoreFacts>) -> bool {
     EXTRAS.iter().any(|extra| words.contains(&format!(" {extra} ")))
 }
 
-/// One entry per game: those with the title that was typed, then those that start with it, then
-/// the rest as the stores order them. Music and extras stand behind the games, unless they were asked for.
+/// One entry per game: those with the title that was typed, then those that start with it, then the rest as the stores
+/// order them. Music and extras come after the games, unless they were asked for.
 fn join(term: &str, local: Vec<Item>, mut abroad: Vec<Deal>, home: bool) -> Vec<Found> {
     abroad.sort_by(|a, b| a.price.total_cmp(&b.price));
     let mut found: Vec<Found> = local
@@ -106,7 +102,7 @@ fn join(term: &str, local: Vec<Item>, mut abroad: Vec<Deal>, home: bool) -> Vec<
             ..Found::default()
         })
         .collect();
-    // A remake has the title of the old game, and one that is not out has no price in any store.
+    // A remake has the title of the old game, and has no price in any store before it is out.
     let out = found.iter().enumerate().filter(|(_, found)| !found.coming);
     let mut places: HashMap<String, usize> = out.map(|(at, found)| (match_key(&found.title), at)).collect();
     for mut deal in abroad {
@@ -121,8 +117,7 @@ fn join(term: &str, local: Vec<Item>, mut abroad: Vec<Deal>, home: bool) -> Vec<
         });
         deal.us_only = !home;
         if let Some(local) = found[at].local.as_mut().filter(|_| deal.store == "Steam") {
-            // The same store, so its price here is the one that counts. The link is CheapShark's,
-            // as it asks for.
+            // The same store, so its local price counts. The link stays CheapShark's, as it asks for.
             local.url = deal.url;
         } else {
             found[at].abroad.push(deal);
@@ -145,28 +140,25 @@ fn join(term: &str, local: Vec<Item>, mut abroad: Vec<Deal>, home: bool) -> Vec<
     found
 }
 
-// ---- One game ----
-
-/// All there is to know about the price of a game.
+/// The prices of a game, and what they are worth.
 #[derive(Clone, Debug, Default)]
 pub struct Prices {
-    /// Official offers: those that can be paid here, cheapest first, then those with `us_only`. The
-    /// latter are what people pay in the United States, and have to say so.
+    /// Official offers: those that can be paid here, cheapest first, then those with `us_only`. The latter are prices
+    /// in the United States and have to be marked.
     pub offers: Vec<Deal>,
     /// What GG.deals knows. None without the user's own key for it.
     pub key_sites: Option<KeySites>,
-    /// Official shops to look in by hand, because nobody gives their prices.
+    /// Official shops without prices, to look in by hand.
     pub links: Vec<Link>,
     /// The best sources first.
     pub lowest: Vec<Lowest>,
     /// How the local price compares to the lowest one.
     pub mark: Option<Mark>,
-    /// None when too little is known.
     pub advice: Option<Advice>,
     pub history: History,
     /// Editions and bundles, as Steam sells them.
     pub choices: Vec<Choice>,
-    /// Bundles of other shops that the game is in.
+    /// Bundles in other shops.
     pub bundles: Vec<Bundle>,
     /// Has to be shown when an offer says "about".
     pub rates_note: Option<String>,
@@ -181,7 +173,6 @@ impl Prices {
     }
 }
 
-/// Everything about the price of one game. Blocking.
 pub fn prices_of(title: &str, appid: Option<u32>, config: &Config) -> Result<Prices, String> {
     let country = price_country(config);
     let mut problem = None;
@@ -223,7 +214,7 @@ pub fn offers(game: &Game, config: &Config) -> Result<Vec<Deal>, String> {
     prices_of(game.original_title(), sure_appid(game).ok(), &config).map(|prices| prices.offers)
 }
 
-/// Where to look by hand when no prices can be had. Asks nobody.
+/// Where to look by hand when there are no prices. Sends no request.
 pub fn places(title: &str) -> Prices {
     Prices { links: keys::official_searches(title), ..Prices::default() }
 }
@@ -297,15 +288,13 @@ fn put_together(
     prices
 }
 
-// ---- Deals of the day ----
-
 /// The lists that make up the deals: what CheapShark rates highest, what players rate highest, and
 /// good games for little money.
 const LISTS: [&str; 3] =
     ["sortBy=DealRating", "sortBy=Reviews&minimumReviewCount=500", "sortBy=DealRating&upperPrice=5&steamRating=80"];
 
-/// Everything on sale worth a look, with local prices and facts, in no particular order, and one
-/// sentence if a part is missing. Call it when the user opens the deals, never by itself. Blocking.
+/// Everything on sale that is worth a look, with local prices and facts, in no particular order, and one sentence if a
+/// part is missing. Call it only when the user opens the deals. Blocking.
 pub fn feed(country: &str) -> Result<(Vec<Deal>, Option<String>), String> {
     let mut problem = None;
     let mut ids = Vec::new();
@@ -355,10 +344,15 @@ pub fn feed(country: &str) -> Result<(Vec<Deal>, Option<String>), String> {
     }
 }
 
-/// Wide pictures of games on Steam, to be asked for a few at a time. Not every game has one. Blocking.
+/// Wide pictures of games on Steam. Not every game has one. Blocking, so ask for a few at a time.
 pub fn pictures(appids: &[u32]) -> Vec<(u32, Option<PathBuf>)> {
-    let wanted: Vec<Vec<String>> = appids.iter().map(|id| vec![format!("{STEAM_ART}/{id}/header.jpg")]).collect();
-    appids.iter().copied().zip(download_all(&wanted)).collect()
+    let mut known = sharp::addresses(appids);
+    let wanted: Vec<Vec<String>> = appids.iter().map(|id| known.remove(id).unwrap_or_default().header).collect();
+    let dir = cache_dir().join("store");
+    let found = download_to(&dir, &wanted);
+    // Someone who looks through the whole store sees thousands of them.
+    prune(&dir, 200 << 20);
+    appids.iter().copied().zip(found).collect()
 }
 
 #[cfg(test)]
@@ -394,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn a_remake_does_not_take_the_prices_of_the_old_game() {
+    fn a_remake_does_not_get_the_prices_of_the_old_game() {
         let remake = Item { coming: true, ..item(9, "Hades", None) };
         let abroad = vec![dollars("Hades", "GOG", 7.0, None), dollars("Hades", "Fanatical", 5.0, Some(1))];
         let found = join("hades", vec![remake, item(1, "Hades™", Some(price(612, 2450)))], abroad, false);
@@ -428,18 +422,18 @@ mod tests {
         };
         assert_eq!(offers(&prices), [("Steam".into(), false), ("GOG".into(), true)]);
         assert_eq!(prices.advice.as_ref().unwrap().reason, "It was never cheaper in US stores.");
-        // The American lowest says nothing about the price here.
+        // The lowest price in the United States says nothing about the price here.
         assert_eq!(prices.mark, None);
         assert_eq!(prices.lowest[0].words(), "Lowest ever in US stores $2.00, says CheapShark");
 
-        // However low it looks, it stays below what can be paid here.
+        // Always below what can be paid here, however low it looks.
         let rates: Rates = serde_json::from_value(json!({"day": "2026-12-24", "per_euro": {"USD": 1.0}})).unwrap();
         let prices = put_together(game(900_001), None, compared(), false, Some(("EUR".into(), rates)));
         assert_eq!(prices.offers[1].about, Some(eur(200)));
         assert_eq!(prices.best().unwrap().store, "Steam");
         assert!(prices.rates_note.is_some());
 
-        // Steam does not sell it here, so its American price is no use.
+        // Steam does not sell it here, so its American price is of no use.
         let prices = put_together(Some(item(900_002, "Hades", None)), None, Some((abroad(), None)), false, None);
         assert_eq!(offers(&prices), [("GOG".into(), true)]);
         assert!(prices.advice.is_none() && prices.best().is_none());
@@ -460,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_search_asks_nobody() {
+    fn an_empty_search_sends_no_request() {
         assert!(search("  ™ ", "PT").unwrap().is_empty());
         assert!(parse_lowest(&json!({}), true).is_none());
     }

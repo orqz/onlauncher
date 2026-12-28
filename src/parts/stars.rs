@@ -1,11 +1,11 @@
 //! Five stars that fill in halves, for showing a rating and for giving one.
 //!
 //! `stars` only shows them. `stars_to_pick` also takes the mouse: the half below the pointer lights up, and a click
-//! becomes the action it is told to become. Controller and keyboard change the number with `step` and `Stars::set`.
+//! triggers the given action. Controller and keyboard change the number with `step` and `Stars::set`.
 use super::{Animate, Icon, Pose, at, filling, icon};
 use crate::{
     input::Click,
-    motion::{Feel, Spring, Still},
+    motion::{Feel, Spring, Still, passed},
     state::Action,
 };
 use bevy::{
@@ -24,27 +24,26 @@ pub fn plugin(app: &mut bevy::app::App) {
 }
 
 const COUNT: usize = 5;
-/// Five whole stars.
 pub const MOST: u8 = 2 * COUNT as u8;
-/// From one star to the next, compared to the size of one.
+/// Distance between two stars, relative to the size of one.
 const PITCH: f32 = 1.12;
-/// The icon has some space around its ink. These make a star as large as asked, with its ink at the left edge.
+/// The icon has some space around its shape. These values make a star as large as requested, with its shape at the left
+/// edge.
 const ICON: f32 = 1.05;
 const SPACE: f32 = 0.105;
-/// How strong the part is that is not filled, for light and for dark stars. Colours are mixed as light, so little
-/// white is a lot, and dark needs more to be seen on white.
+/// Opacity of the empty part, for light and for dark stars. Colours are mixed in linear light, so white needs little,
+/// while dark on white needs more.
 const EMPTY: [f32; 2] = [0.1, 0.45];
 const BOUNCE: f32 = 0.16;
 
-/// The row of stars. Change it with `set`.
 #[derive(Component)]
 pub struct Stars {
     halves: u8,
-    /// The half below the pointer, which is shown in place of the real number.
+    /// The half below the pointer, which is shown instead of the real number.
     aim: Option<u8>,
-    /// How many halves are filled at the moment.
+    /// The number of filled halves at the moment.
     level: Spring,
-    /// How much each star is larger, and the seconds in which it still grows.
+    /// The added size of each star, and the seconds in which it still grows.
     bounce: [(Spring, f32); COUNT],
     /// Width of one icon.
     side: f32,
@@ -68,7 +67,7 @@ impl Stars {
     pub fn set(&mut self, halves: u8) {
         let halves = halves.min(MOST);
         if self.halves != halves {
-            // A pointer that was left lying there must not hide what the controller does.
+            // A resting pointer must not hide what the controller changes.
             self.aim = None;
             self.halves = halves;
             self.bump();
@@ -97,12 +96,11 @@ pub fn step(halves: u8, more: bool) -> u8 {
     if more { (halves + 1).min(MOST) } else { halves.saturating_sub(1) }
 }
 
-/// Width of the row, from ink to ink.
+/// Width of the visible row.
 pub fn width(size: f32) -> f32 {
     size * ((COUNT - 1) as f32 * PITCH + ICON - 2.0 * SPACE)
 }
 
-/// Holds one star, and grows with it.
 #[derive(Component)]
 struct Star(usize);
 
@@ -110,7 +108,7 @@ struct Star(usize);
 #[derive(Component)]
 struct Window;
 
-/// The place to click for so many halves.
+/// The area to click for this many halves.
 #[derive(Component)]
 struct Half(u8);
 
@@ -141,12 +139,12 @@ pub fn stars(halves: u8, size: f32, color: Color) -> impl Bundle {
     (Stars::new(halves, size), row, Pickable::IGNORE, children![star(0), star(1), star(2), star(3), star(4)])
 }
 
-/// Adds the places to click to the row of stars `row`, which has to be `size` large as well.
+/// Adds the areas to click to the row of stars `row`, which must have the same `size`.
 pub fn stars_to_pick(commands: &mut Commands, row: Entity, size: f32, action: fn(u8) -> Action) {
     let wide = size * PITCH / 2.0;
     for half in 1..=MOST {
         let left = f32::from(half - 1) * wide - size * SPACE;
-        // A little higher than the stars, which are easy to miss otherwise.
+        // A little taller than the stars, which are easy to miss otherwise.
         let place = at(left, -size * 0.15, wide, size * 1.3);
         commands.spawn((Half(half), place, Click(action(half)), ChildOf(row)));
     }
@@ -174,14 +172,14 @@ fn fill(
     windows: Query<&Children, With<Window>>,
     mut poses: Query<&mut Pose>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     for (mut row, holding) in &mut rows {
         if row.resting {
             continue;
         }
         let row = row.bypass_change_detection();
         let goal = f32::from(row.shown());
-        // One spring for all of them, so they fill one after another from the left.
+        // One spring for all of them, so they fill one after another.
         row.level.follow(goal, still.feel(Feel::QUICK), dt);
         let mut resting = row.level.at == goal;
         for (spring, grows) in &mut row.bounce {
@@ -196,7 +194,7 @@ fn fill(
             let Ok((&Star(index), inside)) = holders.get(star) else { continue };
             let scale = Vec2::splat(1.0 + BOUNCE * row.bounce[index].0.at);
             change(&mut poses, star, |pose| pose.scale = scale);
-            // The window moves aside while the star in it stays, so that this needs no layout.
+            // The window moves aside while the star in it stays, so this needs no layout.
             let aside = Vec2::new((1.0 - row.part(index)) * row.side, 0.0);
             for window in inside.iter() {
                 let Ok(ink) = windows.get(window) else { continue };
@@ -234,7 +232,7 @@ mod tests {
         }
     }
 
-    /// How far each star is filled, from 0 to 1, as it is drawn.
+    /// How far each star is drawn as filled, from 0 to 1.
     fn filled(app: &mut App) -> Vec<f32> {
         let side = 100.0 * ICON;
         let mut windows = app.world_mut().query_filtered::<(&Pose, &ChildOf), With<Window>>();
@@ -272,12 +270,12 @@ mod tests {
     }
 
     #[test]
-    fn a_half_more_or_less_stays_in_range() {
+    fn changing_by_half_a_star_stays_in_range() {
         assert_eq!((step(0, false), step(0, true), step(9, true), step(MOST, true)), (0, 1, 10, 10));
     }
 
     #[test]
-    fn a_forgotten_pointer_hides_nothing() {
+    fn a_new_rating_replaces_the_one_pointed_at() {
         let mut stars = Stars::new(4, 100.0);
         stars.aim = Some(9);
         assert_eq!(stars.shown(), 9);

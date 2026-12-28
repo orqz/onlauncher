@@ -1,5 +1,3 @@
-//! The programs that are running right now.
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Process {
     pub pid: u32,
@@ -8,9 +6,9 @@ pub struct Process {
     pub group: u32,
     /// Only good for comparing. Tells programs apart that got the same number.
     pub started: u64,
-    /// The program, then its arguments. A program may write anything here.
+    /// The program, then its arguments. A program can write anything here.
     pub command: Vec<String>,
-    /// The file that really runs, if that can be known.
+    /// The file that really runs, if it is known.
     pub file: String,
 }
 
@@ -62,7 +60,7 @@ mod system {
 
     /// None for programs that have ended but were not collected yet.
     pub fn parse(pid: u32, stat: &str) -> Option<Process> {
-        // The name in brackets can hold anything, brackets and spaces included.
+        // The name in brackets can contain anything, even brackets and spaces.
         let (_, fields) = stat.rsplit_once(')')?;
         let fields: Vec<_> = fields.split_whitespace().collect();
         let number = |at: usize| fields.get(at)?.parse::<u64>().ok();

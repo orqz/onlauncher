@@ -24,7 +24,7 @@ const NO_LISTS: &[&str] = &["ps2"];
 #[derive(Clone, Copy)]
 pub enum Kind {
     Known(&'static Console),
-    /// A game for sure, but more than one console uses this type.
+    /// Certainly a game, but more than one console uses this type.
     Unknown,
     NotARom,
 }
@@ -128,7 +128,6 @@ fn collect(
     }
 }
 
-/// PlayStation 3 games are often a whole folder instead of one file.
 fn ps3_program(dir: &Path) -> Option<PathBuf> {
     ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN"].iter().map(|p| dir.join(p)).find(|p| p.is_file())
 }
@@ -166,7 +165,7 @@ pub fn identify(path: &Path, config: &Config) -> Kind {
     if let Some(console) = by_contents(contents) {
         return Kind::Known(console);
     }
-    // A playlist without any discs in it is just music.
+    // A playlist without any discs in it is music.
     let playlist = ext == "m3u"
         && !listed.iter().any(|p| DISCS.contains(&&*extension(p)) || consoles::by_extension(&extension(p)).is_some());
     if DISCS.contains(&&*ext) && !playlist {

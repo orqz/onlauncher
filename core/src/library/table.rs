@@ -6,7 +6,7 @@ use crate::model::*;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Writes all games as a table that any spreadsheet opens. Says nothing about folders or accounts.
+/// Writes all games as a table for spreadsheets. Leaves out folders and accounts.
 pub fn export(dir: &Path, games: &[Game], config: &Config) -> Result<PathBuf, String> {
     save(dir, "My games", "csv", table(games, config).as_bytes())
 }
@@ -46,14 +46,10 @@ fn quote(cell: &str) -> String {
     if cell.contains(['"', ',', ';', '\n', '\r']) { format!("\"{}\"", cell.replace('"', "\"\"")) } else { cell }
 }
 
-// ---- Ratings from elsewhere ----
-
 /// What a list with ratings would change.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ratings {
-    /// Id, title and rating of games in the library that have no rating yet.
     pub new: Vec<(String, String, Rating)>,
-    /// The same for games that are rated differently here.
     pub different: Vec<(String, String, Rating)>,
     /// Titles that are not in the library, or more than once.
     pub unknown: Vec<String>,
@@ -65,7 +61,7 @@ pub fn read_ratings(path: &Path, games: &[Game], config: &Config) -> Result<Rati
 }
 
 impl Ratings {
-    /// Takes over the new ratings, and the different ones if the user wants that. Returns how many.
+    /// Applies the new ratings, and the different ones with `replace`. Returns how many.
     pub fn apply(&self, replace: bool, config: &mut Config) -> usize {
         let different = self.different.iter().filter(|_| replace);
         self.new.iter().chain(different).map(|(id, _, rating)| config.rate(id, Some(*rating))).count()
@@ -94,7 +90,7 @@ fn ratings(text: &str, games: &[Game], config: &Config) -> Result<Ratings, Strin
 
     let mut known: HashMap<String, Vec<&Game>> = HashMap::new();
     for game in games {
-        // Known by both names once it is renamed.
+        // A renamed game is known by both names.
         for title in BTreeSet::from([match_key(&game.title), match_key(game.original_title())]) {
             known.entry(title).or_default().push(game);
         }
@@ -143,7 +139,7 @@ fn number(cell: &str) -> Option<(f32, Option<f32>)> {
     }
 }
 
-/// Splits a table at the sign its first line uses most. Lines without anything are left out.
+/// Splits a table at the sign its first line uses most. Leaves out empty lines.
 fn rows(text: &str) -> Vec<Vec<String>> {
     let text = text.trim_start_matches('\u{feff}');
     let first = text.lines().next().unwrap_or_default();

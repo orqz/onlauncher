@@ -44,7 +44,7 @@ fn dir() -> PathBuf {
 /// that can be shown to the user.
 pub fn set(game: &str, slot: Slot, picture: Option<&Path>, config: &mut Config) -> Result<(), String> {
     set_in(&dir(), game, slot, picture, config)?;
-    // Without knowing what they name, everything stays.
+    // When these can't be read, nothing is deleted.
     if let Some(texts) = super::backup::all_texts(&data_dir()) {
         tidy(&dir(), config, &texts);
     }
@@ -62,7 +62,7 @@ fn set_in(dir: &Path, game: &str, slot: Slot, picture: Option<&Path>, config: &m
     Ok(())
 }
 
-/// Removes the copies made here that no game uses and that none of these files names, as those can all come back.
+/// Removes copies made here that no game uses and that none of these files names. The files can all bring them back.
 fn tidy(dir: &Path, config: &Config, files: &[Vec<u8>]) {
     let used = |path: &Path| {
         let art = config.library.art.values();
@@ -77,7 +77,7 @@ fn tidy(dir: &Path, config: &Config, files: &[Vec<u8>]) {
     }
 }
 
-/// Whether this is a name that `copy` gives.
+/// Whether `copy` made this name.
 fn is_copy(name: &str) -> bool {
     let Some((hash, rest)) = name.split_once('-') else {
         return false;
@@ -96,7 +96,7 @@ fn copy(dir: &Path, picture: &Path) -> Result<PathBuf, String> {
         _ => "That picture could not be opened.",
     })?;
     let ending = image_extension(&bytes).ok_or("Only JPEG, PNG and WebP pictures can be used.")?;
-    // Named by what is in it, so a new picture never shows up as an old one that is still in memory.
+    // Named by its contents, so a new picture never shows an old one that is still in memory.
     let path = dir.join(format!("{:016x}-{}.{ending}", hash(&bytes), bytes.len()));
     write_atomic(&path, &bytes).map_err(|_| "The picture could not be saved.".to_owned())?;
     Ok(path)
@@ -173,7 +173,7 @@ mod tests {
         set("a", Slot::Cover, Some(&jpg), &mut config).unwrap();
         assert!(first.is_file(), "the backup still names it");
         fs::remove_file(&backup).unwrap();
-        // What a crash or damage can bring back counts as well.
+        // What the copies of the settings could bring back counts as well.
         let last = data_dir().join("config.json.bak");
         fs::write(&last, serde_json::to_vec(&first).unwrap()).unwrap();
         set("b", Slot::Logo, Some(&jpg), &mut config).unwrap();

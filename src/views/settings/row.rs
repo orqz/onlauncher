@@ -1,30 +1,23 @@
-//! The rows in the panel and what can be changed in them.
+//! The rows in the panel and their controls.
 //!
-//! Every row is there twice, light on dark and dark on white. What moves in it carries a `Moving`, and one set of
-//! springs drives both, so they never differ while the plate passes over them.
+//! Every row exists twice, light on dark and dark on white. Moving parts have a `Moving`, and one set of springs
+//! controls both copies, so they never differ while the plate passes over them.
 use super::place::{Layout, PAD, chip};
+use crate::views::control::{HALF, Inks, Part, arrow, button, buttons, inks, pickable, slider, switch, weight};
 use crate::{
     input::Click,
-    motion::{Feel, Spring, Still},
-    parts::{Fade, Line, Paint, Pose, at, label, pill},
+    motion::{Feel, Spring, Still, passed},
+    parts::{Fade, Line, Paint, Pose, at, centered, fit, label, pill, sized},
     settings::{CHIPS, CORNERS, Control, Item, Link, Spot, title},
     state::{Action, App},
     theme::{self, text},
-    views::home,
 };
 use bevy::{platform::collections::HashMap, prelude::*, text::LineHeight};
 
-/// Secondary words on white.
-pub const GREY: Color = Color::srgb(0.353, 0.353, 0.384);
 /// The colour for problems is too light to read on white.
 const BAD_ON_WHITE: Color = Color::srgb(0.700, 0.215, 0.150);
-/// What is not chosen, 17% white in the drawing. The interface mixes light and not numbers, so these differ from it.
-pub const HALF: Color = Color::srgba(1.0, 1.0, 1.0, 0.035);
-pub const HALF_ON_WHITE: Color = Color::srgba(0.047, 0.047, 0.059, 0.29);
-pub const SLIDE: f32 = 300.0;
-/// Width of a word between two arrows.
+/// Width of a text between two arrows.
 const LIST: f32 = 236.0;
-pub const HANDLE: f32 = 36.0;
 const SEGMENT: f32 = 124.0;
 
 #[derive(Component, Clone, Copy)]
@@ -36,11 +29,7 @@ pub struct Moving {
 
 #[derive(Clone, Copy)]
 enum What {
-    Track,
-    Knob,
-    Fill,
-    Handle,
-    Value,
+    Part(Part),
     /// The pill behind the chosen word.
     Segment,
     Word(usize),
@@ -52,11 +41,11 @@ enum What {
     Ring,
 }
 
-/// A slider that the mouse can hold.
+/// A slider that can be dragged with the mouse.
 #[derive(Component)]
 pub struct Slide(pub Item);
 
-/// The part of a control that decides which nodes it needs. Values are moved instead.
+/// The part of a control that decides which nodes it needs. Values only move them.
 pub fn shape(control: Control) -> Control {
     match control {
         Control::Switch(_) => Control::Switch(false),
@@ -68,7 +57,7 @@ pub fn shape(control: Control) -> Control {
     }
 }
 
-/// Words that may take several lines.
+/// Text that may take several lines.
 pub fn lines(words: &str, size: f32, color: Color) -> impl Bundle {
     lines_of(words, size, 500, color)
 }
@@ -85,8 +74,6 @@ pub fn fill(
     control: &Control,
     dark: bool,
 ) {
-    let ink = if dark { theme::DARK } else { theme::WHITE };
-    let weight = if dark { 700 } else { 600 };
     let numbers = matches!(control, Control::Numbers(_));
     let node = Node {
         padding: if numbers { UiRect::new(px(PAD), px(PAD), px(22), px(0)) } else { UiRect::horizontal(px(PAD)) },
@@ -99,13 +86,13 @@ pub fn fill(
     parent.spawn((node, Pickable::IGNORE)).with_children(|row| {
         let column = Node { flex_direction: FlexDirection::Column, row_gap: px(3), flex_shrink: 1.0, ..default() };
         row.spawn((column, Pickable::IGNORE)).with_children(|column| {
-            column.spawn(label(title(item), 27.0, weight, ink));
+            column.spawn(label(title(item), 27.0, weight(dark), inks(dark).ink));
             let (words, wrong) = words;
             if !words.is_empty() {
                 let color = match (wrong, dark) {
                     (true, true) => BAD_ON_WHITE,
                     (true, false) => theme::BAD,
-                    (false, true) => GREY,
+                    (false, true) => theme::QUIET_DARK,
                     (false, false) => theme::MUTED,
                 };
                 column.spawn(lines(words, 20.0, color));
@@ -121,30 +108,11 @@ pub fn fill(
 
 fn controls(end: &mut ChildSpawnerCommands, item: Item, control: &Control, dark: bool) {
     let moving = |what| Moving { item, dark, what };
-    let ink = if dark { theme::DARK } else { theme::WHITE };
-    let paper = if dark { theme::WHITE } else { theme::DARK };
-    let faint = if dark { HALF_ON_WHITE } else { HALF };
-    let quiet = if dark { GREY } else { theme::MUTED };
+    let Inks { ink, faint, quiet, .. } = inks(dark);
     let click = |at| Click(Action::Set(Spot::Part(item, at)));
     match control {
-        Control::Switch(_) => {
-            end.spawn((pill(sized(84.0, 48.0), faint), moving(What::Track), Pickable::IGNORE)).with_child((
-                pill(at(6.0, 6.0, HANDLE, HANDLE), quiet),
-                moving(What::Knob),
-                Pickable::IGNORE,
-            ));
-        }
-        Control::Slider(..) => {
-            // Taller than the line, so that it is easy to grab.
-            end.spawn((sized(SLIDE, 72.0), Slide(item), hidden_for(dark))).with_children(|slide| {
-                slide.spawn((pill(at(0.0, 30.0, SLIDE, 12.0), faint), Pickable::IGNORE));
-                slide.spawn((pill(at(0.0, 30.0, 12.0, 12.0), ink), moving(What::Fill), Pickable::IGNORE));
-                slide.spawn((pill(at(0.0, 18.0, HANDLE, HANDLE), ink), moving(What::Handle), Pickable::IGNORE));
-            });
-            let value = Node { width: px(66), justify_content: JustifyContent::FlexEnd, ..default() };
-            end.spawn((value, Pickable::IGNORE))
-                .with_child((label("", 27.0, if dark { 700 } else { 600 }, ink), moving(What::Value)));
-        }
+        Control::Switch(_) => switch(end, dark, |part| moving(What::Part(part))),
+        Control::Slider(..) => slider(end, dark, Slide(item), |part| moving(What::Part(part))),
         Control::Style(_) => {
             let back = if dark { theme::DARK.with_alpha(0.2) } else { HALF.with_alpha(0.025) };
             end.spawn((pill(sized(SEGMENT * 2.0 + 10.0, 56.0), back), Pickable::IGNORE)).with_children(|choice| {
@@ -152,7 +120,7 @@ fn controls(end: &mut ChildSpawnerCommands, item: Item, control: &Control, dark:
                 for (index, words) in ["One line", "Detailed"].into_iter().enumerate() {
                     let node = centered(at(5.0 + index as f32 * SEGMENT, 5.0, SEGMENT, 46.0));
                     choice
-                        .spawn((node, click(index), hidden_for(dark)))
+                        .spawn((node, click(index), pickable(dark)))
                         .with_child((label(words, 21.0, 600, ink), moving(What::Word(index))));
                 }
             });
@@ -170,7 +138,7 @@ fn controls(end: &mut ChildSpawnerCommands, item: Item, control: &Control, dark:
                     Paint(faint),
                     moving(What::Corner(index)),
                     click(index),
-                    hidden_for(dark),
+                    pickable(dark),
                 ))
                 .with_children(|button| {
                     let screen =
@@ -192,37 +160,18 @@ fn controls(end: &mut ChildSpawnerCommands, item: Item, control: &Control, dark:
             }
         }
         Control::List(name) => {
-            let arrow = |glyph, at| {
-                (centered(sized(48.0, 72.0)), click(at), hidden_for(dark), children![label(glyph, 34.0, 600, quiet)])
-            };
-            end.spawn(arrow("‹", 0));
-            let (name, size) = home::fit(name, LIST, &[(23.0, 1), (20.0, 2)]);
+            end.spawn(arrow("‹", dark, click(0)));
+            let (name, size) = fit(name, LIST, &[(23.0, 1), (20.0, 2)]);
             let words = (text(name, size, 600, Color::NONE), LineHeight::RelativeToFont(1.2), Paint(ink));
             let words = (words, TextLayout::justify(Justify::Center), Node { max_width: px(LIST), ..default() });
             end.spawn((centered(sized(LIST, 72.0)), Pickable::IGNORE)).with_child(words);
-            end.spawn(arrow("›", 1));
+            end.spawn(arrow("›", dark, click(1)));
         }
-        Control::Button(words) => {
-            let (fill, ink) = if dark { (ink, paper) } else { (HALF, ink) };
-            mini(end, words, fill, ink, None);
-        }
+        Control::Button(words) => button(end, words, dark),
         Control::Link(link) => {
             let words = match link {
-                Link::Missing => {
-                    let (fill, ink) = if dark { (ink, paper) } else { (HALF, ink) };
-                    mini(end, "Connect", fill, ink, None);
-                    return;
-                }
-                Link::Asked(chosen) => {
-                    for (index, words) in ["Change", "Remove"].into_iter().enumerate() {
-                        let mut button = match index == *chosen {
-                            true => mini(end, words, ink, paper, Some(index)),
-                            false => mini(end, words, faint, ink, Some(index)),
-                        };
-                        button.insert((click(index), hidden_for(dark)));
-                    }
-                    return;
-                }
+                Link::Missing => return button(end, "Connect", dark),
+                Link::Asked(chosen) => return buttons(end, ["Change", "Remove"], *chosen, dark, click),
                 Link::Checking => "Checking",
                 Link::Works => "Connected",
                 Link::Refused => "Not connected",
@@ -236,29 +185,6 @@ fn controls(end: &mut ChildSpawnerCommands, item: Item, control: &Control, dark:
         }
         Control::Nothing | Control::Numbers(_) => {}
     }
-}
-
-/// The dark copy lies on top and must let the mouse through.
-fn hidden_for(dark: bool) -> Pickable {
-    if dark { Pickable::IGNORE } else { Pickable::default() }
-}
-
-fn mini<'a>(
-    end: &'a mut ChildSpawnerCommands,
-    words: &str,
-    fill: Color,
-    ink: Color,
-    index: Option<usize>,
-) -> EntityCommands<'a> {
-    let node = Node {
-        height: px(60),
-        padding: px(28).horizontal(),
-        margin: px(if index == Some(1) { 10 } else { 0 }).left(),
-        ..centered(default())
-    };
-    let mut button = end.spawn((pill(node, fill), Pickable::IGNORE));
-    button.with_child(label(words, 22.0, 700, ink));
-    button
 }
 
 fn chips(row: &mut ChildSpawnerCommands, item: Item, dark: bool) {
@@ -277,7 +203,7 @@ fn chips(row: &mut ChildSpawnerCommands, item: Item, dark: bool) {
             Line(Color::NONE),
             Moving { item, dark, what: What::Chip(index) },
             Click(Action::Set(Spot::Part(item, index))),
-            hidden_for(dark),
+            pickable(dark),
         ))
         .with_child((label(words, 21.0, 600, Color::NONE), Moving { item, dark, what: What::ChipWord(index) }));
     }
@@ -298,15 +224,7 @@ fn chips(row: &mut ChildSpawnerCommands, item: Item, dark: bool) {
     }
 }
 
-fn sized(width: f32, height: f32) -> Node {
-    Node { width: px(width), height: px(height), flex_shrink: 0.0, ..default() }
-}
-
-pub fn centered(node: Node) -> Node {
-    Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..node }
-}
-
-/// How far every control is on its way to its value.
+/// The animated values of every control.
 #[derive(Default)]
 pub struct Values {
     /// Switches and sliders, from 0 to 1.
@@ -314,7 +232,7 @@ pub struct Values {
     style: Option<Spring>,
     corners: [Option<Spring>; 4],
     chips: [Option<Spring>; 9],
-    /// Left, top and width of the ring, and how visible it is.
+    /// Left, top and width of the ring, and its opacity.
     ring: Option<[Spring; 3]>,
     ringed: Spring,
 }
@@ -334,7 +252,7 @@ pub fn animate(
         &mut Node,
     )>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let settings = &app.settings;
     let values = &mut *values;
     let toward = |spring: &mut Option<Spring>, target: f32, feel: Feel| {
@@ -383,36 +301,24 @@ pub fn animate(
     }
     values.ringed.follow(ringed as u8 as f32, Feel::QUICK, dt);
 
-    for (part, paint, line, pose, text, fade, mut node) in &mut moving {
-        let dark = part.dark;
-        let ink = if dark { theme::DARK } else { theme::WHITE };
-        let paper = if dark { theme::WHITE } else { theme::DARK };
-        let faint = if dark { HALF_ON_WHITE } else { HALF };
-        let quiet = if dark { GREY } else { theme::MUTED };
-        let along = values.parts.get(&part.item).map_or(0.0, |spring| spring.at);
+    for (moving, paint, line, pose, text, fade, mut node) in &mut moving {
+        let dark = moving.dark;
+        let Inks { ink, paper, faint, quiet } = inks(dark);
+        let along = values.parts.get(&moving.item).map_or(0.0, |spring| spring.at);
         let style = values.style.map_or(0.0, |spring| spring.at);
         let near = |index: usize| values.corners[index].map_or(0.0, |spring| spring.at).clamp(0.0, 1.0);
         let on = |index: usize| values.chips[index].map_or(0.0, |spring| spring.at).clamp(0.0, 1.0);
         let mut color = None;
         let mut edge = None;
         let mut x = None;
-        match part.what {
-            What::Track => color = Some(faint.mix(&ink, along)),
-            What::Knob => (color, x) = (Some(quiet.mix(&paper, along)), Some(along * 36.0)),
-            What::Handle => x = Some(along * (SLIDE - HANDLE)),
-            What::Fill => {
-                let width = px(along * (SLIDE - HANDLE) + HANDLE / 2.0);
-                if node.width != width {
-                    node.width = width;
+        match moving.what {
+            What::Part(part) => {
+                if let (Some(mut text), Control::Slider(.., value)) = (text, settings.control(&app.config, moving.item))
+                {
+                    text.set_if_neq(Text(crate::words::say(&value)));
                 }
-            }
-            What::Value => {
-                if let (Some(mut text), Control::Slider(.., value)) = (text, settings.control(&app.config, part.item)) {
-                    let words = crate::words::say(&value);
-                    if text.0 != words {
-                        text.0 = words;
-                    }
-                }
+                part.draw(along, dark, paint, pose, &mut node);
+                continue;
             }
             What::Segment => x = Some(style * SEGMENT),
             What::Word(index) => {
@@ -456,11 +362,4 @@ pub fn animate(
             pose.set_if_neq(wanted);
         }
     }
-}
-
-/// How far along a slider a place on the screen is, from 0 to 1.
-pub fn along(node: &ComputedNode, place: &UiGlobalTransform, pointer: f32) -> f32 {
-    let scale = node.size.x / SLIDE;
-    let left = place.translation.x - node.size.x / 2.0 + HANDLE / 2.0 * scale;
-    ((pointer - left) / ((SLIDE - HANDLE) * scale).max(1.0)).clamp(0.0, 1.0)
 }

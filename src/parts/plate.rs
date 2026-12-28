@@ -1,7 +1,7 @@
-//! The white plate that travels to whatever is selected and recolours what it covers.
+//! The white plate that moves to the selection and recolours what it covers.
 //!
-//! What it passes over is drawn twice: light below the plate, dark above it. The dark copies show only where the
-//! plate is, so letters change colour exactly at its edge, half a letter at a time if need be.
+//! Its content is drawn twice: light below the plate, dark above it. The dark copies are only visible where the plate
+//! is, so letters change colour exactly at its edge.
 use super::{Paint, Pose, Press};
 use crate::theme;
 use bevy::{
@@ -25,8 +25,8 @@ pub fn plate(node: Node, radius: f32) -> impl Bundle {
     )
 }
 
-/// Everything in this node shows only where the plate is. Put it on the dark copy.
-/// The node or something around it has to clip its content, or there is no clip to narrow down.
+/// Everything in this node is only visible where the plate is. Put it on the dark copy. The node or a parent has to
+/// clip its content, or there is no clip area to reduce.
 #[derive(Component)]
 pub struct Covered(pub Entity);
 
@@ -41,7 +41,7 @@ fn uncover(
         for part in children.iter_descendants(copy) {
             let Ok(mut clip) = clips.get_mut(part) else { continue };
             match place {
-                // Bevy sets the clip anew on every frame, so these never pile up.
+                // Bevy sets the clip area again on every frame, so these never add up.
                 Some((area, into_plate)) => clip.push_rect(area, into_plate),
                 None => *clip = CalculatedClip::FullyClipped,
             }

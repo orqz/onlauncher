@@ -1,40 +1,39 @@
-//! The year in review, over the whole window: the game's own art, a few words on it, and a picture to keep at the
-//! end. What the pages say is worked out in `crate::review`.
+//! The year in review, over the whole window: the game's own art, a few words on it, and a picture to save at the end.
+//! The content of the pages comes from `crate::review`.
 mod card;
 mod dots;
-mod pages;
+pub mod pages;
 
 use super::{Draw, Screen, Slide};
 use crate::{
-    backdrop::{Boot, Stage},
+    backdrop::Stage,
     camera::Camera,
-    motion::{Feel, Spring},
+    motion::{Feel, Spring, passed},
     review::Page,
     state::App,
+    views::drawn,
     words::name,
 };
 use bevy::prelude::*;
 use onlauncher_core::history::{Date, Year};
 
-/// How hard the art swings when a page turns.
+/// How far the art swings when a page turns.
 const SWING: f32 = 0.16;
-/// How dark it is behind the words, which is about as much as on You.
+/// Darkness behind the text, about as much as on You.
 const DARK: f32 = 1.3;
 
 pub fn plugin(app: &mut bevy::app::App) {
     app.add_systems(
         Update,
-        (stage, pages::update, dots::update, card::update).chain().in_set(Draw).after(super::switch).run_if(ready),
+        (stage, pages::update, dots::update, card::update)
+            .chain()
+            .in_set(Draw)
+            .after(super::switch)
+            .run_if(drawn(Screen::Review)),
     );
 }
 
-/// Also while the screen is on its way out.
-fn ready(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>) -> bool {
-    let leaving = screens.iter().any(|(screen, slide)| *screen == Screen::Review && slide.seen() > 0.0);
-    boot.ready() && (leaving || app.review.is_some())
-}
-
-/// The art comes from the side that the stick points at, and goes out of focus behind the last page.
+/// The art comes from the side of the direction that was pressed, and is blurred behind the last page.
 fn stage(
     time: Res<Time>,
     app: Res<App>,
@@ -51,7 +50,7 @@ fn stage(
         *last = None;
         stage.blur = stage.blur.max(seen * hazy.at);
         stage.veil = stage.veil.max(Vec2::new(0.42, 0.3) * hazy.at.min(1.0) * seen.sqrt());
-        // You takes over from here, and in between it must not get lighter below the words.
+        // You takes over from here, and it must not get lighter behind the text in between.
         stage.shade = stage.shade.max(DARK);
         return;
     };
@@ -66,7 +65,7 @@ fn stage(
             *hazy = Spring::rest(0.0);
         }
     }
-    hazy.follow((review.page() == Page::Picture) as u8 as f32, Feel::NORMAL, time.delta_secs().min(0.05));
+    hazy.follow((review.page() == Page::Picture) as u8 as f32, Feel::NORMAL, passed(&time));
     let hazy = hazy.at.clamp(0.0, 1.0);
     stage.blur = stage.blur.max(seen * hazy);
     stage.veil = stage.veil.max(Vec2::new(0.42, 0.3) * seen * hazy);
@@ -75,10 +74,10 @@ fn stage(
 
 /// Such as "12 December".
 fn day(date: Date) -> String {
-    crate::you::day(date, date)
+    date.text(date)
 }
 
-/// What the numbers are counted over, when that is not a whole year.
+/// The time that the numbers cover, when that is not a whole year.
 fn span(year: &Year, today: Date) -> Option<String> {
     match (year.since, year.so_far) {
         (Some(since), true) => Some(format!("{} to {}", day(since), day(today))),
@@ -88,7 +87,7 @@ fn span(year: &Year, today: Date) -> Option<String> {
     }
 }
 
-/// The title of a game, also of one that is not in the library any more.
+/// The title of a game, also of one that is no longer in the library.
 fn title(app: &App, year: &Year, id: &str) -> String {
     let own = app.games.iter().find(|game| game.id == id).map(|game| game.title.as_str());
     let known = own.or_else(|| year.games.iter().find(|total| total.id == id).map(|total| total.title.as_str()));

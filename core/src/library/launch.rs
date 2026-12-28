@@ -1,4 +1,3 @@
-//! Starts games and opens web pages.
 use super::options;
 use crate::emulators::host::{Host, Os, extension, may_run, name_of};
 use crate::emulators::{Invocation, rom_command};
@@ -40,11 +39,11 @@ pub fn launch(game: &Game, config: &Config, anyway: bool) -> Result<Session, Ref
     {
         note = Some(format!("The saves were not backed up. {reason}"));
     }
-    if crate::desk::only_pretends() && !is_stand_in(&plan.game.program, std::env::current_exe().ok()) {
+    if crate::desk::only_pretends() {
         return Ok(Session::pretend());
     }
     let before = Before::now(game);
-    let child = start(plan.game, &plan.env)?;
+    let child = start(plan.game, &plan.env).inspect_err(|_| before.call_off())?;
     if let Some(program) = plan.beside {
         match start(program, &plan.env) {
             Ok(child) => collect(child),
@@ -54,7 +53,6 @@ pub fn launch(game: &Game, config: &Config, anyway: bool) -> Result<Session, Ref
     Ok(Session::new(game, child, before, note))
 }
 
-/// Opens an https address in the default browser.
 pub fn open_url(url: &str) -> Result<(), String> {
     open(web_command(url, &Host::current())?)
 }
@@ -65,7 +63,6 @@ pub fn open_steam_options(game: &Game) -> Result<(), String> {
     open_store(&format!("steam://gameproperties/{id}"), &game.title)
 }
 
-/// Opens a folder in the file manager.
 pub fn open_folder(folder: &Path) -> Result<(), String> {
     let folder = folder.canonicalize().map_err(|_| missing(folder))?;
     if !folder.is_dir() {
@@ -82,7 +79,7 @@ pub fn open_folder(folder: &Path) -> Result<(), String> {
 }
 
 /// Opens a store's page or dialog. Unlike [`launch`], this starts no game.
-pub(super) fn open_store(uri: &str, title: &str) -> Result<(), String> {
+pub(crate) fn open_store(uri: &str, title: &str) -> Result<(), String> {
     open(store_command(uri, title, &Host::current())?)
 }
 
@@ -103,7 +100,10 @@ fn store_command(uri: &str, title: &str, host: &Host) -> Result<Invocation, Stri
 
 pub(super) fn command_for(game: &Game, config: &Config, host: &Host) -> Result<Invocation, String> {
     match &game.launch {
-        LaunchTarget::Uri(uri) => store_command(uri, &game.title, host),
+        LaunchTarget::Uri(uri) => {
+            let usual = store_command(uri, &game.title, host)?;
+            Ok(start_steam_hidden(uri, host).unwrap_or(usual))
+        }
         LaunchTarget::Exe { path, args } => {
             let args = args.iter().map(OsString::from).collect();
             let mut made = Invocation::program(&installed(path, host)?, args, host)?;
@@ -125,6 +125,27 @@ pub(super) fn command_for(game: &Game, config: &Config, host: &Host) -> Result<I
             rom_command(path, system, config, host)
         }
     }
+}
+
+/// Starts Steam in the background with this address, unless it is open already. Otherwise it would show its own window.
+#[cfg(target_os = "linux")]
+fn start_steam_hidden(uri: &str, host: &Host) -> Option<Invocation> {
+    const FLATPAK: &str = "com.valvesoftware.Steam";
+    if !uri.starts_with("steam://") {
+        return None;
+    }
+    let (program, first) = match host.which("steam") {
+        Some(steam) => (steam, vec![]),
+        None if host.has_flatpak(FLATPAK) => (host.which("flatpak")?, vec!["run", FLATPAK]),
+        None => return None,
+    };
+    let args = first.into_iter().chain(["-silent", uri]).map(OsString::from).collect();
+    (!crate::play::steam_runs()).then_some(Invocation { program, args, dir: None })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start_steam_hidden(_: &str, _: &Host) -> Option<Invocation> {
+    None
 }
 
 fn web_command(url: &str, host: &Host) -> Result<Invocation, String> {
@@ -150,7 +171,7 @@ fn opener(address: &str, host: &Host) -> Result<Invocation, String> {
     Ok(Invocation { program, args: first.into_iter().chain([address]).map(OsString::from).collect(), dir: None })
 }
 
-/// Checks that a program is there and may run. Bare names, as in shortcuts, are looked up in `PATH`.
+/// Bare names, as in shortcuts, are looked up in `PATH`.
 fn installed(path: &Path, host: &Host) -> Result<PathBuf, String> {
     if path.components().count() == 1 && !path.exists() {
         return host.which(&path.to_string_lossy()).ok_or_else(|| format!("{} is not installed.", name_of(path)));
@@ -168,28 +189,8 @@ fn missing(path: &Path) -> String {
     format!("{} is no longer there; it may have been moved or its drive is not connected.", name_of(path))
 }
 
-/// Whether a script may start this program: only those made for it, in the folder for temporary files or in the one
-/// that onlauncher was built in.
-fn is_stand_in(program: &Path, onlauncher: Option<PathBuf>) -> bool {
-    let Ok(program) = program.canonicalize() else {
-        return false;
-    };
-    let built = onlauncher.as_deref().and_then(|path| {
-        let kind = path.parent()?.file_name()?;
-        let folder = path.ancestors().nth(3)?;
-        (["debug", "release"].iter().any(|name| kind == *name) && folder.parent().is_some()).then(|| folder.to_owned())
-    });
-    let folders = [Some(std::env::temp_dir()), built];
-    folders
-        .into_iter()
-        .flatten()
-        .filter_map(|folder| folder.canonicalize().ok())
-        .any(|folder| program.starts_with(folder))
-}
-
-/// Starts something that is no game.
 fn open(invocation: Invocation) -> Result<(), String> {
-    // A browser would use the real profile of whoever sits at this PC.
+    // Tests must not open the user's browser.
     if crate::desk::only_pretends() {
         return Ok(());
     }
@@ -251,7 +252,7 @@ mod tests {
         let options = StartOptions { backup: true, save_folder: Some(dir.0.join("gone")), ..Default::default() };
         config.set_start(&game.id, options);
         assert!(matches!(launch(&game, &config, false), Err(Refused::Saves(_))));
-        // Nothing to copy yet is no reason to stop.
+        // Having no saves yet is no reason to stop.
         std::fs::create_dir(dir.0.join("gone")).unwrap();
         assert_eq!(saves::before_start(&game, &config), Ok(None));
     }
@@ -291,24 +292,22 @@ mod tests {
         assert_eq!(open(missing()), Ok(()));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn scripts_start_only_what_was_made_for_them() {
-        let dir = TempDir::new("stand-in");
-        let program = dir.program("tools/cake");
-        assert!(is_stand_in(&program, None));
-        assert!(!is_stand_in(&dir.0.join("tools/none"), None));
-        // Somewhere else, only what lies next to the build counts.
-        let here = std::env::current_exe().unwrap();
-        let root = here.ancestors().last().unwrap().join("debug/onlauncher");
-        let outside = here.canonicalize().unwrap();
-        if !outside.starts_with(std::env::temp_dir()) {
-            let folder = outside.parent().unwrap();
-            assert!(is_stand_in(&outside, Some(folder.join("target/debug/onlauncher"))));
-            assert!(!is_stand_in(&outside, Some(folder.join("target/other/onlauncher"))));
-            assert!(!is_stand_in(&outside, Some(folder.join("tools/target/debug/onlauncher"))));
-            assert!(!is_stand_in(&outside, Some(root)));
-            assert!(!is_stand_in(&outside, None));
+    fn no_library_can_make_a_test_start_a_real_program() {
+        let dir = TempDir::new("no-start");
+        let trace = dir.0.join("trace");
+        let touch = Host::current().which("touch").unwrap();
+        let exe = |path: PathBuf| LaunchTarget::Exe { path, args: vec![trace.to_string_lossy().into()] };
+        let can_open = Host::current().os != Os::Linux || Host::current().which("xdg-open").is_some();
+        let begin = |launch: LaunchTarget| super::launch(&game(launch), &Config::default(), true);
+        assert!(begin(exe(touch)).unwrap().is_pretend());
+        // Fails where nothing opens such addresses.
+        for uri in ["steam://rungameid/10", "heroic://launch/cake", "com.epicgames.launcher://apps/cake?action=launch"]
+        {
+            assert!(begin(LaunchTarget::Uri(uri.into())).is_ok_and(|session| session.is_pretend()) == can_open);
         }
+        assert!(!trace.exists());
     }
 
     #[test]
@@ -362,7 +361,7 @@ mod tests {
         assert_eq!(command(launch(), &windows).unwrap().program, exe);
     }
 
-    /// `true` is the one real program here: it ends at once and shows nothing.
+    /// `true` is the only real program that is started here. It ends at once.
     #[cfg(target_os = "linux")]
     #[test]
     fn leaves_no_zombies() {

@@ -1,4 +1,4 @@
-//! Files written by earlier versions still open, with everything in them.
+//! Files written by earlier versions still open, without losing anything.
 use crate::history::History;
 use crate::library::backup::Backup;
 use crate::meta::deals::{self, Wishes};
@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// `testdata` holds made-up files as onlauncher wrote them on 27 December 2026. They are never written again.
+/// `testdata` holds made-up files as onlauncher wrote them on 27 December 2026. Never write them again.
 fn copies(name: &str) -> TempDir {
     let dir = TempDir::new(name);
     let old = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata");
@@ -19,7 +19,7 @@ fn copies(name: &str) -> TempDir {
     dir
 }
 
-/// Opens the file and gives it back as it would be saved now, with what is in the file itself.
+/// Opens the file. Returns it as it would be saved now, and the content of the file itself.
 fn reopened<T: Default + Serialize + DeserializeOwned>(dir: &TempDir, name: &str) -> (Value, Value) {
     let path = dir.0.join(name);
     let now = serde_json::to_value(saved::load::<T>(&path, None)).unwrap();
@@ -35,7 +35,7 @@ fn everything_in_old_files_is_kept() {
         reopened::<Wishes>(&dir, "wishes.json"),
         reopened::<BTreeMap<String, deals::History>>(&dir, "prices.json"),
     ] {
-        // Nothing could ever set these.
+        // No version could set these.
         then.as_object_mut().unwrap().remove("friend_links");
         assert_eq!(now, then);
     }

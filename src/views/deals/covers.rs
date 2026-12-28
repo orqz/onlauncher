@@ -1,42 +1,43 @@
-//! Covers side by side: what a search found, what fits the filters, and the wishlist. Also what is said when there are
-//! none.
-use super::{LEFT, Layout, Screen, panel};
+//! The grid of covers: search results, filtered games, and the wishlist. Also the message when there are none.
+use super::{LEFT, Layout, Screen, panel, way_icon};
 use crate::{
     backdrop::INSET,
     input::Click,
-    motion::{Feel, Spring, Still, snap},
+    motion::{Feel, Spring, snap},
     parts::{
-        Covered, Fade, Fit, Flow, Icon, Paint, Picture, Pose, Press, at, filling, label, main_button, picture, plate,
+        Covered, Cut, Fade, Fit, Flow, Paint, Picture, Pose, Press, at, filling, fit, label, main_button,
+        outlined_button, picture, plate,
     },
     state::{
         Action, App,
-        market::{Label, Part, price_words},
+        market::{Kind, Label, Part, Press as Button, WayOut, price_words},
     },
     theme::{self, text},
-    views::{differs, home::words::fit, parts::Cut},
+    views::{differs, kit::Kit},
 };
 use bevy::{prelude::*, text::LineHeight};
 use onlauncher_core::Deal;
 use std::path::PathBuf;
 
-/// Below a cover, for the price.
+/// Height for the price below a cover.
 const WORDS: f32 = 104.0;
-/// The plate around the selected one.
+/// Width of the plate around the selected one.
 const RIM: f32 = 12.0;
 const SIZE: Vec2 = Vec2::new(320.0, 480.0);
 const GAP: f32 = 46.0;
-/// Top of the line above the covers, and of the covers below it.
+/// Top of the line above the covers, and top of the covers.
 const HEAD: f32 = INSET + 152.0;
 const TOP: f32 = INSET + 236.0;
-/// Next to the filters the covers start as high as those.
+/// Next to the filters the covers start at the same height as those.
 const BESIDE: f32 = panel::TOP + 12.0;
 const SMALL_GAP: f32 = 24.0;
-/// Part of the height of a cover that a wide picture takes.
+/// The share of a cover's height that a wide picture takes.
 const WIDE: f32 = 0.52;
-/// Widest a cover is kept in memory.
+/// The largest width of a cover in memory.
 const PIXELS: u32 = 600;
 const BATCH: usize = 2;
-const GREEN: Color = Color::srgb(0.373, 0.843, 0.529);
+/// Height of the line below the last covers.
+const FOOT: f32 = 110.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Plan {
@@ -66,7 +67,7 @@ impl Plan {
         self.size + Vec2::new(self.gap, WORDS + self.gap.min(30.0))
     }
 
-    /// Measured from the first cover.
+    /// Relative to the first cover.
     fn place(&self, index: usize) -> Vec2 {
         Vec2::new((index % self.columns) as f32, (index / self.columns) as f32) * self.pitch()
     }
@@ -91,7 +92,7 @@ struct Parts {
     top: Entity,
 }
 
-/// The line above the covers, and what it says.
+/// The line above the covers, and its content.
 struct Head {
     root: Entity,
     title: String,
@@ -109,7 +110,9 @@ pub struct Memory {
     scroll: Spring,
     here: Spring,
     head: Option<Head>,
-    said: Option<((String, String, &'static str), bool)>,
+    /// Below the last covers: the text, and the label of its button.
+    foot: Option<((String, &'static str), Entity)>,
+    said: Option<((String, String, Option<WayOut>), bool)>,
     message: Option<Entity>,
     waited: f32,
 }
@@ -118,7 +121,7 @@ fn key(deal: &Deal) -> String {
     format!("{} {} {}", deal.title, deal.store, deal.price)
 }
 
-/// The cover itself, once there is an answer about it, or else the wide picture.
+/// The cover, or else the wide picture once it is known that there is no cover.
 fn cover(app: &App, deal: &Deal) -> [Option<PathBuf>; 2] {
     let known = app.deal_art(deal);
     match known.and_then(|known| known.cover.clone()) {
@@ -128,20 +131,14 @@ fn cover(app: &App, deal: &Deal) -> [Option<PathBuf>; 2] {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     layout: Res<Layout>,
     screens: Query<(Entity, &Screen)>,
     mut app: ResMut<App>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut presses: Query<&mut Press>,
-    mut flows: Query<&mut Flow>,
     mut pictures: Query<&mut Picture>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let app = app.bypass_change_detection();
     let Some((screen, _)) = screens.iter().find(|(_, s)| **s == Screen::Deals) else { return };
@@ -150,14 +147,15 @@ pub fn update(
     let app = &*app;
 
     let count = if app.market.covers() { app.sale().len() } else { 0 };
-    message(app, plan, count, screen, dt, memory, &mut flows, &mut commands);
-    head(app, plan, count, screen, layout.screen.x, memory, &mut commands);
+    message(app, plan, count, screen, memory, &mut kit);
+    head(app, plan, count, screen, layout.screen.x, memory, &mut kit.commands);
 
     if (memory.plan != Some(plan) || memory.size != layout.screen || count == 0)
         && let Some(parts) = memory.parts.take()
     {
         memory.cards.clear();
-        commands.entity(parts.root).despawn();
+        memory.foot = None;
+        kit.commands.entity(parts.root).despawn();
     }
     if count == 0 {
         return;
@@ -166,17 +164,17 @@ pub fn update(
     let fresh = memory.parts.is_none();
     if fresh {
         (memory.plan, memory.size) = (Some(plan), layout.screen);
-        // Cut off above the covers, where the plate still has room, and at the window.
+        // Clipped above the covers, where the plate still has room, and at the window.
         let clip = Vec2::new(INSET, plan.top - 2.0 * RIM);
         let node = at(clip.x, clip.y, layout.screen.x - 2.0 * INSET, layout.screen.y - clip.y - INSET);
         let root =
-            commands.spawn((Node { overflow: Overflow::clip(), ..node }, Pickable::IGNORE, ChildOf(screen))).id();
+            kit.commands.spawn((Node { overflow: Overflow::clip(), ..node }, Pickable::IGNORE, ChildOf(screen))).id();
         let start = Vec2::new(plan.left, plan.top) - clip;
         let layer = || at(start.x, start.y, 1.0, 1.0);
-        let light = commands.spawn((layer(), Pickable::IGNORE, ChildOf(root))).id();
+        let light = kit.commands.spawn((layer(), Pickable::IGNORE, ChildOf(root))).id();
         let node = at(start.x - RIM, start.y - RIM, plan.size.x + 2.0 * RIM, plan.size.y + RIM + WORDS);
-        let plate = commands.spawn((plate(node, 36.0), Fade(0.0), ChildOf(root))).id();
-        let top = commands.spawn((layer(), Pickable::IGNORE, ChildOf(root))).id();
+        let plate = kit.commands.spawn((plate(node, 36.0), Fade(0.0), ChildOf(root))).id();
+        let top = kit.commands.spawn((layer(), Pickable::IGNORE, ChildOf(root))).id();
         memory.parts = Some(Parts { root, light, plate, top });
         (memory.x, memory.y) = (Spring::rest(target.x), Spring::rest(target.y));
         memory.here = Spring::rest(0.0);
@@ -186,15 +184,17 @@ pub fn update(
     // The line in focus is the first one, until the end.
     let room = layout.screen.y - plan.top - INSET - 24.0;
     let lines = count.div_ceil(plan.columns) as f32;
-    let end = (lines * plan.pitch().y - (plan.pitch().y - plan.size.y - WORDS) - room).max(0.0);
+    let foot = app.market.end();
+    let below = if foot.is_some() { FOOT } else { 0.0 };
+    let end = (lines * plan.pitch().y - (plan.pitch().y - plan.size.y - WORDS) + below - room).max(0.0);
     let scroll = target.y.min(end);
     if fresh {
         memory.scroll = Spring::rest(scroll);
     }
-    let feel = still.feel(Feel::QUICK);
+    let feel = kit.still.feel(Feel::QUICK);
     memory.x.follow(target.x, feel, dt);
     memory.y.follow(target.y, feel, dt);
-    memory.scroll.follow(scroll, still.feel(Feel::from(17.0)), dt);
+    memory.scroll.follow(scroll, kit.still.feel(Feel::from(17.0)), dt);
     let up = snap(memory.scroll.at, layout.unit);
 
     let first = (up / plan.pitch().y).floor().max(0.0) as usize * plan.columns;
@@ -205,17 +205,32 @@ pub fn update(
             && key(&app.sale()[card.index]) == card.deal
             && app.deal_label(card.index) == card.label;
         if !stays {
-            commands.entity(card.light).despawn();
-            commands.entity(card.top).despawn();
+            kit.commands.entity(card.light).despawn();
+            kit.commands.entity(card.top).despawn();
         }
         stays
     });
     let missing: Vec<usize> =
         near.filter(|index| !memory.cards.iter().any(|card| card.index == *index)).take(BATCH).collect();
     for index in missing {
-        let mut card = card(&mut commands, parts, &plan, &app.sale()[index], app.deal_label(index), index);
+        let mut card = card(&mut kit.commands, parts, &plan, &app.sale()[index], app.deal_label(index), index);
         card.wait = (index % plan.columns) as f32 * 0.025;
         memory.cards.push(card);
+    }
+
+    // Only while it is visible.
+    let foot = foot.filter(|_| lines * plan.pitch().y - up < room + FOOT);
+    if memory.foot.as_ref().map(|(said, _)| said) != foot.as_ref() {
+        if let Some((_, old)) = memory.foot.take() {
+            kit.commands.entity(old).despawn();
+        }
+        memory.foot = foot.map(|said| {
+            let line = self::foot(&mut kit.commands, parts.top, &said, layout.screen.x - plan.left - LEFT);
+            (said, line)
+        });
+    }
+    if let Some((_, line)) = &memory.foot {
+        kit.put(*line, Vec2::new(0.0, lines * plan.pitch().y - up), Vec2::ONE);
     }
 
     let mut give = 1.0;
@@ -225,22 +240,19 @@ pub fn update(
             card.seen.follow(1.0, Feel::NORMAL, dt);
         }
         let selected = card.index == app.deal;
-        if selected
-            && app.deal_tap
-            && let Ok(mut press) = presses.get_mut(card.top)
-        {
-            press.tap();
+        if selected && app.deal_tap {
+            kit.tap(card.top);
         }
-        let press = poses.get(card.top).map_or(1.0, |pose| pose.press);
+        let press = kit.press(card.top);
         if selected {
             give = press;
         }
-        let rise = if still.0 { 0.0 } else { 40.0 * (1.0 - card.seen.at) };
+        let rise = if kit.still.0 { 0.0 } else { 40.0 * (1.0 - card.seen.at) };
         let place = plan.place(card.index) + Vec2::new(0.0, rise - up);
-        for part in [card.light, card.top] {
-            put(&mut commands, &mut poses, part, Pose { at: place, press, ..default() });
-            show(&mut commands, &mut fades, part, card.seen.at.clamp(0.0, 1.0));
-        }
+        kit.put(card.light, place, Vec2::splat(press));
+        kit.put(card.top, place, Vec2::ONE);
+        kit.fade(card.light, card.seen.at);
+        kit.fade(card.top, card.seen.at);
         for (picture, path) in card.pictures.into_iter().zip(cover(app, &app.sale()[card.index])) {
             if let Ok(mut shown) = pictures.get_mut(picture)
                 && shown.path() != path.as_ref()
@@ -251,28 +263,30 @@ pub fn update(
     }
     let here = app.market.part == Part::Games && !app.menu;
     memory.here.follow(here as u8 as f32, Feel::QUICK, dt);
-    let pose = Pose {
-        at: Vec2::new(snap(memory.x.at, layout.unit), snap(memory.y.at, layout.unit) - up),
-        // What it covers turns dark, so it has to be gone and not only see-through.
-        scale: Vec2::splat(give * memory.here.at.max(0.0)),
-        ..default()
-    };
-    put(&mut commands, &mut poses, parts.plate, pose);
-    show(&mut commands, &mut fades, parts.plate, memory.here.at.clamp(0.0, 1.0));
+    let place = Vec2::new(snap(memory.x.at, layout.unit), snap(memory.y.at, layout.unit) - up);
+    // The plate darkens what it covers, so it has to be gone and not only transparent.
+    kit.put(parts.plate, place, Vec2::splat(give * memory.here.at.max(0.0)));
+    kit.fade(parts.plate, memory.here.at);
 }
 
-fn put(commands: &mut Commands, poses: &mut Query<&mut Pose>, part: Entity, pose: Pose) {
-    match poses.get_mut(part) {
-        Ok(mut old) => _ = old.set_if_neq(pose),
-        Err(_) => _ = commands.entity(part).insert(pose),
-    }
-}
-
-fn show(commands: &mut Commands, fades: &mut Query<&mut Fade>, part: Entity, seen: f32) {
-    match fades.get_mut(part) {
-        Ok(mut old) => _ = old.set_if_neq(Fade(seen)),
-        Err(_) => _ = commands.entity(part).insert(Fade(seen)),
-    }
+/// The text below the last game, with a button if there is something to press.
+fn foot(commands: &mut Commands, parent: Entity, (words, way): &(String, &'static str), width: f32) -> Entity {
+    let node = Node { column_gap: px(28), align_items: AlignItems::Center, ..at(6.0, 0.0, width, 64.0) };
+    let line = commands.spawn((node, Pickable::IGNORE, ChildOf(parent))).id();
+    commands.entity(line).with_children(|line| {
+        line.spawn(label(words.as_str(), 25.0, 600, theme::SOFT));
+        if !way.is_empty() {
+            let node = Node {
+                height: px(56),
+                padding: px(28).horizontal(),
+                border_radius: BorderRadius::MAX,
+                flex_shrink: 0.0,
+                ..default()
+            };
+            line.spawn((outlined_button(way, node), Click(Action::Market(Button::More))));
+        }
+    });
+    line
 }
 
 fn card(commands: &mut Commands, parts: &Parts, plan: &Plan, deal: &Deal, label: Label, index: usize) -> Card {
@@ -300,7 +314,7 @@ fn card(commands: &mut Commands, parts: &Parts, plan: &Plan, deal: &Deal, label:
     let node = Node { border_radius: round(), left: px(0), top: px(0), ..filling() };
     let tall =
         commands.spawn((picture(None, PIXELS, Fit::Cover(plan.size.x / plan.size.y), node), ChildOf(frame))).id();
-    // A wide picture stands above the name. Over the whole cover it would be a blurred piece of its middle.
+    // A wide picture is shown above the name. Over the whole cover only a blurred part of it would be visible.
     let high = plan.size.y * WIDE;
     let node = Node { border_radius: BorderRadius::top(px(28)), ..at(0.0, 0.0, plan.size.x, high) };
     let wide = commands.spawn((picture(None, PIXELS, Fit::Cover(plan.size.x / high), node), ChildOf(frame))).id();
@@ -310,13 +324,13 @@ fn card(commands: &mut Commands, parts: &Parts, plan: &Plan, deal: &Deal, label:
     Card { index, deal: key(deal), label, light, top, pictures: [tall, wide], seen: Spring::rest(0.0), wait: 0.0 }
 }
 
-/// The price and what is saved, once for the art and once for the plate.
+/// The price and the discount, once for the art and once for the plate.
 fn words(card: &mut ChildSpawnerCommands, plan: &Plan, deal: &Deal, about: &Label, dark: bool) {
     let ink = if dark { theme::DARK } else { theme::WHITE };
     let price = price_words(deal, about);
     let (note, good) = match &about.note {
         note if !note.is_empty() => (note.clone(), about.good),
-        // Nobody should take a price from another country for their own.
+        // A price from another country must be marked as such.
         _ if deal.us_only && about.price.is_none() => match deal.about {
             Some(_) => (format!("{} in the US", deal.now()), false),
             None => ("US price".into(), false),
@@ -327,7 +341,7 @@ fn words(card: &mut ChildSpawnerCommands, plan: &Plan, deal: &Deal, about: &Labe
     let color = if dark {
         theme::DARK
     } else if good {
-        GREEN
+        theme::GREEN
     } else {
         theme::SOFT
     };
@@ -341,19 +355,15 @@ fn words(card: &mut ChildSpawnerCommands, plan: &Plan, deal: &Deal, about: &Labe
         .with_child((label(note.as_str(), 21.0, 600, color), Cut::new(note)));
 }
 
-/// What is selected, and how much there is.
+/// The title of the list, and the number of games.
 fn head(app: &App, plan: Plan, count: usize, screen: Entity, width: f32, memory: &mut Memory, commands: &mut Commands) {
     let (title, about) = match app.sale().get(app.deal).filter(|_| count > 0 && !plan.panel) {
         None => (String::new(), String::new()),
         Some(deal) => {
-            let about = match (&app.market.search, app.totals()) {
+            let about = match (&app.market.search, app.totals().filter(|_| app.market.wishes_open())) {
                 (Some(search), _) => {
                     let filtered = if app.market.filter.count() > 0 { " that fit your filters" } else { "" };
-                    format!(
-                        "{count} game{} for “{}”{filtered}",
-                        if count == 1 { "" } else { "s" },
-                        crate::words::name(&search.term)
-                    )
+                    format!("{} for “{}”{filtered}", crate::words::games(count), crate::words::name(&search.term))
                 }
                 (None, Some(sum)) => {
                     let which = if sum.without == 0 {
@@ -367,6 +377,9 @@ fn head(app: &App, plan: Plan, count: usize, screen: Entity, width: f32, memory:
                         format!(", {} at the lowest onlauncher has seen", sum.lowest)
                     };
                     format!("{} for {which}{lowest}", sum.now)
+                }
+                (None, None) if app.market.kind() == Kind::Store => {
+                    app.market.total().map_or_else(String::new, |total| format!("{total} games"))
                 }
                 (None, None) => String::new(),
             };
@@ -397,35 +410,30 @@ fn head(app: &App, plan: Plan, count: usize, screen: Entity, width: f32, memory:
     memory.head = Some(Head { root, title, about });
 }
 
-/// Said in place of covers.
-fn message(
-    app: &App,
-    plan: Plan,
-    count: usize,
-    screen: Entity,
-    dt: f32,
-    memory: &mut Memory,
-    flows: &mut Query<&mut Flow>,
-    commands: &mut Commands,
-) {
+/// The message in place of covers.
+fn message(app: &App, plan: Plan, count: usize, screen: Entity, memory: &mut Memory, kit: &mut Kit) {
     let waits = app.market.covers() && app.market_waits();
-    memory.waited = if waits { memory.waited + dt } else { 0.0 };
+    memory.waited = if waits { memory.waited + kit.dt() } else { 0.0 };
     let now = match () {
         _ if !app.market.covers() || count > 0 => Default::default(),
         _ if waits && memory.waited < 0.3 => Default::default(),
-        _ if waits => ("Looking in all stores".to_owned(), String::new(), ""),
+        _ if waits => (
+            if app.market.search.is_some() { "Looking in all stores" } else { "Looking in the store" }.to_owned(),
+            String::new(),
+            None,
+        ),
         _ => {
             let (title, reason) = app.market_words();
-            // The panel next to it has a button for that.
-            (title.to_owned(), reason, if plan.panel { "" } else { app.market_way_out() })
+            // The panel next to it has a button for that already.
+            (title.to_owned(), reason, if plan.panel { None } else { app.market_way_out() })
         }
     };
-    // Next to the panel it stands somewhere else.
+    // Next to the panel it has another position.
     if !differs(&mut memory.said, (now.clone(), plan.panel && !now.0.is_empty())) {
         return;
     }
-    if let Some(mut flow) = memory.message.take().and_then(|old| flows.get_mut(old).ok()) {
-        flow.leave(0, Vec2::new(0.0, -30.0));
+    if let Some(old) = memory.message.take() {
+        kit.leave(old, 0, Vec2::new(0.0, -30.0));
     }
     let (title, reason, way) = now;
     if title.is_empty() {
@@ -438,20 +446,16 @@ fn message(
         height: Val::Auto,
         ..at(plan.left, if plan.panel { 420.0 } else { 380.0 }, 900.0, 0.0)
     };
-    let root = commands.spawn((node, Flow::arrive(1, Vec2::new(0.0, 40.0)), Pickable::IGNORE, ChildOf(screen))).id();
-    commands.entity(root).with_children(|column| {
+    let root =
+        kit.commands.spawn((node, Flow::arrive(1, Vec2::new(0.0, 40.0)), Pickable::IGNORE, ChildOf(screen))).id();
+    kit.commands.entity(root).with_children(|column| {
         column.spawn(label(title, 50.0, 800, theme::WHITE));
         if !reason.is_empty() {
             let node = Node { max_width: px(if plan.panel { 700.0 } else { 900.0 }), ..default() };
             column.spawn((text(reason, 27.0, 500, Color::NONE), Paint(theme::SOFT), node));
         }
-        if !way.is_empty() {
-            let icon = match way {
-                "Search" => Icon::Search,
-                "Try again" => Icon::Again,
-                _ => Icon::Close,
-            };
-            column.spawn((main_button(way, icon), Click(Action::Accept)));
+        if let Some(way) = way {
+            column.spawn((main_button(way.word(), way_icon(way)), Click(Action::Accept)));
         }
     });
     memory.message = Some(root);

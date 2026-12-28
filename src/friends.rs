@@ -1,10 +1,11 @@
-//! The friends shown on the home screen, and what the buttons do in the open panel.
-//! Whatever knows friends fills in `Friends`, and the panel follows.
+//! The friends on the home screen, and the controls of the open panel. The source of the friends fills in `Friends`,
+//! and the panel follows.
 use crate::{
     state::{Action, App, Tab, Zone},
     worker::Worker,
 };
 use bevy::prelude::*;
+pub use onlauncher_core::friends::Status;
 use std::path::PathBuf;
 
 #[derive(Resource, Default, Debug)]
@@ -15,28 +16,8 @@ pub struct Friends {
     pub loading: bool,
     /// In the order they are shown: people in a game first.
     pub list: Vec<Friend>,
-    /// One sentence to show when there is trouble.
+    /// One sentence when something went wrong.
     pub problem: Option<String>,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub enum Status {
-    Online,
-    Away,
-    Busy,
-    #[default]
-    Offline,
-}
-
-impl Status {
-    pub fn word(self) -> &'static str {
-        match self {
-            Status::Online => "Online",
-            Status::Away => "Away",
-            Status::Busy => "Busy",
-            Status::Offline => "Offline",
-        }
-    }
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -62,7 +43,7 @@ pub struct Playing {
 }
 
 impl Friends {
-    /// Those who are here, whatever they do.
+    /// Everyone who is not offline.
     pub fn online(&self) -> impl Iterator<Item = &Friend> {
         self.list.iter().filter(|friend| friend.status != Status::Offline)
     }
@@ -87,7 +68,7 @@ impl Group {
         }
     }
 
-    /// How many stand next to each other.
+    /// Entries per row.
     pub fn across(self) -> usize {
         match self {
             Group::Playing => 1,
@@ -104,15 +85,15 @@ pub struct Entry {
     /// Place in `Friends::list`.
     pub index: usize,
     pub group: Group,
-    /// What choosing them leads to.
+    /// The game that opens when they are chosen.
     game: Option<String>,
     link: Option<String>,
 }
 
-/// What the buttons need to know of the panel.
+/// The state of the panel that the controls need.
 #[derive(Default)]
 pub struct Panel {
-    /// There is a panel that can open, and somebody to show in it.
+    /// The panel can open and has somebody to show.
     pub ready: bool,
     pub open: bool,
     /// The friend in focus.
@@ -121,7 +102,7 @@ pub struct Panel {
 }
 
 impl Panel {
-    /// Follows the friends. The focus stays on the same person, wherever they go.
+    /// Takes over new friends. The focus stays on the same person, wherever they move.
     pub fn sync(&mut self, friends: &Friends, ready: bool) {
         let entry = |(index, friend): (usize, &Friend)| {
             let playing = friend.playing.as_ref().filter(|_| friend.status != Status::Offline);
@@ -150,14 +131,14 @@ impl Panel {
         (first, self.people.partition_point(|person| person.group <= group) - first)
     }
 
-    /// Who is next in a direction. None at the edge.
+    /// The next entry in a direction. None at the edge.
     pub fn next(&self, at: usize, direction: Action) -> Option<usize> {
         let group = self.people.get(at)?.group;
         let (first, count) = self.group(group);
         let across = group.across();
         let (row, column) = ((at - first) / across, (at - first) % across);
-        // Rows of different widths keep to the same part of the panel.
-        // A card is as wide as all of them, so it leads to the first.
+        // Rows of different widths keep to the same part of the panel. A card is as wide as a whole row, so it leads to
+        // the first.
         let below = |to: Group| {
             if across == 1 { 0 } else { ((column as f32 + 0.5) / across as f32 * to.across() as f32) as usize }
         };
@@ -180,7 +161,7 @@ impl Panel {
     }
 }
 
-/// What choosing a friend leads to.
+/// The result of choosing a friend.
 #[derive(PartialEq, Debug)]
 enum Goal {
     /// A game in the library, as an index into `games`.
@@ -212,7 +193,7 @@ impl App {
         own.map(Goal::Game).or_else(|| person.link.clone().map(Goal::Page))
     }
 
-    /// Buttons while the panel is open. False for what belongs to the rest of the home screen.
+    /// Controls while the panel is open. False for actions of the rest of the home screen.
     pub fn act_friends(&mut self, action: Action, worker: &Worker) -> bool {
         match action {
             Action::Play | Action::Favourite => return false,
@@ -262,7 +243,7 @@ impl App {
 
     /// Opens the page of any game, also one that is not among the picks.
     fn show_game(&mut self, index: usize) {
-        self.bring(index);
+        self.select_at_home(index);
         self.open_page();
     }
 }
@@ -270,10 +251,10 @@ impl App {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::{settings::Section, sound::Cue, worker::Msg};
-    use onlauncher_core::{Game, LaunchTarget, Source};
+    use crate::{settings::Section, sound::Cue, testing, worker::Msg};
+    use onlauncher_core::{Game, Source};
 
-    /// Invented friends: so many who play, are here, and are offline.
+    /// Made-up friends: this many who play, who are online, and who are offline.
     pub fn people(playing: usize, here: usize, offline: usize) -> Friends {
         let friend = |at: usize| Friend {
             id: format!("steam:{at}"),
@@ -348,19 +329,8 @@ pub mod tests {
 
     fn game(id: usize) -> Game {
         Game {
-            id: format!("steam:{id}"),
-            title: format!("Game {id}"),
-            source: Source::Steam,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
             steam_appid: Some(id as u32),
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
+            ..testing::game(&format!("steam:{id}"), &format!("Game {id}"), Source::Steam)
         }
     }
 
@@ -403,15 +373,15 @@ pub mod tests {
         let worker = Worker::default();
         let mut app = App { config: default(), ..default() };
         app.receive(Msg::Library((0..3).map(game).collect()));
-        let hear = |app: &mut App, steps: &[(Action, Option<Cue>)]| {
+        let check_sounds = |app: &mut App, steps: &[(Action, Option<Cue>)]| {
             for (action, cue) in steps {
                 app.act(*action, &worker);
                 assert_eq!(app.cue.take(), *cue, "{action:?}");
             }
         };
-        hear(&mut app, &[(Action::Right, Some(Cue::Edge))]);
+        check_sounds(&mut app, &[(Action::Right, Some(Cue::Edge))]);
         app.friends.sync(&people(2, 2, 0), true);
-        hear(
+        check_sounds(
             &mut app,
             &[
                 (Action::Right, Some(Cue::Open)),
@@ -425,15 +395,15 @@ pub mod tests {
             ],
         );
         assert_eq!((app.friends.open, app.zone), (false, Zone::List));
-        hear(&mut app, &[(Action::Friends, Some(Cue::Open)), (Action::Back, Some(Cue::Back))]);
+        check_sounds(&mut app, &[(Action::Friends, Some(Cue::Open)), (Action::Back, Some(Cue::Back))]);
         // Leaving for another screen closes it too.
-        hear(&mut app, &[(Action::Friends, Some(Cue::Open)), (Action::Open(Tab::Settings), Some(Cue::Tab))]);
+        check_sounds(&mut app, &[(Action::Friends, Some(Cue::Open)), (Action::Open(Tab::Settings), Some(Cue::Tab))]);
         assert!(!app.friends.open);
         app.act(Action::Back, &worker);
         // Without friends there is only the button that connects them.
         app.friends.sync(&Friends::default(), false);
         app.can_connect = true;
-        hear(&mut app, &[(Action::Right, Some(Cue::Move)), (Action::Accept, Some(Cue::Open))]);
+        check_sounds(&mut app, &[(Action::Right, Some(Cue::Move)), (Action::Accept, Some(Cue::Open))]);
         assert_eq!((app.tab, app.friends.open), (Tab::Settings, false));
         assert!(app.settings.section == Section::Connections);
         // The open panel leads to the same place.

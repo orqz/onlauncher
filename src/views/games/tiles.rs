@@ -1,28 +1,28 @@
-//! The collections: large tiles, each with a fan of the games played last. Its covers become the first of the grid
-//! when a collection opens.
+//! The collections: large tiles, each with a fan of the games played last. These covers become the first ones of the
+//! grid when a collection opens.
 use super::{Flight, Layout};
 use crate::{
     backdrop::{INSET, Stage},
     grid::{Part, Tile},
     input::{Click, Scroll},
-    motion::{Feel, ScrollView, Spring, Still, stretch},
+    motion::{Feel, ScrollView, Spring, stretch},
     parts::{
-        Covered, Fade, Fit, Flow, Icon, Line, Paint, Picture, Pose, Press, Shade, at, filling, icon, label, picture,
-        plate,
+        Covered, Cut, Fade, Fit, Flow, Icon, Line, Paint, Picture, Pose, Press, Shade, at, centered, filling, fit,
+        icon, label, picture, plate,
     },
     state::{Action, App, Tab},
     theme,
-    views::{Screen, home, parts::Cut},
+    views::{Screen, kit::Kit},
 };
 use bevy::prelude::*;
 
-/// As drawn for a wide screen. Smaller ones get everything smaller.
+/// The size on a wide screen. On smaller ones everything is smaller.
 const TILE: Vec2 = Vec2::new(520.0, 401.0);
 const GAP: f32 = 24.0;
 const RADIUS: f32 = 40.0;
 const TOP: f32 = 174.0;
 const COVER: Vec2 = Vec2::new(184.0, 276.0);
-/// Size of the covers at the sides compared to the middle one, and of an open fan to a closed one.
+/// Scale of the covers at the sides relative to the middle one, and of an open fan relative to a closed one.
 const SIDE: f32 = 150.0 / 184.0;
 const OPEN: f32 = 194.0 / 184.0;
 const BACK: Color = Color::srgba(0.047, 0.047, 0.059, 0.55);
@@ -32,7 +32,7 @@ struct Cover {
     game: String,
     root: Entity,
     picture: Entity,
-    /// Way left from where it came from, its size compared to what it should be, and its turn.
+    /// Offset from its place, its scale, and its rotation.
     way: [Spring; 3],
     drawn: Rect,
 }
@@ -41,7 +41,7 @@ struct Shown {
     /// None for the last one, which makes a new collection.
     tile: Option<Tile>,
     index: usize,
-    /// The tile itself with its light words, what lies on it, and the dark words.
+    /// The tile with its light text, and the layer above it with the dark text.
     parts: [Entity; 2],
     covers: Vec<Cover>,
     open: Spring,
@@ -49,7 +49,7 @@ struct Shown {
 
 #[derive(Default)]
 pub struct Memory {
-    /// Everything, the tiles, the plate, and what is above it.
+    /// The root, the tiles, the plate, and the layer above it.
     parts: Option<[Entity; 4]>,
     size: Vec2,
     tiles: Vec<Shown>,
@@ -61,7 +61,7 @@ pub struct Memory {
     open: Option<u32>,
 }
 
-/// How many stand side by side, and how large they are compared to the drawing.
+/// Tiles per row, and their scale.
 fn shape(screen: Vec2, room: f32) -> (usize, f32) {
     let across = match screen.x {
         2400.0.. => 4,
@@ -71,7 +71,7 @@ fn shape(screen: Vec2, room: f32) -> (usize, f32) {
     (across, (room - (across - 1) as f32 * GAP) / across as f32 / TILE.x)
 }
 
-/// Middle, size and turn of a cover in a fan, from the top left of its tile. `open` goes from 0 to 1.
+/// Centre, size and rotation of a cover in a fan, from the top left of its tile. `open` goes from 0 to 1.
 fn fan(at: usize, count: usize, open: f32) -> (Vec2, f32, f32) {
     let grown = 1.0 + (OPEN - 1.0) * open;
     let turn = (7.0 + 3.0 * open).to_radians();
@@ -88,44 +88,37 @@ fn fan(at: usize, count: usize, open: f32) -> (Vec2, f32, f32) {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     layout: Res<Layout>,
     scroll: Res<Scroll>,
     screens: Query<(Entity, &Screen)>,
     mut app: ResMut<App>,
     mut flight: ResMut<Flight>,
     mut stage: ResMut<Stage>,
-    mut flows: Query<&mut Flow>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
     mut pictures: Query<&mut Picture>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let on = app.grid.in_tiles() && app.tab == Tab::Search;
     if !on {
         if let Some([root, _, plate, _]) = memory.parts.take() {
-            // The covers of the one that opens go on in the grid.
+            // The covers of the one that opens continue in the grid.
             flight.fan.clear();
             let opened = memory
                 .tiles
                 .iter()
                 .find(|shown| shown.tile.as_ref().is_some_and(|tile| Some(tile.id) == app.grid.open));
-            for cover in opened.into_iter().flat_map(|shown| &shown.covers).filter(|_| !still.0) {
+            for cover in opened.into_iter().flat_map(|shown| &shown.covers).filter(|_| !kit.still.0) {
                 flight.fan.insert(cover.game.clone(), cover.drawn);
-                commands.entity(cover.root).insert(Fade(0.0));
+                kit.commands.entity(cover.root).insert(Fade(0.0));
             }
-            if app.grid.open.is_some() && !still.0 && memory.here.at > 0.5 {
+            if app.grid.open.is_some() && !kit.still.0 && memory.here.at > 0.5 {
                 let corner = Vec2::new(memory.x.at, memory.y.at - memory.view.at()) + INSET;
                 flight.tile = Some(Rect::from_corners(corner, corner + memory.size));
-                commands.entity(plate).insert(Fade(0.0));
+                kit.commands.entity(plate).insert(Fade(0.0));
             }
-            if let Ok(mut flow) = flows.get_mut(root) {
-                flow.leave(0, Vec2::new(0.0, if app.grid.open.is_some() { 0.0 } else { -30.0 }));
-            }
+            kit.leave(root, 0, Vec2::new(0.0, if app.grid.open.is_some() { 0.0 } else { -30.0 }));
         }
         *memory = Memory { open: app.grid.open, ..default() };
         return;
@@ -139,7 +132,7 @@ pub fn update(
     let first = memory.parts.is_none() || memory.size != size;
     if first {
         if let Some([root, ..]) = memory.parts.take() {
-            commands.entity(root).despawn();
+            kit.commands.entity(root).despawn();
         }
         let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Search) else { return };
         let node = Node {
@@ -152,18 +145,18 @@ pub fn update(
             ..default()
         };
         let from = Vec2::new(0.0, if memory.open.is_some() { 0.0 } else { 50.0 });
-        let root = commands.spawn((node, Flow::arrive(0, from), Pickable::IGNORE, ChildOf(screen))).id();
+        let root = kit.commands.spawn((node, Flow::arrive(0, from), Pickable::IGNORE, ChildOf(screen))).id();
         let layer = |commands: &mut Commands| commands.spawn((filling(), Pickable::IGNORE, ChildOf(root))).id();
-        let below = layer(&mut commands);
+        let below = layer(&mut kit.commands);
         let plate =
-            commands.spawn((plate(at(0.0, 0.0, size.x, size.y), RADIUS * scale), Fade(0.0), ChildOf(root))).id();
-        let above = layer(&mut commands);
+            kit.commands.spawn((plate(at(0.0, 0.0, size.x, size.y), RADIUS * scale), Fade(0.0), ChildOf(root))).id();
+        let above = layer(&mut kit.commands);
         memory.parts = Some([root, below, plate, above]);
         (memory.size, memory.tiles) = (size, vec![]);
     }
     let Some([_, below, plate, above]) = memory.parts else { return };
 
-    // The plate, and the row it is in.
+    // The plate, and its row.
     let count = app.grid.tiles.len() + 1;
     let rows = count.div_ceil(across);
     let lead = if TOP + 2.0 * pitch.y <= layout.screen.y - INSET { 1.0 } else { 0.0 };
@@ -181,9 +174,9 @@ pub fn update(
         (memory.x, memory.y) = (Spring::rest(place.x), Spring::rest(place.y));
         memory.view = ScrollView::rest(rest(row));
     }
-    memory.x.follow(place.x, still.feel(Feel::QUICK), dt);
-    memory.y.follow(place.y, still.feel(Feel::QUICK), dt);
-    memory.view.follow(rest(row), still.feel(Feel::from(17.0)), dt);
+    memory.x.follow(place.x, kit.still.feel(Feel::QUICK), dt);
+    memory.y.follow(place.y, kit.still.feel(Feel::QUICK), dt);
+    memory.view.follow(rest(row), kit.still.feel(Feel::from(17.0)), dt);
     memory.here.follow(playing as u8 as f32, Feel::QUICK, dt);
     let (view, here) = (memory.view.at(), memory.here.at.clamp(0.0, 1.0));
     let corner = Vec2::new(memory.x.at, memory.y.at - view);
@@ -191,11 +184,11 @@ pub fn update(
         true => stretch(memory.x.speed() * 0.5).yx(),
         false => stretch(memory.y.speed() * 0.5),
     };
-    home::put(&mut commands, &mut poses, plate, corner, soft * (0.95 + 0.05 * here));
-    set(&mut fades, plate, here);
+    kit.put(plate, corner, soft * (0.95 + 0.05 * here));
+    set(&mut kit.fades, plate, here);
     stage.origin = corner + size / 2.0 + INSET;
 
-    // Only those near the screen exist.
+    // Only tiles near the screen exist.
     let seen = |index: usize| {
         let top = TOP + (index / across) as f32 * pitch.y - view;
         top + size.y > -pitch.y && top < layout.screen.y + pitch.y * 0.5
@@ -203,7 +196,7 @@ pub fn update(
     memory.tiles.retain(|shown| {
         let same = shown.index < count && app.grid.tiles.get(shown.index) == shown.tile.as_ref() && seen(shown.index);
         if !same {
-            shown.parts.iter().for_each(|part| commands.entity(*part).despawn());
+            shown.parts.iter().for_each(|part| kit.commands.entity(*part).despawn());
         }
         same
     });
@@ -212,9 +205,9 @@ pub fn update(
             continue;
         }
         let tile = app.grid.tiles.get(index);
-        let mut shown = spawn(&mut commands, [below, plate, above], &app, tile, index, size, scale);
-        // Closing a collection folds its first covers back.
-        if first && !still.0 && memory.open.is_some() && tile.map(|tile| tile.id) == memory.open {
+        let mut shown = spawn(&mut kit.commands, [below, plate, above], &app, tile, index, size, scale);
+        // Closing a collection moves its first covers back into the fan.
+        if first && !kit.still.0 && memory.open.is_some() && tile.map(|tile| tile.id) == memory.open {
             let corner = corner_of(index, across, pitch, view);
             let count = shown.covers.len();
             for (at, cover) in shown.covers.iter_mut().enumerate() {
@@ -231,36 +224,25 @@ pub fn update(
 
     for shown in &mut memory.tiles {
         let corner = corner_of(shown.index, across, pitch, view);
-        // They go before they get below the filters.
+        // They fade out before they get below the filters.
         let hidden = ((TOP - INSET - 4.0 - corner.y) / (size.y * 0.6)).clamp(0.0, 1.0);
         for part in shown.parts {
-            home::put(&mut commands, &mut poses, part, corner, Vec2::ONE);
-            set(&mut fades, part, 1.0 - hidden);
+            kit.put(part, corner, Vec2::ONE);
+            set(&mut kit.fades, part, 1.0 - hidden);
         }
         let chosen = playing && shown.index == selected;
-        shown.open.follow(chosen as u8 as f32, still.feel(Feel::POP), dt);
+        shown.open.follow(chosen as u8 as f32, kit.still.feel(Feel::POP), dt);
         let count = shown.covers.len();
         for (at, cover) in shown.covers.iter_mut().enumerate() {
             let [x, y, grown] = &mut cover.way;
-            x.follow(0.0, still.feel(Feel::NORMAL), dt);
-            y.follow(0.0, still.feel(Feel::NORMAL), dt);
-            grown.follow(1.0, still.feel(Feel::NORMAL), dt);
+            x.follow(0.0, kit.still.feel(Feel::NORMAL), dt);
+            y.follow(0.0, kit.still.feel(Feel::NORMAL), dt);
+            grown.follow(1.0, kit.still.feel(Feel::NORMAL), dt);
             let (middle, by, turn) = fan(at, count, shown.open.at);
             let middle = middle * scale + Vec2::new(x.at, y.at);
-            // It turns only once it is near.
+            // It rotates only once it is near.
             let near = 1.0 - (Vec2::new(x.at, y.at).length() / 300.0).min(1.0);
-            let wanted = Pose {
-                at: middle - COVER * scale / 2.0,
-                scale: Vec2::splat(by * grown.at),
-                tilt: turn * near,
-                ..default()
-            };
-            match poses.get_mut(cover.root) {
-                Ok(mut pose) => {
-                    _ = pose.set_if_neq(Pose { press: pose.press, drift: pose.drift, away: pose.away, ..wanted })
-                }
-                Err(_) => _ = commands.entity(cover.root).insert(wanted),
-            }
+            kit.turn(cover.root, middle - COVER * scale / 2.0, Vec2::splat(by * grown.at), turn * near);
             cover.drawn = Rect::from_center_size(corner + middle + INSET, COVER * scale * by * grown.at);
             let path = app.games.iter().find(|game| game.id == cover.game).and_then(|game| app.cover(game));
             if let Ok(mut picture) = pictures.get_mut(cover.picture)
@@ -308,7 +290,7 @@ fn spawn(
     words(commands, back, tile, [theme::WHITE, theme::SOFT], size, scale);
     let mut covers: Vec<Cover> = vec![];
     if let Some(tile) = tile {
-        // The middle one lies on top.
+        // The middle one is on top.
         for &at in tile.fan.iter().rev() {
             covers.push(cover(commands, top, app, at, scale));
         }
@@ -325,23 +307,11 @@ fn cover(commands: &mut Commands, top: Entity, app: &App, at: usize, scale: f32)
     let round = || BorderRadius::all(px(18.0 * scale));
     let node = Node { border_radius: round(), ..self::at(0.0, 0.0, size.x, size.y) };
     let shadow = BoxShadow::new(Color::NONE, px(0), px(10), px(0), px(26));
-    let card = (
-        node,
-        BackgroundColor(Color::NONE),
-        Paint(Color::srgb(0.086, 0.086, 0.106)),
-        shadow,
-        Shade(0.5),
-        Pose::default(),
-    );
+    let card = (node, BackgroundColor(Color::NONE), Paint(theme::CARD), shadow, Shade(0.5), Pose::default());
     let root = commands.spawn((card, Pickable::IGNORE, ChildOf(top))).id();
     if app.cover(game).is_none() {
-        let (words, letters) = home::fit(&crate::words::name(&game.title), size.x - 28.0, &[(22.0, 4), (18.0, 6)]);
-        let node = Node {
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            padding: px(14).all(),
-            ..filling()
-        };
+        let (words, letters) = fit(&crate::words::name(&game.title), size.x - 28.0, &[(22.0, 4), (18.0, 6)]);
+        let node = Node { padding: px(14).all(), ..centered(filling()) };
         let words =
             (theme::text(words, letters, 700, Color::NONE), TextLayout::justify(Justify::Center), Paint(theme::SOFT));
         commands.spawn((node, Pickable::IGNORE, ChildOf(root))).with_child(words);
@@ -375,13 +345,9 @@ fn words(
                 ..at(0.0, size.y - 62.0 * scale, size.x, 40.0)
             };
             let name = Node { flex_shrink: 1.0, min_width: px(0), overflow: Overflow::clip(), ..default() };
-            let count = if tile.count == 1 { "1 game".into() } else { format!("{} games", tile.count) };
+            let count = crate::words::games(tile.count);
             if tile.count == 0 {
-                let middle = Node {
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..at(0.0, 0.0, size.x, 334.0 * scale)
-                };
+                let middle = centered(at(0.0, 0.0, size.x, 334.0 * scale));
                 commands.spawn((middle, Pickable::IGNORE, ChildOf(parent))).with_child(label(
                     "Nothing here yet",
                     22.0,
@@ -398,12 +364,7 @@ fn words(
             });
         }
         None => {
-            let node = Node {
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                column_gap: px(18),
-                ..filling()
-            };
+            let node = Node { column_gap: px(18), ..centered(filling()) };
             commands.spawn((node, Pickable::IGNORE, ChildOf(parent))).with_children(|row| {
                 row.spawn(icon(Icon::Add, 34.0, ink));
                 row.spawn(label("New collection", 27.0, 700, ink));

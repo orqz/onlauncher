@@ -14,7 +14,7 @@ pub fn program() -> io::Result<String> {
 }
 
 #[cfg(windows)]
-pub fn note(_: &str) -> Option<String> {
+pub fn note() -> Option<String> {
     None
 }
 

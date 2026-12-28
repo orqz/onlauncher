@@ -1,5 +1,5 @@
-//! How the art behind everything is looked at. It has depth: it gives way when the selection or the screen moves, leans
-//! with the mouse and the right stick, and shakes like water when a game starts.
+//! The movement of the background art. It shifts when the selection or the screen changes, leans with the mouse and the
+//! right stick, and ripples like water when a game starts.
 use crate::{
     aside::Trip,
     motion::{Feel, Spring, Still},
@@ -12,14 +12,14 @@ use bevy::{
     window::WindowEvent,
 };
 
-/// How far the art leans at most, compared to its size. The shader shows it a little enlarged, which leaves room for it.
+/// How far the art leans at most, relative to its size. The shader enlarges it a little to leave room for that.
 const LEAN: Vec2 = Vec2::new(0.0095, 0.0055);
-/// Speed of the art after a step from one game to the next, and from one screen to another.
+/// Speed of the art after a step to the next game, and to another screen.
 const STEP: f32 = 0.11;
 const SCREEN: f32 = 0.75;
-/// Faster than this it never gets, however quickly somebody scrolls.
+/// The highest speed, however fast somebody scrolls.
 const FASTEST: f32 = 0.85;
-/// How fast a wave crosses the window, in window heights per second, and the seconds until it is gone.
+/// Speed of a wave in window heights per second, and the seconds until it is gone.
 const PACE: f32 = 2.1;
 const LASTS: f32 = 1.1;
 
@@ -29,9 +29,9 @@ pub struct Camera {
     goal: Vec2,
     swing: [Spring; 2],
     ring: Option<Ring>,
-    /// How far the window has grown over its frame to the edges of the screen, from 0 to 1.
+    /// How far the window has grown to the edges of the screen, from 0 to 1.
     pub beyond: f32,
-    /// How far the light has gone out, from the edges to the middle.
+    /// How dark it is, from the edges to the middle.
     pub dark: f32,
 }
 
@@ -50,19 +50,19 @@ impl Camera {
         }
     }
 
-    /// A single wave through the art, from here.
+    /// Sends a single wave through the art from this point.
     pub fn drop_at(&mut self, from: Vec2) {
         self.ring = Some(Ring { from, age: 0.0 });
     }
 
-    /// Where the art is, how much closer it has to be for its edges to stay out of sight, and how far the window reaches.
+    /// The offset of the art, the zoom that hides its edges, and how far the window reaches.
     pub fn look(&self) -> Vec4 {
         let swing = Vec2::new(self.swing[0].at, self.swing[1].at);
         let at = Vec2::new(self.lean[0].at, self.lean[1].at) + swing;
         Vec4::new(at.x, at.y, 2.2 * swing.abs().max_element(), self.beyond)
     }
 
-    /// Where the wave came from, how far it is, and how strong.
+    /// The origin of the wave, its distance, and its strength.
     pub fn wave(&self) -> Vec4 {
         self.ring.as_ref().map_or(Vec4::ZERO, |ring| {
             let left = 1.0 - ring.age / LASTS;
@@ -72,10 +72,11 @@ impl Camera {
 }
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.init_resource::<Camera>().add_systems(Update, (lean, sway).chain().after(Draw).before(crate::parts::Animate));
+    app.init_resource::<Camera>()
+        .add_systems(Update, (lean, move_camera).chain().after(Draw).before(crate::parts::Animate));
 }
 
-/// What is held or pointed at.
+/// Follows the stick or the mouse.
 fn lean(
     app: Res<App>,
     trip: Res<Trip>,
@@ -91,7 +92,7 @@ fn lean(
             *mouse = (moved.position / window.size().max(Vec2::ONE) * 2.0 - 1.0).clamp(Vec2::NEG_ONE, Vec2::ONE);
         }
     }
-    // Whoever uses something else is done with the mouse.
+    // Input from another device ends the lean of the mouse.
     if keys.read().any(|key| key.state == ButtonState::Pressed)
         || pads.iter().any(|pad| pad.get_just_pressed().next().is_some())
     {
@@ -99,12 +100,12 @@ fn lean(
     }
     let stick =
         pads.iter().map(Gamepad::right_stick).find(|tilt| tilt.length() > 0.12).map(|tilt| Vec2::new(tilt.x, -tilt.y));
-    // Elsewhere the stick scrolls, and the art is out of focus.
+    // Elsewhere the stick scrolls, and the art is blurred.
     let seen = matches!(Screen::of(&app), Screen::Library | Screen::Page) && !trip.is_away();
     camera.goal = if seen { stick.unwrap_or(*mouse) } else { Vec2::ZERO };
 }
 
-fn sway(
+fn move_camera(
     time: Res<Time>,
     still: Res<Still>,
     app: Res<App>,
@@ -121,9 +122,9 @@ fn sway(
     }
     let now = (Screen::of(&app), app.selected);
     if let Some((screen, selected)) = last.replace(now) {
-        // The page of a game opens and closes by itself.
+        // The page of a game has its own animation.
         if screen != now.0 && screen != Screen::Page && now.0 != Screen::Page {
-            // The screens pass by in front of it, and it follows more slowly.
+            // The screens move in front of it, and it follows more slowly.
             camera.push(Vec2::new(0.0, (now.0.order() - screen.order()).signum() as f32 * SCREEN));
         } else if screen == now.0 && selected != now.1 && screen == Screen::Library {
             camera.push(Vec2::new(0.0, if now.1 > selected { STEP } else { -STEP }));
@@ -148,7 +149,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_push_swings_out_and_comes_to_rest() {
+    fn a_push_swings_back_and_ends() {
         let mut camera = Camera::default();
         camera.push(Vec2::new(0.0, SCREEN));
         let mut furthest = 0.0_f32;

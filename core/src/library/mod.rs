@@ -1,14 +1,18 @@
 //! Finds installed games and starts them.
+mod appimage;
 pub mod arrange;
 pub mod backup;
 pub mod care;
 pub mod copies;
 pub mod disk;
+mod exe;
 pub mod facts;
-mod launch;
+mod inside;
+pub(crate) mod launch;
 mod local;
 mod options;
 pub mod own_art;
+pub(crate) mod own_look;
 mod own_shots;
 pub mod owned;
 mod peek;
@@ -25,8 +29,10 @@ use crate::model::*;
 pub use launch::{Refused, launch, open_folder, open_steam_options, open_url};
 pub use local::{add_game, add_path, forget};
 pub use options::{
-    Abilities, Runner, Way, abilities, join_args, join_env, own_prefix, runners, split_args, split_env, steam_line, way,
+    Abilities, Cannot, Runner, Way, abilities, join_args, join_env, own_prefix, runners, split_args, split_env,
+    steam_line, way,
 };
+pub use own_look::icon;
 pub use own_shots::{OwnShot, own_shots};
 pub use peek::{Kind, Peek, peek};
 pub use pick::pick;
@@ -35,7 +41,7 @@ use std::path::PathBuf;
 pub use stores::{Update, screenshots, updates};
 pub(crate) use stores::{installed_extras, mentions_anticheat, windows_folder};
 
-/// What came of adding something the user picked.
+/// The result of adding something the user picked.
 pub enum Added {
     Game,
     Emulator(String),
@@ -53,12 +59,13 @@ pub fn scan(config: &Config) -> Vec<Game> {
     games.extend(roms::scan(config));
     let mut seen = std::collections::HashSet::new();
     games.retain(|g| seen.insert(g.id.clone()));
+    crate::meta::pictures::add_saved(&mut games, config);
     games.sort_by_cached_key(|g| (std::cmp::Reverse(g.last_played.unwrap_or(0)), g.title.to_lowercase()));
     games
 }
 
-/// When games that are not in the list yet came to this computer, in Unix seconds. The first time that is when
-/// their folder was made, afterwards it is `now`. Blocking; the caller keeps the answer in [`Library::added`].
+/// When games that are not in the list yet came to this computer, in Unix seconds. The first time that is when their
+/// folder was made, afterwards it is `now`. Blocking. The caller keeps the answer in [`Library::added`].
 pub fn newly_added(games: &[Game], library: &Library, now: u64) -> std::collections::BTreeMap<String, u64> {
     let first = library.added.is_empty();
     let made = |game: &Game| {
@@ -67,7 +74,7 @@ pub fn newly_added(games: &[Game], library: &Library, now: u64) -> std::collecti
         Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs().min(now))
     };
     let new = games.iter().filter(|game| !library.added.contains_key(&game.id));
-    // Without a date it has been there for a while, for all anyone knows.
+    // Without a date it counts as old.
     new.map(|game| (game.id.clone(), if first { made(game).unwrap_or(0) } else { now })).collect()
 }
 

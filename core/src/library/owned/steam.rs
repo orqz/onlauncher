@@ -9,7 +9,6 @@ use serde_json::Value;
 const PRIVATE: &str = "Steam keeps your game list private. Set \"Game details\" to public in Steam's privacy settings, \
                        or use a key from the same account.";
 
-/// Blocking.
 pub(super) fn fetch(key: &Secret, profile: &str) -> Result<Vec<SteamApp>, Trouble> {
     let id = account(key, profile)?;
     let query = format!("steamid={id}&include_appinfo=1&include_played_free_games=1");
@@ -17,8 +16,7 @@ pub(super) fn fetch(key: &Secret, profile: &str) -> Result<Vec<SteamApp>, Troubl
     parse_games(&answer).ok_or_else(|| Trouble::Lasting(PRIVATE.into()))
 }
 
-/// None when Steam keeps the list to itself: the answer is then empty, while an
-/// account without games still has a count.
+/// None when Steam keeps the list private: the answer is then empty, while an account without games still has a count.
 fn parse_games(answer: &Value) -> Option<Vec<SteamApp>> {
     let response = &answer["response"];
     let Some(games) = response["games"].as_array() else {
@@ -28,7 +26,7 @@ fn parse_games(answer: &Value) -> Option<Vec<SteamApp>> {
 }
 
 fn parse_game(game: &Value) -> Option<SteamApp> {
-    /// Steam says the second day of 1970 when it does not know.
+    /// Steam writes the second day of 1970 when it does not know.
     const UNKNOWN: u64 = 86_400;
     Some(SteamApp {
         id: game["appid"].as_u64()?.try_into().ok()?,

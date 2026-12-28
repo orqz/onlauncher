@@ -1,16 +1,9 @@
-//! Small pieces shared by the screens with long lists.
-use super::Draw;
-use crate::words;
+//! One line of text that ends in "…" when there is no room for all of it.
+use crate::{views::Draw, words};
 use bevy::{prelude::*, text::TextLayoutInfo};
-use onlauncher_core::Deal;
 
 pub fn plugin(app: &mut bevy::app::App) {
     app.add_systems(Update, cut.after(Draw));
-}
-
-/// The store of an offer. Prices from another country are not what the user would pay, so it says so.
-pub fn store(deal: &Deal) -> String {
-    if deal.us_only { format!("{}, US price", deal.store) } else { deal.store.clone() }
 }
 
 /// Shortens one line of text with "…" until it fits its parent, which should clip.
@@ -50,33 +43,6 @@ fn cut(mut texts: Query<(&mut Cut, &mut Text, Ref<TextLayoutInfo>, &ChildOf)>, n
             let keep = ((length as f32 * room / layout.size.x) as usize).min(length.saturating_sub(2));
             let short: String = cut.full.chars().take(keep).collect();
             text.0 = format!("{}…", short.trim_end());
-        }
-    }
-}
-
-#[cfg(test)]
-pub mod tests {
-    use super::*;
-
-    /// Runs a screen's systems without a window or graphics card.
-    pub fn stage(state: crate::state::App, screen: super::super::Screen) -> App {
-        let mut app = App::new();
-        app.insert_resource(state)
-            .init_resource::<Time>()
-            .init_resource::<UiScale>()
-            .init_resource::<Assets<Image>>()
-            .init_resource::<crate::art::Art>()
-            .init_resource::<crate::input::Scroll>()
-            .init_resource::<crate::worker::Worker>();
-        app.world_mut().spawn(Window { resolution: (1920, 1080).into(), ..default() });
-        app.world_mut().spawn((screen, Node::default()));
-        app
-    }
-
-    pub fn run(app: &mut App, seconds: f32) {
-        for _ in 0..(seconds * 60.0) as u32 {
-            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(1.0 / 60.0));
-            app.update();
         }
     }
 }

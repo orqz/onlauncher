@@ -20,18 +20,15 @@ pub struct Facts {
     /// Unix seconds.
     pub released: Option<u64>,
     pub controller: Option<Controller>,
-    /// Has something for one player.
     pub solo: bool,
-    /// Has something for several players, with or against each other.
+    /// For several players, with or against each other.
     pub together: bool,
     pub coop: bool,
     /// Several players in front of one screen.
     pub couch: bool,
     /// How long the story takes.
     pub hours: Option<f32>,
-    /// Bytes on disk.
     pub size: Option<u64>,
-    /// Name of the drive it is on.
     pub drive: Option<String>,
 }
 
@@ -41,7 +38,7 @@ impl Facts {
         crate::history::Date::from_number(days).year.try_into().ok()
     }
 
-    /// Keeps what is known already.
+    /// Fills in what is missing here.
     fn add(&mut self, other: Facts) {
         if self.genres.is_empty() {
             self.genres = other.genres;

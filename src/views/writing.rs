@@ -1,14 +1,16 @@
-//! The line that is being written, and the keyboard below it. Both lie over everything else.
+//! The line that is being written, and the keyboard below it. Both are on top of everything else.
 use super::{Draw, differs, unit};
 use crate::{
-    backdrop::{Boot, INSET, Stage},
+    backdrop::{INSET, Stage},
     input::Click,
-    motion::{Feel, Spring, Still, snap},
+    motion::{Feel, Spring, Still, passed, snap},
     parts::{
-        self, Covered, Fade, Flow, Icon, Paint, Pose, Press, at, filling, icon, label, pill, plate, prompt::prompt,
+        self, Covered, Fade, Flow, Icon, Paint, Pose, Press, at, centered, filling, icon, label, pill, plate,
+        prompt::prompt,
     },
     state::{Action, App},
     theme,
+    views::booted,
 };
 use bevy::prelude::*;
 use onlauncher_core::{
@@ -23,10 +25,10 @@ const BOTTOM: f32 = INSET + 62.0;
 /// Its top while it writes for another program, with room for the other forms of a letter.
 const LIVE_TOP: f32 = 96.0;
 const RADIUS: f32 = 26.0;
-/// Colours are mixed as light, so these are fainter than they look.
+/// Colours are mixed in linear light, so these look brighter than their numbers.
 const FILL: f32 = 0.0165;
 const SOFT_FILL: f32 = 0.007;
-/// A form of a letter in the list above its key.
+/// Size of a form of a letter in the list above its key.
 const FORM: f32 = 76.0;
 
 fn size() -> Vec2 {
@@ -34,7 +36,7 @@ fn size() -> Vec2 {
     grid * (KEY + GAP) - GAP + 2.0 * PAD
 }
 
-/// Where a key is in the panel.
+/// The place of a key in the panel.
 fn place(cap: &Cap) -> Rect {
     let corner = Vec2::new(cap.column as f32, cap.row as f32) * (KEY + GAP) + PAD;
     Rect::from_corners(corner, corner + Vec2::new(cap.width as f32 * (KEY.x + GAP) - GAP, KEY.y))
@@ -42,7 +44,7 @@ fn place(cap: &Cap) -> Rect {
 
 #[derive(Component)]
 pub struct Over;
-/// The text on both sides of the cursor.
+/// The text before or after the cursor.
 #[derive(Component)]
 struct Half {
     after: bool,
@@ -51,7 +53,7 @@ struct Half {
 struct Caret;
 #[derive(Component)]
 struct Row;
-/// The letter or name on a key, by its place in `Typist::caps`.
+/// The letter or name on a key, by its index in `Typist::caps`.
 #[derive(Component)]
 struct Glyph(usize);
 #[derive(Component)]
@@ -69,31 +71,30 @@ pub fn plugin(app: &mut bevy::app::App) {
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn((Over, filling(), Pickable::IGNORE, GlobalZIndex(40)));
         })
-        .add_systems(Update, (build, text, keys, fly).chain().in_set(Draw).run_if(|boot: Res<Boot>| boot.ready()));
+        .add_systems(Update, (build, text, keys, fly).chain().in_set(Draw).run_if(booted));
     #[cfg(target_os = "linux")]
     app.add_systems(Update, (build, keys).chain().after(Draw).before(parts::Animate).run_if(crate::over::is_typing));
 }
 
-/// Below the keyboard while it writes for another program.
+/// The bottom of the keyboard while it writes for another program.
 #[cfg(target_os = "linux")]
 pub fn live_bottom() -> f32 {
     LIVE_TOP + size().y
 }
 
-/// Takes all of it away at once.
 #[cfg(target_os = "linux")]
 pub fn clear(over: Entity, commands: &mut Commands) {
     commands.entity(over).despawn_related::<Children>();
     commands.insert_resource(Shown::default());
 }
 
-/// What there is of it now.
+/// The parts that currently exist.
 #[derive(Resource, Default)]
 pub struct Shown {
     seen: Spring,
-    /// Catches clicks that would go to the screen behind.
+    /// Catches clicks that would go to the screen behind it.
     catcher: Option<Entity>,
-    /// The words above the text, and all of the text with them.
+    /// The label above the text, and the parent of the text.
     head: Option<(String, Entity)>,
     hints: Option<Entity>,
     panel: Option<Panel>,
@@ -102,13 +103,13 @@ pub struct Shown {
 struct Panel {
     root: Entity,
     plate: Entity,
-    /// What is printed on the controller, as the keys show some of its buttons.
+    /// The type of the controller, as the keys show some of its buttons.
     brand: Brand,
     /// Left, top and width of the plate.
     spot: Option<[Spring; 3]>,
-    /// Letters that have left for the text.
+    /// The number of letters that have flown to the text.
     sent: u32,
-    /// The other forms of a letter, and what they looked like.
+    /// The other forms of a letter, and what they were built from.
     forms: Option<((Vec<char>, usize), Entity)>,
 }
 
@@ -123,7 +124,7 @@ fn build(
 ) {
     let shown = &mut *shown;
     let wanted = app.writing.is_some() as u8 as f32;
-    shown.seen.follow(wanted, Feel::NORMAL, time.delta_secs().min(0.05));
+    shown.seen.follow(wanted, Feel::NORMAL, passed(&time));
     let covered = shown.seen.at.clamp(0.0, 1.0);
     let writing = app.writing.as_ref();
     if stage.covered != covered {
@@ -207,7 +208,7 @@ fn head(commands: &mut Commands, over: Entity, name: &str, from: Vec2) -> Entity
         .id()
 }
 
-/// What Enter and Escape do, for those with a real keyboard.
+/// What Enter and Escape do, for users with a real keyboard.
 fn hints(commands: &mut Commands, over: Entity, app: &App) -> Entity {
     let row = Node {
         position_type: PositionType::Absolute,
@@ -237,7 +238,7 @@ fn hints(commands: &mut Commands, over: Entity, app: &App) -> Entity {
 /// The panel and the plate in it.
 fn keyboard(commands: &mut Commands, over: Entity, app: &App, caps: &[Cap], from: Vec2) -> (Entity, Entity) {
     let size = size();
-    // Other programs have their line of text at the bottom.
+    // Other programs often have their text at the bottom.
     let live = app.writing.as_ref().is_some_and(|writing| writing.live);
     let (top, bottom) = if live { (px(LIVE_TOP), auto()) } else { (auto(), px(BOTTOM)) };
     let node = Node {
@@ -257,10 +258,8 @@ fn keyboard(commands: &mut Commands, over: Entity, app: &App, caps: &[Cap], from
         let place = place(cap);
         Node {
             border_radius: BorderRadius::all(px(RADIUS)),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
             column_gap: px(14),
-            ..at(place.min.x, place.min.y, place.width(), place.height())
+            ..centered(at(place.min.x, place.min.y, place.width(), place.height()))
         }
     };
     commands.spawn(layer()).with_children(|light| {
@@ -339,7 +338,7 @@ fn text(
             text.0.clone_from(wanted);
         }
     }
-    // Breathes while nothing is typed.
+    // Blinks softly while nothing is typed.
     let seen = if still.0 { 1.0 } else { 0.5 + 0.5 * (*calm * 5.0).cos() };
     for mut fade in &mut carets {
         fade.set_if_neq(Fade(seen));
@@ -351,7 +350,7 @@ fn text(
         };
         let unit = row.inverse_scale_factor();
         let [wide, room, before] = [row, line, before].map(|node| node.size().x * unit);
-        // In a line that is too long, the part around the cursor is seen.
+        // When a line is too long, the part around the cursor is visible.
         let spare = ((wide - room) / 2.0).max(0.0);
         let shift = (room / 2.0 - 60.0 - (before - wide / 2.0)).clamp(-spare, spare).round();
         if pose.at.x != shift {
@@ -399,8 +398,8 @@ fn keys(
     let focus = place(&typist.focus());
     let goals = [focus.min.x, focus.min.y, focus.width()];
     let spot = panel.spot.get_or_insert(goals.map(Spring::rest));
-    let dt = time.delta_secs().min(0.05);
-    // Never behind the thumb.
+    let dt = passed(&time);
+    // The plate never lags behind the input.
     spot.iter_mut().zip(goals).for_each(|(spring, goal)| spring.follow(goal, still.feel(Feel::from(46.0)), dt));
     let sent = std::mem::replace(&mut panel.sent, writing.sent) != writing.sent;
     if let Ok((mut pose, mut node, mut press)) = plates.get_mut(panel.plate) {
@@ -475,10 +474,6 @@ fn keys(
     }
 }
 
-fn centered(node: Node) -> Node {
-    Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..node }
-}
-
 fn fly(
     time: Res<Time>,
     window: Single<&Window>,
@@ -489,7 +484,7 @@ fn fly(
 ) {
     let to = carets.iter().next().map(|place| place.translation / unit(&window, &scale));
     for (entity, mut flight, mut pose, mut fade) in &mut flights {
-        flight.way.follow(1.0, Feel::QUICK, time.delta_secs().min(0.05));
+        flight.way.follow(1.0, Feel::QUICK, passed(&time));
         let (way, Some(to)) = (flight.way.at, to) else {
             commands.entity(entity).despawn();
             continue;
@@ -498,7 +493,7 @@ fn fly(
             commands.entity(entity).despawn();
             continue;
         }
-        // It grows into the size of the text.
+        // It grows to the size of the text.
         pose.set_if_neq(Pose { at: flight.from.lerp(to, way), scale: Vec2::splat(1.0 + 0.9 * way), ..*pose });
         fade.set_if_neq(Fade(1.0 - way * way));
     }

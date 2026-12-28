@@ -1,5 +1,5 @@
-//! A quick look at what a folder or file has to offer, before anything is added.
-use super::{Added, local, roms};
+//! A quick look at what a folder or file holds, before anything is added.
+use super::{Added, inside, local, roms};
 use crate::emulators::{
     self,
     host::{Host, extension},
@@ -9,8 +9,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Files and folders looked at before giving up, and the time that may take. A folder of ROMs stays far below
-/// this, while a whole drive is left alone soon.
+/// Files and folders looked at before giving up. A folder of ROMs stays far below this, while a whole drive is given up
+/// soon.
 const STEPS: usize = 12_000;
 const PATIENCE: Duration = Duration::from_millis(1200);
 const COVERS: usize = 3;
@@ -20,11 +20,10 @@ pub enum Kind {
     Folder,
     /// A ROM of a console that is known.
     Game,
-    /// The name of the emulator.
     Emulator(String),
     /// Could be a game or an emulator.
     Program,
-    /// Starts something, but says nothing about what.
+    /// Starts something, but does not say what.
     Shortcut,
     /// A game of a console that only the user knows.
     Disc,
@@ -35,25 +34,22 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peek {
     pub kind: Kind,
-    /// Games that adding it would bring.
     pub games: usize,
-    /// There is more than could be looked at.
     pub more: bool,
-    /// Pictures that lie next to the games.
     pub covers: Vec<PathBuf>,
-    /// Consoles the games are for.
     pub consoles: Vec<String>,
-    /// What plays them and whether it is there. The first thing that is missing, if anything is.
+    /// What plays them and whether it is there. The first missing thing, if anything is missing.
     pub needs: Option<(String, bool)>,
+    pub program: Option<PathBuf>,
 }
 
 impl Peek {
     fn new(kind: Kind) -> Self {
-        Self { kind, games: 0, more: false, covers: vec![], consoles: vec![], needs: None }
+        Self { kind, games: 0, more: false, covers: vec![], consoles: vec![], needs: None, program: None }
     }
 }
 
-/// Looks without changing anything. `wanted` is asked all the time, and None is returned once it says no.
+/// Changes nothing. `wanted` is asked before every step, and None is returned once it says no.
 pub fn peek(path: &Path, config: &Config, wanted: &dyn Fn() -> bool) -> Option<Peek> {
     peek_on(&Host::current(), path, config, wanted)
 }
@@ -63,7 +59,7 @@ fn peek_on(host: &Host, path: &Path, config: &Config, wanted: &dyn Fn() -> bool)
         return None;
     }
     if path.is_dir() && !host.is_program(path) {
-        return folder(path, config, wanted);
+        return folder(host, path, config, wanted);
     }
     // Trying it on a copy gives the same answer as adding it.
     let mut copy = config.clone();
@@ -84,9 +80,9 @@ fn peek_on(host: &Host, path: &Path, config: &Config, wanted: &dyn Fn() -> bool)
     wanted().then_some(look)
 }
 
-fn folder(path: &Path, config: &Config, wanted: &dyn Fn() -> bool) -> Option<Peek> {
+fn folder(host: &Host, path: &Path, config: &Config, wanted: &dyn Fn() -> bool) -> Option<Peek> {
     let mut look = Peek::new(Kind::Folder);
-    // The top of a drive is never worth the walk.
+    // The top of a drive is never a folder of games.
     if path.parent().is_none() {
         look.more = true;
         return Some(look);
@@ -103,6 +99,14 @@ fn folder(path: &Path, config: &Config, wanted: &dyn Fn() -> bool) -> Option<Pee
     let games = roms::find(&[path.to_owned()], config, &mut go_on);
     if !wanted() {
         return None;
+    }
+    // Data files of a game can look like discs of an unknown console.
+    if games.iter().all(|game| matches!(&game.launch, LaunchTarget::Rom { system, .. } if system == "unknown"))
+        && let Some(program) = inside::program(path, host)
+    {
+        let game: Vec<_> = local::game(&program, host).into_iter().collect();
+        look.games = 1;
+        return Some(Peek { consoles: vec![], program: Some(program), ..describe(look, &game, config) });
     }
     look.games = games.len();
     look.more = more;
@@ -153,16 +157,25 @@ mod tests {
         assert_eq!(look("Game Boy Advance/One.gba").kind, Kind::Game);
         assert!(matches!(look("Saves/One.sav").kind, Kind::Refused(_)));
         assert!(matches!(look("gone").kind, Kind::Refused(_)));
-        assert!(matches!(folder(&dir.0.join("gone"), &config, &|| true).unwrap().kind, Kind::Refused(_)));
+        assert!(matches!(
+            folder(&test_host(&dir.0), &dir.0.join("gone"), &config, &|| true).unwrap().kind,
+            Kind::Refused(_)
+        ));
         dir.program("PCSX2-x64.AppImage");
         assert_eq!(look("PCSX2-x64.AppImage").kind, Kind::Emulator("PCSX2".into()));
+        let quail = dir.program("Quail/quail");
+        dir.file("Quail/data.bin", [0; 64]);
+        let found = look("Quail");
+        assert_eq!((found.kind, found.games, found.program), (Kind::Folder, 1, Some(quail)));
+        dir.program("Game Boy Advance/tool");
+        assert_eq!((look("Game Boy Advance").games, look("Game Boy Advance").program), (4, None));
         dir.program("Cake");
         assert_eq!(look("Cake").kind, Kind::Program);
         assert_eq!(serde_json::to_string(&config).unwrap(), serde_json::to_string(&Config::default()).unwrap());
     }
 
     #[test]
-    fn stops_when_nobody_wants_to_know_any_more() {
+    fn stops_when_the_receiver_is_gone() {
         let dir = TempDir::new("peek-stop");
         (0..50).for_each(|n| _ = dir.file(&format!("{n}.gba"), b""));
         let asked = Cell::new(0);

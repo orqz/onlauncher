@@ -1,4 +1,4 @@
-//! Add games: going through folders, the questions some files need, and what can be done with each of them.
+//! Add games: opening folders, the questions about some files, and the actions for each entry.
 use super::{Action, App, Entry, Opening, Question, Row, Tab, home, moved, name_of, scout::Scout};
 use crate::{
     sound::Cue,
@@ -14,22 +14,22 @@ use std::{
     time::Instant,
 };
 
-/// Rows above and below the selected one that are looked into.
+/// Rows above and below the selected one that are scanned.
 const AROUND: usize = 5;
-/// Seconds the selection has to rest before anything is looked into.
+/// Seconds the selection has to rest before anything is scanned.
 const REST: f32 = 0.12;
 
 #[derive(Default)]
 pub struct Browse {
     /// The button in focus. None is the list.
     pub button: Option<usize>,
-    /// What was just pressed without a pointer: a button, or None for the list.
+    /// The part that was just pressed without a pointer: a button, or None for the list.
     pub tap: Option<Option<usize>>,
-    /// What was added last.
+    /// The last thing that was added.
     pub joined: Option<Joined>,
-    /// What was found, and in which round.
+    /// The scan results, with their round.
     looks: HashMap<PathBuf, (u64, Peek)>,
-    /// Goes up when something is added or removed, since that can change what is found.
+    /// Goes up when something is added or removed, since that can change the results.
     round: u64,
     scout: Scout,
 }
@@ -44,26 +44,26 @@ impl Browse {
         self.looks.get(path).map(|(_, look)| look)
     }
 
-    pub fn learn(&mut self, path: PathBuf, round: u64, look: Peek) {
+    pub fn receive(&mut self, path: PathBuf, round: u64, look: Peek) {
         if round == self.round + 1 {
             self.looks.insert(path, (round, look));
         }
     }
 
-    /// The last answer stays until there is a newer one.
+    /// An old result stays until there is a newer one.
     fn outdated(&self, path: &Path) -> bool {
         self.looks.get(path).is_none_or(|(round, _)| *round != self.round + 1)
     }
 }
 
-/// What a button next to the list does.
+/// The action of a button next to the list.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Choice {
     /// Adds a folder with this many games.
     AddAll(usize),
     AddFolder,
     Add,
-    /// It is in the library as part of a folder.
+    /// Already in the library as part of a folder.
     Included,
     Open,
     Up,
@@ -73,17 +73,17 @@ pub enum Choice {
     Cancel,
 }
 
-/// How something got into the library.
+/// Why something is in the library.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Known {
     No,
     Added,
-    /// By adding a folder it is in.
+    /// A parent folder was added.
     Within,
 }
 
 impl App {
-    /// The folder or file the left side is about.
+    /// The folder or file that the left side describes.
     pub fn subject(&self) -> Option<&Path> {
         match &self.question {
             Some(Question::GameOrEmulator(path) | Question::EmulatorConsole(path) | Question::RomConsole(path)) => {
@@ -103,9 +103,13 @@ impl App {
         if single.any(|added| added == path) {
             return Known::Added;
         }
-        // Programs in a folder of ROMs do not come along.
+        let program = self.browse.look(path).and_then(|look| look.program.as_ref());
+        if program.is_some_and(|program| config.local_games.contains(program)) {
+            return Known::Added;
+        }
+        // A folder of ROMs does not include its programs.
         let game = self.browse.look(path).is_some_and(|look| match look.kind {
-            Kind::Folder => look.games > 0,
+            Kind::Folder => look.games > 0 && look.program.is_none(),
             Kind::Game | Kind::Disc => true,
             _ => false,
         });
@@ -142,11 +146,11 @@ impl App {
         }
     }
 
-    /// Looks into what is on screen, the selected thing first, and into nothing when this screen is not open.
+    /// Scans what is on screen, the selection first. Scans nothing while another screen is open.
     pub(super) fn look_around(&mut self, worker: &Worker) {
         let mut wanted = vec![];
         if self.tab == Tab::Add && self.question.is_none() {
-            // Whatever is under way may go on while the selection moves past.
+            // Running scans may go on while the selection moves.
             if self.settle < REST {
                 return;
             }
@@ -161,7 +165,7 @@ impl App {
                 }
             }
         }
-        // Rounds of the scout start at 1.
+        // The scout's rounds start at 1.
         self.browse.scout.send(wanted, self.browse.round + 1, &self.config, worker);
     }
 
@@ -272,7 +276,7 @@ impl App {
         }
     }
 
-    /// How many answers the open question has.
+    /// The number of answers to the open question.
     pub fn answers(&self) -> usize {
         match self.question {
             Some(Question::GameOrEmulator(_)) => 2,
@@ -309,7 +313,7 @@ impl App {
                 self.question = None;
                 match emulators::use_for_console(id, &path, &mut self.config) {
                     Ok(()) => {
-                        // It may have been added as a game by mistake before.
+                        // It may have been added as a game by mistake.
                         self.config.local_games.retain(|game| *game != path);
                         self.added(
                             &path,
@@ -339,7 +343,7 @@ impl App {
     }
 
     pub(super) fn show_folder(&mut self, path: PathBuf, entries: Option<Vec<Entry>>) {
-        // Anything else is an answer to a folder the user has already moved on from.
+        // The answer is for a folder that the user has already left.
         let Some(opening) = self.opening.take_if(|o| o.path == path) else { return };
         let left = self.folder.replace(path);
         self.browse.button = None;
@@ -353,7 +357,7 @@ impl App {
             self.cue = Some(Cue::Error);
         }
         let entries = entries.unwrap_or_default();
-        // Files may have come or gone since the last time.
+        // Files may have changed since the last time.
         for entry in &entries {
             if let Some((round, _)) = self.browse.looks.get_mut(&entry.path) {
                 *round = 0;
@@ -387,6 +391,9 @@ impl App {
     }
 
     fn add(&mut self, path: PathBuf, worker: &Worker) {
+        if let Some(program) = self.browse.look(&path).and_then(|look| look.program.clone()) {
+            return self.ask(Question::GameOrEmulator(program), 0);
+        }
         let message = match library::add_path(&path, &mut self.config) {
             Ok(Added::Game | Added::RomFolder) => "Added to your library".into(),
             Ok(Added::Emulator(emulator)) => format!("{emulator} is ready to use"),
@@ -405,7 +412,10 @@ impl App {
     }
 
     fn remove(&mut self, path: &Path, worker: &Worker) {
-        if !library::forget(path, &mut self.config) {
+        let program = self.browse.look(path).and_then(|look| look.program.clone());
+        let mut forget = |path: &Path| library::forget(path, &mut self.config);
+        // Either the folder was added or the game in it.
+        if !forget(path) && !program.is_some_and(|program| forget(&program)) {
             return;
         }
         self.cue = Some(Cue::Shelf);
@@ -427,7 +437,7 @@ impl App {
     }
 }
 
-/// Starting points for finding games: common folders, then drives, then what was added before.
+/// Starting places: common folders, then drives, then what was added before.
 pub fn places(config: &Config) -> Vec<Row> {
     let home = home();
     let common = ["Games", "Downloads", "Desktop", "Documents"].map(|folder| home.join(folder));
@@ -438,7 +448,7 @@ pub fn places(config: &Config) -> Vec<Row> {
     #[cfg(not(windows))]
     places.extend(["/", "/mnt", "/media", "/run/media", "/Volumes", "/Applications"].map(PathBuf::from));
     places.retain(|path| path.is_dir());
-    // Also when they are gone, so that they can still be removed.
+    // Even when they are gone, so that they can still be removed.
     for path in config.rom_dirs.iter().chain(&config.local_games).chain(config.emulators.values()) {
         if !places.contains(path) {
             places.push(path.clone());
@@ -453,7 +463,7 @@ fn entry(path: PathBuf) -> Entry {
     Entry { path, folder }
 }
 
-/// Folders first, then files, leaving out hidden files and ones that are never games.
+/// Folders first, then files. Leaves out hidden files and those that are never games.
 fn list(path: &Path) -> Option<Vec<Entry>> {
     const SKIP: [&str; 16] = [
         "dll", "txt", "ini", "log", "dat", "json", "xml", "png", "jpg", "ico", "pdf", "html", "sys", "msi", "url",
@@ -506,7 +516,7 @@ mod tests {
         assert_eq!((selected(&app).as_str(), app.rows.len(), app.locked), ("up", 1, false));
         go(&mut app, &worker, &[Action::Back]);
         assert_eq!(selected(&app), "inner");
-        // The row for going up lands in the same place as going back.
+        // The row for going up has the same result as going back.
         go(&mut app, &worker, &[Action::Up, Action::Accept]);
         assert_eq!((selected(&app).as_str(), app.trail.len()), ("b", 1));
         go(&mut app, &worker, &[Action::Back]);
@@ -516,7 +526,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// Waits until the selected thing was looked into.
+    /// Waits until the selection was scanned.
     fn wait_for_look(app: &mut App, worker: &Worker) {
         let start = Instant::now();
         app.settle = 1.0;
@@ -546,7 +556,7 @@ mod tests {
         let folder = root.join("Game Boy Advance");
         assert_eq!((app.config.rom_dirs.clone(), app.known(&folder)), (vec![folder.clone()], Known::Added));
         assert_eq!(app.choices(), [Choice::Open, Choice::Remove]);
-        // Games inside came along and can't be removed one by one.
+        // Games inside belong to the folder and can't be removed one by one.
         go(&mut app, &worker, &[Action::Accept]);
         assert_eq!(selected(&app), "One.gba");
         wait_for_look(&mut app, &worker);

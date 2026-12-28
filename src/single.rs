@@ -1,4 +1,4 @@
-//! Only one onlauncher runs at a time. Starting it again brings the first one back.
+//! Makes sure that only one onlauncher runs. Starting it again shows the first one.
 use onlauncher_core::data_dir;
 use std::{
     fs::{File, OpenOptions},
@@ -11,39 +11,39 @@ use std::{
 
 const LOCK: &str = "running.lock";
 const PORT: &str = "running.port";
-/// The port again, and the word that has to be said there. Only this user can read it: a port is open to everybody on
-/// the computer.
+/// The port again, and the key that a message needs. Only this user can read the file, while a port is open to
+/// everybody on the computer.
 const KEY: &str = "running.key";
 const SHOW: &str = "onlauncher: show";
 /// Followed by the game to start.
 const PLAY: &str = "onlauncher: play ";
-/// Far longer than any id. More than this is not from here.
+/// Far longer than any id.
 const LONGEST: u64 = 4096;
 
-/// Held for as long as onlauncher runs. The system lets go of the lock, even after a crash.
-pub struct Bell {
+/// Held for as long as onlauncher runs. The system releases the lock, even after a crash.
+pub struct InstanceLock {
     _lock: Option<File>,
     listener: Option<(TcpListener, String)>,
 }
 
-/// The game that this start is for, as shortcuts and `--play` name it.
+/// The game to start, from `--play` as used by shortcuts.
 pub fn wanted() -> Option<String> {
     let mut words = std::env::args().skip_while(|word| word != onlauncher_core::library::PLAY).skip(1);
     words.next().filter(|game| !game.trim().is_empty())
 }
 
-/// None when another onlauncher is running, which was asked to show itself or to start the game.
-pub fn claim(game: Option<&str>) -> Option<Bell> {
+/// None when another onlauncher is running. That one was asked to show itself or to start the game.
+pub fn claim(game: Option<&str>) -> Option<InstanceLock> {
     claim_in(&data_dir(), game)
 }
 
-fn claim_in(dir: &Path, game: Option<&str>) -> Option<Bell> {
+fn claim_in(dir: &Path, game: Option<&str>) -> Option<InstanceLock> {
     let _ = std::fs::create_dir_all(dir);
     let lock = match File::create(dir.join(LOCK)) {
         Ok(file) => match file.try_lock() {
             Ok(()) => Some(file),
             Err(std::fs::TryLockError::WouldBlock) => {
-                ring(dir, game);
+                notify_first(dir, game);
                 return None;
             }
             // Some network drives have no locks. Two copies are better than none.
@@ -52,27 +52,27 @@ fn claim_in(dir: &Path, game: Option<&str>) -> Option<Bell> {
         Err(_) => None,
     };
     let listener = lock.as_ref().and_then(|_| listen(dir).ok());
-    Some(Bell { _lock: lock, listener })
+    Some(InstanceLock { _lock: lock, listener })
 }
 
-/// Reachable from this computer only.
+/// Only reachable from this computer.
 fn listen(dir: &Path) -> std::io::Result<(TcpListener, String)> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
     let key = random();
-    // First, so that whoever knows the port also finds the key.
+    // Written first, so that the key exists as soon as the port is known.
     write_secret(&dir.join(KEY), &format!("{port} {key}"))?;
     std::fs::write(dir.join(PORT), port.to_string())?;
     Ok((listener, key))
 }
 
-/// The standard library keeps a secret from the system for its hash tables. Nobody can tell it from the results.
+/// The standard library seeds its hash tables with random numbers from the system, which its results do not reveal.
 fn random() -> String {
     let secret = RandomState::new();
     (0..4_u32).map(|part| format!("{:016x}", secret.hash_one(part))).collect()
 }
 
-/// A new file each time, since the rights of an old one would stay as they are.
+/// Creates a new file each time, since an old one would keep its permissions.
 fn write_secret(path: &Path, text: &str) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
@@ -85,16 +85,16 @@ fn write_secret(path: &Path, text: &str) -> std::io::Result<()> {
     how.open(path)?.write_all(text.as_bytes())
 }
 
-fn ring(dir: &Path, game: Option<&str>) {
+fn notify_first(dir: &Path, game: Option<&str>) {
     let words = game.map_or(SHOW.to_owned(), |game| format!("{PLAY}{game}"));
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
-    // The first one may be starting at this very moment.
+    // The first one may be starting right now.
     for _ in 0..20 {
         if let Ok(port) = read(PORT).trim().parse::<u16>()
             && let Ok(mut stream) = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
         {
             let file = read(KEY);
-            // Older versions have no key, and one that is left from another start is not for this port.
+            // Older versions have no key, and one from another start does not match this port.
             let key = file.split_once(' ').filter(|(known, _)| *known == port.to_string()).map(|(_, key)| key);
             let words = key.map_or(words.clone(), |key| format!("{key}\n{words}"));
             if stream.write_all(words.as_bytes()).is_ok() {
@@ -105,10 +105,10 @@ fn ring(dir: &Path, game: Option<&str>) {
     }
 }
 
-/// None for anything that another onlauncher of this user does not say.
-fn heard(said: &str, key: &str) -> Option<Option<String>> {
+/// None for every message that is not from another onlauncher of this user.
+fn parse_message(said: &str, key: &str) -> Option<Option<String>> {
     let (theirs, words) = said.split_once('\n')?;
-    // Takes as long for a word that is nearly right.
+    // Takes the same time for every wrong key.
     let same = theirs.len() == key.len() && theirs.bytes().zip(key.bytes()).fold(0, |all, (a, b)| all | (a ^ b)) == 0;
     match words.strip_prefix(PLAY).filter(|_| same) {
         Some(game) => (!game.trim().is_empty() && said.len() < LONGEST as usize).then(|| Some(game.to_owned())),
@@ -116,8 +116,8 @@ fn heard(said: &str, key: &str) -> Option<Option<String>> {
     }
 }
 
-impl Bell {
-    /// Calls `show` on its own thread whenever onlauncher is started again, with the game that was asked for.
+impl InstanceLock {
+    /// Calls `show` on its own thread whenever onlauncher is started again, with the requested game.
     pub fn listen(&mut self, show: impl Fn(Option<String>) + Send + 'static) {
         let Some((listener, key)) = self.listener.take() else { return };
         std::thread::spawn(move || {
@@ -125,7 +125,7 @@ impl Bell {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
                 let mut said = String::new();
                 if stream.take(LONGEST).read_to_string(&mut said).is_ok()
-                    && let Some(game) = heard(&said, &key)
+                    && let Some(game) = parse_message(&said, &key)
                 {
                     show(game);
                 }
@@ -148,9 +148,9 @@ mod tests {
 
     #[test]
     fn only_another_onlauncher_is_heard() {
-        let heard = |said: &str| heard(said, "secret");
-        assert_eq!(heard("secret\nonlauncher: show"), Some(None));
-        assert_eq!(heard("secret\nonlauncher: play steam:7"), Some(Some("steam:7".into())));
+        let parse_message = |said: &str| parse_message(said, "secret");
+        assert_eq!(parse_message("secret\nonlauncher: show"), Some(None));
+        assert_eq!(parse_message("secret\nonlauncher: play steam:7"), Some(Some("steam:7".into())));
         for said in [
             "",
             "onlauncher: show",
@@ -161,26 +161,26 @@ mod tests {
             "GET / HTTP/1.1\r\n\r\nonlauncher: play steam:7",
             "secret\nonlauncher: show me",
         ] {
-            assert_eq!(heard(said), None, "{said}");
+            assert_eq!(parse_message(said), None, "{said}");
         }
-        assert_eq!(heard(&format!("secret\n{PLAY}{}", "x".repeat(LONGEST as usize))), None);
+        assert_eq!(parse_message(&format!("secret\n{PLAY}{}", "x".repeat(LONGEST as usize))), None);
     }
 
     #[test]
-    fn a_second_start_reaches_the_first_and_nobody_else_does() {
+    fn only_a_second_start_reaches_the_first() {
         let dir = folder("two");
-        // Left from an older start, for everybody to read.
+        // Left over from an older start, and readable by everybody.
         std::fs::write(dir.join(KEY), "1 old").unwrap();
-        let mut bell = claim_in(&dir, None).unwrap();
+        let mut lock = claim_in(&dir, None).unwrap();
         let (tx, rx) = mpsc::channel();
-        bell.listen(move |game| tx.send(game).unwrap());
+        lock.listen(move |game| tx.send(game).unwrap());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(dir.join(KEY)).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let port: u16 = std::fs::read_to_string(dir.join(PORT)).unwrap().parse().unwrap();
-        // Another user knows the port but not the key, and an older onlauncher knows of no key.
+        // Another user knows the port but not the key, and an older onlauncher has no key.
         for said in ["onlauncher: play steam:7", "0000\nonlauncher: play steam:7", SHOW] {
             TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap().write_all(said.as_bytes()).unwrap();
         }

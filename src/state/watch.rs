@@ -1,11 +1,11 @@
-//! Watching a trailer on the page of a game.
+//! The trailer on the page of a game.
 use super::{Action, App, Button, Strip};
 use crate::{sound::Cue, worker::Worker};
 use onlauncher_core::meta::trailer::ffmpeg;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stage {
-    /// Also when it has to wait for more on the way.
+    /// Also when it has to wait for more data.
     Loading,
     Playing,
     Failed,
@@ -19,7 +19,7 @@ pub struct Trailer {
     pub address: String,
     pub stage: Stage,
     pub paused: bool,
-    /// Goes up with every press, so that the controls show again.
+    /// Goes up with every press, so that the controls appear again.
     pub presses: u32,
 }
 
@@ -30,7 +30,7 @@ impl Trailer {
 }
 
 impl App {
-    /// Plays the trailer here, or opens its page when that is not possible.
+    /// Plays the trailer here, or opens its web page when that is not possible.
     pub(super) fn trailer(&mut self) {
         self.watch(ffmpeg().is_some());
     }
@@ -43,7 +43,7 @@ impl App {
             (Some(address), _) if plays_here && self.page_open => {
                 let (game, address) = (game.clone(), address.clone());
                 self.trailer = Some(Trailer::new(game, address));
-                // Where the focus is after coming back.
+                // The focus after coming back.
                 let button = self.buttons().iter().position(|button| *button == Button::Trailer);
                 (self.strip, self.focus) = (Strip::Buttons, button.unwrap_or(0));
             }
@@ -58,14 +58,15 @@ impl App {
     pub(super) fn act_trailer(&mut self, action: Action, worker: &Worker) {
         let Some(trailer) = &mut self.trailer else { return };
         trailer.presses += 1;
+        let on_sale = self.shop.sheet.is_some();
         match action {
             Action::Back => self.trailer = None,
             Action::Accept | Action::Trailer if trailer.stage == Stage::Failed => {
                 self.trailer = None;
-                self.watch(false);
+                if on_sale { self.show_film(false) } else { self.watch(false) }
             }
             Action::Accept | Action::Trailer => trailer.paused = !trailer.paused,
-            Action::Play => {
+            Action::Play if !on_sale => {
                 self.trailer = None;
                 self.start(worker);
             }
@@ -78,7 +79,7 @@ impl App {
         self.touch();
     }
 
-    /// Closes it when its page is not there any more, whatever took it away.
+    /// Closes it when its page is gone, for whatever reason.
     pub fn keep_trailer(&mut self) {
         let Some(trailer) = &self.trailer else { return };
         let here = self.is_film(&trailer.game)
@@ -105,25 +106,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::Msg;
-    use onlauncher_core::{Config, Details, Game, LaunchTarget, Source};
+    use crate::{testing, worker::Msg};
+    use onlauncher_core::{Config, Details, Source};
 
     fn watching() -> App {
-        let game = |id: &str| Game {
-            id: id.into(),
-            title: id.into(),
-            source: Source::Local,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        };
+        let game = |id: &str| testing::game(id, id, Source::Local);
         let mut app = App { config: Config::default(), ..Default::default() };
         app.receive(Msg::Library(vec![game("cake"), game("pie")]));
         let id = app.game().unwrap().id.clone();
@@ -183,7 +170,7 @@ mod tests {
         let mut app = watching();
         let need = onlauncher_core::Requirement { name: "BIOS".into(), ready: Some(false), hint: String::new() };
         let id = app.game().unwrap().id.clone();
-        // Keeps the test from starting anything.
+        // So that the test does not start anything.
         app.receive(Msg::Needs(id, vec![need]));
         act(&mut app, Action::Play);
         assert_eq!((app.trailer.is_none(), app.page.nudge), (true, 1));

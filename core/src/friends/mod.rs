@@ -14,9 +14,9 @@ mod steam;
 
 pub use discord::{RichPresence, Shown, check_discord, discord_preview, discord_ready};
 
-/// Room for several thousand faces.
+/// Room for several thousand pictures.
 const DISK_LIMIT: u64 = 64 << 20;
-/// Faces fetched after one answer. The rest follow with the next ones.
+/// Pictures fetched after one answer. The rest follow with the next ones.
 const NEW_FACES: usize = 48;
 const FACES_AT_ONCE: usize = 6;
 const LONGEST_PAUSE: Duration = Duration::from_secs(30 * 60);
@@ -43,6 +43,17 @@ pub enum Status {
     /// Also when the friend keeps it private.
     #[default]
     Offline,
+}
+
+impl Status {
+    pub fn word(self) -> &'static str {
+        match self {
+            Status::Online => "Online",
+            Status::Away => "Away",
+            Status::Busy => "Busy",
+            Status::Offline => "Offline",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,21 +86,17 @@ pub struct Update {
     pub problem: Option<String>,
 }
 
-/// One service that knows friends.
 trait Source: Send {
-    /// Blocking.
     fn poll(&mut self) -> Result<Vec<Friend>, Trouble>;
     fn pause(&self) -> Duration;
 }
-
-// ---- Watching ----
 
 /// Asks Steam whether it accepts the key and shows the friends of the profile. Blocking.
 pub fn check_steam(config: &Config) -> Check {
     steam::check(config)
 }
 
-/// Asks the services now and then, on a thread of its own.
+/// Asks the services regularly, on a thread of its own.
 pub struct Watcher {
     control: Arc<Control>,
     updates: Mutex<mpsc::Receiver<Update>>,
@@ -153,8 +160,7 @@ impl Control {
         state.active && !state.closed
     }
 
-    /// Returns true once `due` has come and polling is allowed, false when closed.
-    /// Without a `due` there is nothing left to do but wait for the end.
+    /// Returns true once `due` has come and polling is allowed, false when closed. Without `due` it waits for the end.
     fn wait(&self, due: Option<Instant>) -> bool {
         let mut state = self.lock();
         loop {
@@ -174,7 +180,6 @@ impl Control {
     }
 }
 
-/// A source and when to ask it next.
 struct Schedule {
     source: Box<dyn Source>,
     /// None after lasting trouble.
@@ -199,7 +204,7 @@ impl Schedule {
             Err(Trouble::Passing(problem)) => {
                 self.problem = Some(problem);
                 self.failures += 1;
-                // One lost answer is no news, but an old list soon is.
+                // One lost answer is not worth a message.
                 if self.failures > 2 {
                     self.friends.clear();
                 }
@@ -221,7 +226,6 @@ fn backed_off(pause: Duration, failures: u32) -> Duration {
     longer.min(LONGEST_PAUSE.max(pause))
 }
 
-/// People in a game first.
 fn sort(friends: &mut [Friend]) {
     friends.sort_by_cached_key(|f| (f.playing.is_none(), f.status, f.name.to_lowercase(), f.id.clone()));
 }
@@ -252,8 +256,6 @@ fn watch(mut sources: Vec<Schedule>, control: &Control, updates: &mpsc::Sender<U
     }
 }
 
-// ---- Faces ----
-
 fn faces_dir() -> PathBuf {
     data_dir().join("cache/faces")
 }
@@ -273,7 +275,6 @@ fn saved_faces(friends: &mut [Friend]) -> Vec<String> {
     missing
 }
 
-/// Returns whether any arrived.
 fn fetch_faces(urls: &[String], control: &Control) -> bool {
     let mut any = false;
     for some in urls[..urls.len().min(NEW_FACES)].chunks(FACES_AT_ONCE) {

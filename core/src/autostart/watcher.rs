@@ -5,7 +5,6 @@ use std::io;
 
 pub const FLAG: &str = "--watch-controller";
 
-/// What the settings show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     Off,
@@ -31,12 +30,16 @@ mod here {
     pub fn open() -> io::Result<()> {
         Ok(())
     }
+
+    pub fn repair(_: &str) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod here {
     use super::{
-        super::{remove_file, xdg},
+        super::{correct, read_file, remove_file, xdg},
         *,
     };
     use crate::files::write_atomic;
@@ -46,7 +49,7 @@ mod here {
     };
 
     const FILE: &str = "autostart/onlauncher-watch.desktop";
-    /// A helper that some have from before this was built in.
+    /// Scripts that some people use for the same thing.
     const OTHERS: [&str; 2] =
         [".local/bin/onlauncher-controller", ".config/systemd/user/onlauncher-controller.service"];
 
@@ -70,8 +73,26 @@ mod here {
             return remove_file(&xdg::file(FILE)?);
         }
         let program = xdg::program()?;
-        write_atomic(&xdg::file(FILE)?, xdg::entry(&program, "Open onlauncher with a controller", FLAG).as_bytes())?;
+        write(&program, &xdg::file(FILE)?)?;
         start(&program, Some(FLAG))
+    }
+
+    fn write(program: &str, entry: &Path) -> io::Result<()> {
+        write_atomic(entry, xdg::entry(program, "Open onlauncher with a controller", FLAG).as_bytes())
+    }
+
+    /// The new copy only starts at the next login.
+    pub fn repair(program: &str) -> io::Result<()> {
+        let home = std::env::home_dir().unwrap_or_default();
+        repair_entry(program, &xdg::file(FILE)?, &home)
+    }
+
+    pub(super) fn repair_entry(program: &str, entry: &Path, home: &Path) -> io::Result<()> {
+        if is_taken(home) {
+            return Ok(());
+        }
+        let found = read_file(entry)?.and_then(|content| xdg::parse(&String::from_utf8_lossy(&content)));
+        correct(found, program, |program| write(program, entry))
     }
 
     pub fn open() -> io::Result<()> {
@@ -85,19 +106,19 @@ mod here {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
-        // Nothing of it stays behind when it ends first.
         std::thread::spawn(move || child.wait());
         Ok(())
     }
 }
 
+pub(super) use here::repair;
 pub use here::{open, state};
 
 pub fn is_wanted() -> bool {
     state() == State::On
 }
 
-/// Turns it on or off. It starts at once and not only at the next login, and ends by itself.
+/// Turns it on or off. It starts at once, and ends by itself after the switch is off.
 pub fn set(on: bool) -> io::Result<()> {
     if on && state() == State::Taken {
         return Err(super::unsupported("Something else on this PC already does this."));
@@ -116,5 +137,30 @@ mod tests {
         std::fs::create_dir_all(home.0.join(".local/bin")).unwrap();
         std::fs::write(home.0.join(".local/bin/onlauncher-controller"), "").unwrap();
         assert!(super::here::is_taken(&home.0));
+    }
+
+    #[test]
+    fn follows_onlauncher_when_it_was_moved() {
+        let home = TempDir::new("watch-moved");
+        let new = home.program("new/onlauncher").to_string_lossy().into_owned();
+        let other = home.program("other/onlauncher").to_string_lossy().into_owned();
+        let gone = home.0.join("old/onlauncher").to_string_lossy().into_owned();
+        let entry = home.0.join("autostart/onlauncher-watch.desktop");
+        let after = |written: String| {
+            crate::files::write_atomic(&entry, written.as_bytes()).unwrap();
+            super::here::repair_entry(&new, &entry, &home.0).unwrap();
+            std::fs::read_to_string(&entry).unwrap()
+        };
+        let names = |program: &str| super::super::xdg::entry(program, "", super::FLAG);
+        let repaired = after(names(&gone));
+        assert!(repaired.contains(&new) && repaired.contains(super::FLAG));
+        assert_eq!(after(names(&other)), names(&other));
+        assert_eq!(after(names(&gone) + "Hidden=true\n"), names(&gone) + "Hidden=true\n");
+        home.file(".local/bin/onlauncher-controller", "");
+        assert_eq!(after(names(&gone)), names(&gone));
+        std::fs::remove_file(home.0.join(".local/bin/onlauncher-controller")).unwrap();
+        std::fs::remove_file(&entry).unwrap();
+        super::here::repair_entry(&new, &entry, &home.0).unwrap();
+        assert!(!entry.exists());
     }
 }

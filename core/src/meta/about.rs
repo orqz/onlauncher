@@ -1,5 +1,5 @@
-//! What a buyer or player of a game wants to know next to its scores: whether it runs here, who plays it, its
-//! languages, its add-ons, and what else in the library is like it. All of it from Steam's public store.
+//! Facts about a game besides its scores: whether it runs here, its languages and add-ons, and similar games in the
+//! library. All from Steam's public store.
 use super::*;
 use crate::Deck;
 use std::collections::HashSet;
@@ -11,10 +11,8 @@ const MOST_EXTRAS: usize = 40;
 const EXTRA_PICTURES: usize = 12;
 const SIMILAR: usize = 8;
 
-/// How well a game runs on Linux.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Runs {
-    /// There is a version made for Linux.
     Native,
     Well,
     WithHelp,
@@ -43,7 +41,6 @@ pub struct Language {
     pub audio: bool,
 }
 
-/// One line of the system requirements.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Need {
     /// Such as "Memory".
@@ -53,26 +50,23 @@ pub struct Need {
     pub enough: Option<bool>,
 }
 
-/// An add-on of a game.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extra {
     pub appid: u32,
     pub title: String,
-    /// The way the store writes it, such as "5,99€". None when it is not for sale.
+    /// As the store writes it, such as "5,99€". None when it is not for sale.
     pub price: Option<String>,
     pub savings_percent: u32,
-    /// Installed with the game. False can also mean that it is owned but not installed.
+    /// False can also mean that it is owned but not installed.
     pub installed: bool,
     pub url: String,
     pub image: Option<PathBuf>,
 }
 
-/// A game in the library that goes with another one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Similar {
-    /// [`Game::id`].
     pub id: String,
-    /// Part of the same series, which the store names.
+    /// The name of the series both are part of.
     pub series: Option<String>,
 }
 
@@ -90,7 +84,7 @@ pub fn players_online(game: &Game) -> Option<u32> {
     let url = format!("https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid={appid}");
     let count = |answer: &Value| number(&answer["response"]["player_count"]).map(|count| count as u32);
     let answer = cached_json(&format!("players-{appid}.json"), PLAYERS_AGE, &url, |answer| count(answer).is_some());
-    // Yesterday's crowd says nothing about now.
+    // A count from yesterday is useless.
     is_fresh(&cache_dir().join(format!("players-{appid}.json")), 2 * PLAYERS_AGE).then(|| count(&answer.ok()?))?
 }
 
@@ -126,9 +120,7 @@ pub fn similar(game: &Game, library: &[Game]) -> Vec<Similar> {
     compare(appid, &others, &facts(&ids))
 }
 
-// ---- Facts of many games at once ----
-
-/// What the store knows about each game, without words and pictures.
+/// What the store knows about each game, without texts and pictures.
 fn facts(ids: &[u32]) -> HashMap<u32, Value> {
     let wanted = serde_json::json!({ "include_platforms": true, "include_basic_info": true, "include_tag_count": 20 });
     browse::look_up(ids, "facts", &wanted, |item| {
@@ -173,8 +165,6 @@ fn compare(appid: u32, others: &[(&str, u32)], facts: &HashMap<u32, Value>) -> V
     found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
     found.into_iter().take(SIMILAR).map(|(_, similar)| similar).collect()
 }
-
-// ---- Reading answers ----
 
 fn parse_about(app: &Value, facts: &Value, country: &str, memory: Option<u64>) -> About {
     let platforms = &facts["platforms"];
@@ -224,7 +214,7 @@ fn players(categories: &Value) -> Vec<String> {
         Some(text(&found["description"])).filter(|name| !name.is_empty())
     };
     let mut found: Vec<_> = WANTED.iter().filter_map(|id| Some((*id, named(id)?))).collect();
-    // The exact kinds say it already.
+    // The more exact kinds say it already.
     let has = |kinds: &[u32]| found.iter().any(|(id, _)| kinds.contains(id));
     let (exact_coop, exact_multi) = (has(&[38, 48, 39]), has(&[9, 38, 48, 39, 49, 36, 47, 37, 20]));
     found.retain(|(id, _)| !(*id == 9 && exact_coop || *id == 1 && exact_multi));
@@ -274,7 +264,7 @@ fn needs(app: &Value, memory: Option<u64>) -> Vec<Need> {
             let (what, wanted) = line.split_once(':')?;
             let (what, wanted) = (what.trim_matches([' ', '*']).to_owned(), wanted.trim().to_owned());
             let enough = memory.filter(|_| what == "Memory").and_then(|memory| {
-                // A part of the memory is always taken before the system starts.
+                // Part of the memory is always taken before the system starts.
                 Some(memory as f64 >= bytes(&wanted)? * 0.9)
             });
             (what.len() < 40 && !what.is_empty() && !wanted.is_empty()).then_some(Need { what, wanted, enough })
@@ -346,7 +336,7 @@ fn parse_extras(answer: &Value, installed: &[u32], currency: Option<&str>) -> Ve
             let offer = &item["best_purchase_option"];
             let price =
                 currency.and_then(|currency| deals::parse_price(offer, currency)).map(|price| price.now.to_string());
-            // Steam's own way to write it, which differs from everywhere else in the app.
+            // Steam's own spelling, which differs from the rest of the app.
             let price = price.unwrap_or_else(|| text(&offer["formatted_final_price"]));
             let price = if item["is_free"] == true { "Free".to_owned() } else { price };
             let format = text(&item["assets"]["asset_url_format"]);
@@ -367,7 +357,7 @@ fn parse_extras(answer: &Value, installed: &[u32], currency: Option<&str>) -> Ve
             Some((is_music(item), extra, picture))
         })
         .collect();
-    // Keeps the store's order, which has the newest first, among equals.
+    // The store's order, newest first, stays among equals.
     extras
         .sort_by_key(|(music, extra, _)| (*music, extra.installed, extra.price.is_none(), extra.savings_percent == 0));
     extras.into_iter().map(|(_, extra, picture)| (extra, picture)).collect()

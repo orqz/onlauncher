@@ -15,7 +15,7 @@ const MONTH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const FEWEST_PAGES: usize = 20_000;
 /// IGDB allows four requests a second.
 const REQUEST_GAP: Duration = Duration::from_millis(260);
-/// How long to leave Wikidata alone after it could not answer.
+/// Pause after Wikidata could not answer.
 const WIKIDATA_PAUSE: Duration = HOUR;
 
 const GAME_FIELDS: &str = "name,url,first_release_date,platforms.name,version_parent";
@@ -34,7 +34,6 @@ pub struct BeatTimes {
     pub url: Option<String>,
 }
 
-/// Whether the keys for [`beat_times`] are set.
 pub fn beat_ready(config: &Config) -> bool {
     Keys::from(config).is_some()
 }
@@ -64,8 +63,7 @@ pub fn beat_times(game: &Game, config: &Config) -> Result<Option<BeatTimes>, Str
     Ok(ids.iter().find_map(|&id| parse_times(&raw, id, found.url.clone())))
 }
 
-/// The game's HowLongToBeat page, or a search there when the page is not known.
-/// Needs no keys. Blocking; call from a background thread.
+/// The game's HowLongToBeat page, or a search there when the page is not known. Needs no keys. Blocking.
 pub fn beat_link(game: &Game) -> String {
     hltb_page(game).unwrap_or_else(|| format!("{HLTB}/?q={}", encode(&search_title(game))))
 }
@@ -85,7 +83,7 @@ fn hltb_page(game: &Game) -> Option<String> {
 
 /// All pages by Steam id, as JSON.
 fn ask_wikidata() -> Result<Vec<u8>, String> {
-    // A file, so that restarting the app does not cut the pause short.
+    // A file, so that a restart of the app does not cut the pause short.
     let failure = cache_dir().join("wikidata-failed");
     if is_fresh(&failure, WIKIDATA_PAUSE) {
         return Err("Wikidata is not answering right now.".into());
@@ -126,12 +124,10 @@ fn hltb_link(pages: &Value, appid: u32) -> Option<String> {
     Some(format!("{HLTB}/game/{}", page.as_u64()?))
 }
 
-// ---- Finding the game ----
-
 #[derive(Clone, Debug, PartialEq)]
 struct Found {
     id: u64,
-    /// The game this is an edition of, which usually has the times.
+    /// The game this is an edition of. It usually has the times.
     parent: Option<u64>,
     title: String,
     url: Option<String>,
@@ -180,7 +176,7 @@ fn find_game(game: &Game, keys: &Keys) -> Result<Option<Found>, String> {
     Ok(pick_by_title(game, &raw))
 }
 
-/// Other stores use plain numbers as well, so the store's name is checked here.
+/// Other stores use plain numbers as well, so the store's name is checked too.
 fn pick_by_steam_id(title: &str, raw: &Value) -> Option<Found> {
     let mut found: Vec<Found> = Vec::new();
     for item in list(raw) {
@@ -270,8 +266,6 @@ fn parse_times(raw: &Value, id: u64, url: Option<String>) -> Option<BeatTimes> {
     (times.main.is_some() || times.extras.is_some() || times.complete.is_some()).then_some(times)
 }
 
-// ---- IGDB ----
-
 struct Keys {
     id: String,
     secret: String,
@@ -292,7 +286,6 @@ impl Keys {
 }
 
 struct Token {
-    /// The keys it was made with.
     owner: u64,
     value: String,
     expires: Instant,
@@ -427,7 +420,7 @@ mod tests {
         assert_eq!(pick("Lamp Quest", emulated, "Unknown console"), None);
         assert_eq!(pick("Lamp", Source::Epic, "PC"), None);
 
-        // Two equally good answers are no answer.
+        // Two equally good answers count as none.
         let twins = json!([entry(1, "Lamp", 0, &["Linux"]), entry(2, "Lamp", 0, &["Mac"])]);
         let lamp = titled("Lamp", Source::Local, "PC", None);
         assert_eq!(pick_by_title(&lamp, &twins), None);

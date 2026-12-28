@@ -1,4 +1,4 @@
-//! What is in the menu over a game, and what it looks like.
+//! The content and look of the menu over a game.
 use super::{Over, typing};
 use crate::words::name;
 use crate::{
@@ -18,49 +18,47 @@ use bevy::prelude::*;
 use onlauncher_core::desk::{Charge, Press};
 use std::time::Duration;
 
-/// Of the board at the right, as on the quick menu.
+/// Distance to the right edge, as in the quick menu.
 const RIGHT: f32 = 46.0;
 const TOP: f32 = 40.0;
 const BOTTOM: f32 = 62.0;
-/// What friends can have when everything else is there.
+/// Height left for the friends below everything else.
 const ROOM: f32 = 94.0;
-/// Of the card with what plays, and the gap to the next one.
+/// Height of the music card and the gap below it.
 const SONG: f32 = 194.0;
-/// Around the rows of a card, and between two cards.
+/// Padding of a card, and the gap between two.
 const AROUND: f32 = 28.0 + 16.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Page {
     #[default]
     Main,
-    /// Whether to close the game.
     Close,
 }
 
-/// Something that can have the focus.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Spot {
     #[default]
     Resume,
     Close,
-    /// The game was asked, and has time to answer.
+    /// The game was asked to close, and has time to do so.
     Wait,
     Force,
     Record,
     Picture,
     Microphone,
-    /// Discord if it is open, or else whatever has the focus.
+    /// Types in Discord if it is open, or else in the current window.
     Write,
     Numbers,
     Keep,
     End,
-    /// The same as on the quick menu.
+    /// The same as in the quick menu.
     Quick(quick::Spot),
 }
 
 impl Spot {
     fn id(self) -> u32 {
-        // Above everything that the quick menu uses.
+        // Above all ids of the quick menu.
         const OWN: u32 = 1 << 30;
         match self {
             Spot::Quick(spot) => shown::id(spot),
@@ -85,15 +83,15 @@ pub struct Facts {
     /// In seconds.
     pub played: f32,
     pub recording: Option<Duration>,
-    /// It was asked to close.
+    /// The game was asked to close.
     pub asked: bool,
-    /// It had enough time for that.
+    /// It had enough time, so it can be ended by force.
     pub force: bool,
-    /// How far a held row is, from 0 to 1.
+    /// Progress of a held row, from 0 to 1.
     pub held: f32,
     pub battery: Option<Charge>,
     pub discord: bool,
-    /// Whether the numbers in the game are visible. None if it was started without them.
+    /// Whether the overlay in the game is visible. None if the game was started without it.
     pub numbers: Option<bool>,
 }
 
@@ -142,13 +140,13 @@ impl Menu {
         rows.get(row).and_then(|row| row.get(column)).copied().unwrap_or_default()
     }
 
-    /// `by` is how many rows down, or columns to the right.
+    /// Moves `down` rows and `right` columns.
     pub fn step(&mut self, app: &App, down: isize, right: isize) {
         let rows = self.rows(app);
         let (row, column) = self.place(&rows);
         let Some(next) = row.checked_add_signed(down).and_then(|row| rows.get(row)) else { return };
         let column = match next[0] {
-            // The button in the middle is the one for the music.
+            // The middle button is the main one of the music.
             Spot::Quick(quick::Spot::Song(_)) if down != 0 => {
                 let middle = |spot: &Spot| *spot == Spot::Quick(quick::Spot::Song(Press::Pause));
                 next.iter().position(middle).unwrap_or(0)
@@ -175,7 +173,7 @@ impl Menu {
             let row = |spot: Spot, picture, words| Row { height: 104.0, ..Row::new(spot.id(), picture, words) };
             let rows = vec![row(Spot::Keep, Icon::Play, "Keep playing"), row(Spot::End, Icon::Close, "Close the game")];
             return Board {
-                // Names of games can be too long for words of this size.
+                // Titles can be too long for text of this size.
                 head: Head::Words(
                     "Close the game?".into(),
                     format!("{}: what is not saved is lost", name(&short(&facts.title))),
@@ -237,7 +235,7 @@ fn clock(length: Duration) -> String {
     }
 }
 
-/// Cuts what does not fit on one line.
+/// Cuts text that does not fit on one line.
 fn short(title: &str) -> String {
     const MOST: usize = 28;
     if title.chars().count() <= MOST {
@@ -247,7 +245,7 @@ fn short(title: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// Fills the surface. Everything else is in it.
+/// Fills the surface and contains everything else.
 #[derive(Component, Default)]
 pub struct Root {
     seen: Spring,
@@ -313,7 +311,7 @@ pub fn draw(
         }
         (Some(board), content) => {
             if let Ok((mut board, mut pose, mut old)) = boards.get_mut(board) {
-                // On its way out it keeps showing what it had.
+                // It keeps its content while it closes.
                 if let Some(content) = content {
                     board.set_if_neq(content);
                 }
@@ -352,7 +350,7 @@ pub fn draw(
         root.note = words.map(|words| (words.clone(), note(words, entity, &mut commands)));
     }
 
-    // Nothing is left to see.
+    // Nothing is visible any more.
     let empty = |entity| children.get(entity).map_or(0, |parts| parts.len()) == 0;
     let calm = !open && over.note.is_none() && over.typing.is_none();
     if calm && root.board.is_none() && empty(entity) && over.keyboard.is_none_or(empty) {
@@ -360,7 +358,7 @@ pub fn draw(
     }
 }
 
-/// A message in the middle of the upper edge.
+/// A message at the centre of the upper edge.
 fn note(words: &str, root: Entity, commands: &mut Commands) -> Entity {
     let line = Node { justify_content: JustifyContent::Center, top: px(TOP), height: px(72), ..filling() };
     let pill = Node { align_items: AlignItems::Center, padding: UiRect::horizontal(px(34)), ..default() };
@@ -400,7 +398,7 @@ mod tests {
         assert_eq!(menu.chosen(&app), Spot::Keep);
         menu.turn(Page::Main);
         assert_eq!(menu.chosen(&app), Spot::Close);
-        // The focus stays on the row when it says something else.
+        // The focus stays on the row when its text changes.
         menu.facts.asked = true;
         assert_eq!(menu.chosen(&app), Spot::Wait);
     }

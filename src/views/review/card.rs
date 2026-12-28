@@ -1,13 +1,17 @@
-//! The picture to keep. It is drawn once, as large as it is saved, and that drawing is what the last page shows.
+//! The picture to save. It is drawn once, at the size it is saved in, and the last page shows that drawing.
 use super::{Screen, pages, span};
 use crate::{
     art::{Art, Hero},
-    motion::{Feel, Spring, Still},
-    parts::{Flow, Paint, Pose, Shade, at, crop, filling, label, logo},
+    logo::Mark,
+    motion::{Feel, Spring},
+    parts::{Flow, Paint, Pose, Shade, at, crop, filling, label},
     review::{Page, Save},
     state::App,
     theme,
-    views::you::{fact, number_of, pieces},
+    views::{
+        kit::Kit,
+        you::{fact, number_of, pieces},
+    },
     worker::{Msg, Worker},
 };
 use bevy::{
@@ -24,20 +28,20 @@ use std::path::PathBuf;
 const SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
 const COVER: Vec2 = Vec2::new(176.0, 264.0);
 pub const COVER_PIXELS: u32 = 320;
-/// Room for the words left of it.
+/// Space for the text left of it.
 pub const LEFT: f32 = 560.0;
 const WIDEST: f32 = 1240.0;
 /// Free space right of it.
 const RIGHT: f32 = 100.0;
 /// Rows of words and covers on it.
 const ROWS: u32 = 4;
-/// Frames until everything on it has surely been drawn.
+/// Frames until everything on it has been drawn for sure.
 const FRAMES: u32 = 12;
 /// From the top to the days and games.
 const FACTS: f32 = 531.0;
-/// Seconds after which it does without a picture that does not come.
+/// Seconds after which it is drawn without a picture that does not load.
 const PATIENCE: f32 = 3.0;
-/// How far it is turned when it comes in.
+/// Its rotation when it comes in.
 const TILT: f32 = 0.11;
 
 struct Card {
@@ -45,7 +49,7 @@ struct Card {
     camera: Entity,
     root: Entity,
     image: Handle<Image>,
-    /// Rows that are on it.
+    /// The number of rows that are on it.
     rows: u32,
     drawn: u32,
 }
@@ -62,8 +66,6 @@ pub struct Memory {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     mut app: ResMut<App>,
     worker: Res<Worker>,
     window: Single<&Window>,
@@ -72,33 +74,28 @@ pub fn update(
     mut art: ResMut<Art>,
     mut images: ResMut<Assets<Image>>,
     mut cameras: Query<&mut Camera>,
-    mut flows: Query<&mut Flow>,
-    mut poses: Query<&mut Pose>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
     let memory = &mut *memory;
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let here = app.review.as_ref().is_some_and(|review| review.page() == Page::Picture);
-    if !here
-        && let Some(shown) = memory.shown.take()
-        && let Ok(mut flow) = flows.get_mut(shown)
-    {
-        flow.leave(0, if app.review.is_some() { Vec2::new(420.0, 0.0) } else { Vec2::new(0.0, 60.0) });
+    if !here && let Some(shown) = memory.shown.take() {
+        kit.leave(shown, 0, if app.review.is_some() { Vec2::new(420.0, 0.0) } else { Vec2::new(0.0, 60.0) });
     }
     let Some(review) = &app.review else {
-        // The page is still fading, and shows the picture for as long as it does.
+        // The page is still fading, and shows the picture until that is done.
         if let Some(card) = memory.card.take() {
-            card.remove(&mut commands);
+            card.remove(&mut kit.commands);
         }
         (memory.waited, memory.page) = (0.0, (0, 0.0));
         return;
     };
     if let Some(card) = memory.card.take_if(|card| card.about != review.year) {
-        card.remove(&mut commands);
+        card.remove(&mut kit.commands);
     }
     memory.page = if memory.page.0 == review.at { (review.at, memory.page.1 + dt) } else { (review.at, 0.0) };
-    // It is made while the page before it stands still.
+    // It is made while the page before it is at rest.
     let near = here || review.at + 2 >= review.pages.len() && memory.page.1 > 0.5;
     if memory.card.is_none() && near {
         memory.waited += dt;
@@ -116,14 +113,14 @@ pub fn update(
         let ready =
             covers.iter().filter(|cover| art.get(cover, COVER_PIXELS, &worker).is_some()).count() == covers.len();
         if ready && (hero.is_none() || drawn.is_some()) || memory.waited > PATIENCE {
-            memory.card = Some(draw(&mut commands, &mut images, &review.year, drawn, scale.0));
+            memory.card = Some(draw(&mut kit.commands, &mut images, &review.year, drawn, scale.0));
             memory.waited = 0.0;
         }
     }
     let Some(card) = &mut memory.card else { return };
     if card.rows < ROWS {
-        // One in each frame. The letters of all of them at once would take longer than a frame has.
-        write_row(&mut commands, &app, &card.about, card.root, card.rows);
+        // One per frame. Drawing the letters of all of them would take longer than a frame.
+        write_row(&mut kit.commands, &app, &card.about, card.root, card.rows);
         card.rows += 1;
     } else {
         card.drawn += 1;
@@ -131,14 +128,14 @@ pub fn update(
     let ready = card.drawn > FRAMES;
     let (save, year) = (review.save, review.year.year);
     if let Ok(mut camera) = cameras.get_mut(card.camera) {
-        // Afterwards it costs nothing.
+        // After that it costs nothing.
         if camera.is_active == ready {
             camera.is_active = !ready;
         }
     }
     if ready && save == Save::Wanted {
-        // Not a Screenshot: that misses a camera with a scale of its own, and gives a black picture.
-        commands.spawn(ReadbackOnce::texture(card.image.clone())).observe(
+        // Not a Screenshot: that ignores the scale of this camera and gives a black picture.
+        kit.commands.spawn(ReadbackOnce::texture(card.image.clone())).observe(
             move |read: On<ReadbackComplete>, worker: Res<Worker>, mut commands: Commands| {
                 let pixels = read.data.clone();
                 worker.run(move || Msg::Saved(write(pixels, year)));
@@ -171,17 +168,16 @@ pub fn update(
             ..default()
         };
         let flow = Flow::arrive(3, Vec2::new(420.0, 0.0));
-        memory.tilt = Spring::rest(if still.0 { 0.0 } else { TILT });
+        memory.tilt = Spring::rest(if kit.still.0 { 0.0 } else { TILT });
         let pose = Pose { tilt: memory.tilt.at, ..default() };
         let card =
             (node, picture, Paint(Color::WHITE), shadow, Shade(0.55), flow, pose, Pickable::IGNORE, ChildOf(screen));
-        memory.shown = Some(commands.spawn(card).id());
+        memory.shown = Some(kit.commands.spawn(card).id());
     }
-    if let Some(mut pose) = memory.shown.and_then(|shown| poses.get_mut(shown).ok()) {
-        // It hangs a moment behind and swings upright.
-        memory.tilt.follow(0.0, still.feel(Feel::from(9.0)), dt);
-        let wanted = Pose { tilt: memory.tilt.at, ..*pose };
-        pose.set_if_neq(wanted);
+    if let Some(shown) = memory.shown {
+        // It follows a moment later and swings upright.
+        memory.tilt.follow(0.0, kit.still.feel(Feel::from(9.0)), dt);
+        kit.turn(shown, Vec2::ZERO, Vec2::ONE, memory.tilt.at);
     }
 }
 
@@ -192,7 +188,7 @@ impl Card {
     }
 }
 
-/// Runs on a thread of its own.
+/// Runs on a background thread.
 fn write(pixels: Vec<u8>, year: i32) -> Result<PathBuf, String> {
     let wrong = || "The picture could not be saved.".to_owned();
     let image = image::RgbaImage::from_raw(SIZE.x as u32, SIZE.y as u32, pixels).ok_or_else(wrong)?;
@@ -264,8 +260,8 @@ fn write_row(commands: &mut Commands, app: &App, year: &Year, root: Entity, row:
             let row = commands
                 .spawn((Node { column_gap: px(36), align_items: AlignItems::Center, ..default() }, ChildOf(middle)))
                 .id();
-            fact(commands, row, &pages::days(year.days), "played");
-            fact(commands, row, &pages::games(year.games.len()), "");
+            fact(commands, row, &crate::words::days(year.days), "played");
+            fact(commands, row, &crate::words::games(year.games.len()), "");
             if !year.finished.is_empty() {
                 fact(commands, row, &year.finished.len().to_string(), "finished");
             }
@@ -284,7 +280,8 @@ fn write_row(commands: &mut Commands, app: &App, year: &Year, root: Entity, row:
                 pages::cover(commands, app, place, super::title(app, year, &total.id), &total.id, 22.0);
             }
             commands.spawn((
-                logo(Node { position_type: PositionType::Absolute, right: px(84), bottom: px(74), ..default() }),
+                Mark,
+                Node { position_type: PositionType::Absolute, right: px(84), bottom: px(74), ..default() },
                 ChildOf(root),
             ));
         }

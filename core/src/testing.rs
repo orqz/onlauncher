@@ -1,4 +1,4 @@
-//! What several tests need.
+//! Helpers for several tests.
 use crate::model::*;
 use crate::play::Process;
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ impl TempDir {
         path
     }
 
-    /// A pretend program. It is never started.
+    /// A program file that is never started.
     pub fn program(&self, name: &str) -> PathBuf {
         let path = self.file(name, b"\x7fELF");
         #[cfg(unix)]

@@ -1,4 +1,5 @@
-//! One screenshot as large as the window, of the store or the user's own. It grows out of its place on the page and goes back there.
+//! One screenshot that fills the window, from the store or the user's own. It grows out of its place on the page and
+//! goes back there.
 use super::{
     Motion, Nodes, own,
     place::mix,
@@ -8,10 +9,11 @@ use super::{
 use crate::{
     backdrop::INSET,
     input::Click,
-    motion::{Feel, Spring, Still},
-    parts::{Fade, Fit, Icon, Paint, Picture, Pose, Press, at, dark_pill, filling, icon, picture},
+    motion::{Feel, Spring},
+    parts::{Fade, Fit, Icon, Paint, Picture, Pose, Press, at, centered, dark_pill, filling, icon, picture},
     state::{Action, App, Strip},
     theme,
+    views::kit::{Kit, moved},
 };
 use bevy::{prelude::*, ui::LayoutConfig};
 use std::path::PathBuf;
@@ -35,29 +37,26 @@ pub struct Memory {
     parts: Option<Parts>,
     /// 0 is the place on the page, 1 the whole window.
     open: Spring,
-    /// Which picture is in the middle.
+    /// The picture in the centre.
     at: Spring,
     /// The picture that grows and shrinks.
     chosen: usize,
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     motion: Res<Motion>,
     nodes: Res<Nodes>,
     images: Res<Assets<Image>>,
     mut app: ResMut<App>,
-    mut places: Query<(&mut Node, &mut Pose, &mut Fade), With<Picture>>,
+    mut places: Query<&mut Node>,
     mut pictures: Query<(&mut Picture, &ImageNode)>,
-    mut fades: Query<&mut Fade, Without<Picture>>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    // The last of the systems that show a press.
+    // This is the last system that shows a press.
     app.bypass_change_detection().page.tap = false;
     let memory = &mut *memory;
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let viewing = app.viewing && motion.open && matches!(app.strip, Strip::Screenshots | Strip::Pictures);
     if viewing && memory.parts.is_none() {
         let shots: Vec<PathBuf> = match app.strip {
@@ -71,48 +70,43 @@ pub fn update(
         memory.open = Spring::rest(0.0);
         memory.at = Spring::rest(app.focus as f32);
         memory.chosen = app.focus;
-        memory.parts = Some(spawn(&mut commands, nodes.viewer, &motion, app.strip, &shots, app.focus));
+        memory.parts = Some(spawn(&mut kit.commands, nodes.viewer, &motion, app.strip, &shots, app.focus));
         return;
     }
     let Some(parts) = &memory.parts else { return };
     memory.open.follow(viewing as u8 as f32, Feel::from(if viewing { 13.0 } else { 16.0 }), dt);
     let open = memory.open.at.clamp(0.0, 1.0);
     if !viewing && open < 0.004 {
-        commands.entity(parts.root).despawn();
+        kit.commands.entity(parts.root).despawn();
         memory.parts = None;
         return;
     }
     if viewing {
         memory.chosen = app.focus;
     }
-    memory.at.follow(memory.chosen as f32, still.feel(Feel::from(15.0)), dt);
+    memory.at.follow(memory.chosen as f32, kit.still.feel(Feel::from(15.0)), dt);
 
     let window = motion.room.0;
     for (index, (entity, path)) in parts.pictures.iter().enumerate() {
-        let (Ok((mut node, mut pose, mut fade)), Ok((mut picture, image))) =
-            (places.get_mut(*entity), pictures.get_mut(*entity))
-        else {
+        let (Ok(mut node), Ok((mut picture, image))) = (places.get_mut(*entity), pictures.get_mut(*entity)) else {
             continue;
         };
         let natural = images.get(&image.image).map(|image| image.size_f32()).filter(|size| size.min_element() > 1.0);
         let shape = natural.map_or(SHAPE, |size| size.x / size.y);
         let full = whole(window, shape);
         let aside = Vec2::new((index as f32 - memory.at.at) * (full.width().max(window.y) + GAP), 0.0);
-        let full = Rect { min: full.min + aside, max: full.max + aside };
+        let full = moved(full, aside);
         let (place, seen, radius) = match index == memory.chosen {
-            _ if still.0 => (full, open, WINDOW),
+            _ if kit.still.0 => (full, open, WINDOW),
             true => (mix(live(&motion, parts.strip, index), full, open), 1.0, RADIUS + (WINDOW - RADIUS) * open),
-            // The others show up once there is room for them.
+            // The others appear once there is room for them.
             false => (full, (open * 2.0 - 1.0).max(0.0), WINDOW),
         };
         size(&mut node, place.size(), radius);
-        let corner = place.min + INSET;
-        if pose.at != corner {
-            pose.at = corner;
-        }
-        fade.set_if_neq(Fade(seen));
+        kit.put(*entity, place.min + INSET, Vec2::ONE);
+        kit.fade(*entity, seen);
         let picture = picture.bypass_change_detection();
-        // Its neighbours are loaded too, so that they are there in time.
+        // Its neighbours are loaded in advance.
         if viewing && index.abs_diff(memory.chosen) <= 1 {
             picture.set(Some(path.clone()));
         }
@@ -121,18 +115,16 @@ pub fn update(
     let last = parts.pictures.len().saturating_sub(1) as f32;
     let shown = [memory.at.at, last - memory.at.at].map(|left| open * left.clamp(0.0, 1.0));
     for (part, seen) in [(parts.shade, open), (parts.arrows[0], shown[0]), (parts.arrows[1], shown[1])] {
-        if let Ok(mut fade) = fades.get_mut(part) {
-            fade.set_if_neq(Fade(seen));
-        }
+        kit.fade(part, seen);
     }
 }
 
-/// Where a picture is on the page right now.
+/// The current place of a picture on the page.
 fn live(motion: &Motion, strip: Strip, index: usize) -> Rect {
     if strip == Strip::Pictures { own::live(motion, index) } else { shots::live(motion, index) }
 }
 
-/// The largest place in the window for something of this shape.
+/// The largest place in the window for this shape.
 pub fn whole(window: Vec2, shape: f32) -> Rect {
     let size = Vec2::new(window.x.min(window.y * shape), window.y.min(window.x / shape));
     Rect::from_center_size(window / 2.0, size)
@@ -171,9 +163,7 @@ fn spawn(
             margin: px(-ARROW / 2.0).top(),
             width: px(ARROW),
             height: px(ARROW),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            ..default()
+            ..centered(default())
         };
         commands
             .spawn((dark_pill(node), Press::default(), Click(action), Fade(0.0), ChildOf(root)))

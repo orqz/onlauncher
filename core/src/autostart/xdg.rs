@@ -71,7 +71,7 @@ pub fn read() -> io::Result<Option<String>> {
     read_from(FILE)
 }
 
-/// The same for another entry of onlauncher, by its place in the folder for settings.
+/// Reads another entry of onlauncher, by its place in the folder for settings.
 pub fn read_from(entry: &str) -> io::Result<Option<String>> {
     Ok(super::read_file(&file(entry)?)?.and_then(|content| parse(&String::from_utf8_lossy(&content))))
 }
@@ -85,17 +85,13 @@ pub fn remove() -> io::Result<()> {
 }
 
 /// Says so when nothing on this desktop seems to start the entry.
-pub fn note(program: &str) -> Option<String> {
+pub fn note() -> Option<String> {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     if starts_entries(&desktop) || target_is_active() {
         return None;
     }
     let desktop = desktop.split(':').find(|name| !name.is_empty()).unwrap_or("This desktop");
-    Some(format!(
-        "{desktop} does not seem to run startup entries by itself. If onlauncher does not start, add this command to \
-         its own startup settings: {}",
-        shell_command(program)
-    ))
+    Some(format!("{desktop} does not seem to run startup entries by itself"))
 }
 
 fn starts_entries(desktops: &str) -> bool {

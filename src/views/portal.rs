@@ -1,16 +1,16 @@
-//! Opening a game: its cover opens up into the window, and everything around it is pushed aside by its edges. Going back
-//! closes it again, back to the cover it came from. It can turn around at any point of the way.
+//! Opening a game: its cover grows to the size of the window, and its edges push everything around it aside. Going back
+//! closes it to the cover it came from. The direction can change at any time.
 use super::Screen;
 use crate::{
-    motion::{Feel, Spring, Still},
+    motion::{Feel, Spring, Still, passed, smooth},
     state::App,
 };
 use bevy::prelude::*;
 use std::path::PathBuf;
 
-/// How much of the way the cover itself is still seen in it, before the art of the game has taken over.
+/// The part of the way in which the cover is replaced by the art of the game.
 const COVER: (f32, f32) = (0.03, 0.30);
-/// How far apart its edges and what they push are.
+/// Distance between its edges and what they push.
 const ROOM: f32 = 10.0;
 
 /// The cover of the selected game on the screen that it opens from, in layout units.
@@ -24,15 +24,15 @@ pub struct Slot {
 
 #[derive(Resource, Default)]
 pub struct Portal {
-    /// Where the open page came from. None when it did not open like this.
+    /// The screen that the open page came from. None when it did not open like this.
     from: Option<Screen>,
-    /// Something else took over half way, so it just fades.
+    /// Something else took over in between, so it only fades.
     fading: bool,
     seen: f32,
     way: Spring,
     slot: Slot,
     window: Rect,
-    /// What the window looked like before: how blurred, and how dark.
+    /// The background before: its blur and its darkness.
     blur: f32,
     dim: f32,
 }
@@ -41,35 +41,35 @@ pub struct Portal {
 pub struct Opening {
     pub place: Rect,
     pub radius: f32,
-    /// How much of the cover is seen, and of everything.
+    /// Opacity of the cover, and of everything.
     pub cover: f32,
     pub seen: f32,
 }
 
 impl Portal {
-    /// It is on its way, in one direction or the other.
+    /// Whether it is opening or closing.
     pub fn is_moving(&self) -> bool {
         self.fading || self.from.is_some() && self.way.at > 0.0 && self.way.at < 1.0
     }
 
-    /// The screen that makes way for it, and how much is seen of that.
+    /// The screen that moves aside for it, and the opacity of that.
     pub fn around(&self) -> Option<(Screen, f32)> {
         let at = self.way.at;
         self.from.filter(|_| !self.fading).map(|screen| (screen, 1.0 - ((at - 0.35) / 0.35).clamp(0.0, 1.0)))
     }
 
-    /// How blurred and how dark the window is around it. Everything but the game goes out of focus.
+    /// Blur and darkness of the window around it. Everything but the game is out of focus.
     pub fn behind(&self) -> (f32, f32) {
         let far = smooth(self.way.at * 3.2) * self.seen;
         (self.blur.max(far), self.dim.max(0.45 * far))
     }
 
-    /// How much is seen of what comes with the page.
+    /// Opacity of the content of the page.
     pub fn inside(&self) -> f32 {
         ((self.way.at - 0.5) / 0.4).clamp(0.0, 1.0)
     }
 
-    /// Screens call this in every frame while they are seen.
+    /// Visible screens call this in every frame.
     pub fn starts_at(&mut self, slot: Slot) {
         self.slot = slot;
     }
@@ -93,7 +93,7 @@ impl Portal {
         Rect { min: slot.min.lerp(window.min, at), max: slot.max.lerp(window.max, at) }
     }
 
-    /// How far something at this place, compared to the cover, is pushed: -1 is before it, 0 in line with it, 1 after it.
+    /// The offset of something on this side of the cover: -1 is before it, 0 in line with it, 1 after it.
     pub fn push(&self, screen: Screen, side: IVec2) -> Vec2 {
         if self.from != Some(screen) || self.way.at <= 0.0 {
             return Vec2::ZERO;
@@ -112,12 +112,7 @@ impl Portal {
     }
 }
 
-fn smooth(value: f32) -> f32 {
-    let value = value.clamp(0.0, 1.0);
-    value * value * (3.0 - 2.0 * value)
-}
-
-/// Runs before the screens move, so it knows the cover from the frame before.
+/// Runs before the screens move, so it uses the cover of the last frame.
 pub fn advance(
     time: Res<Time>,
     still: Res<Still>,
@@ -127,7 +122,7 @@ pub fn advance(
     mut portal: ResMut<Portal>,
     mut last: Local<Option<Screen>>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let portal = &mut *portal;
     portal.window = Rect::from_corners(Vec2::ZERO, window.size() / scale.0).inflate(-crate::backdrop::INSET);
     let current = Screen::of(&app);
@@ -138,13 +133,13 @@ pub fn advance(
             (portal.fading, portal.way, portal.from) = (false, Spring::rest(0.0), None);
         }
     }
-    // What opens on top of the page and goes back to it leaves the way as it is.
+    // Screens that open on top of the page and return to it change nothing here.
     let over = |screen| matches!(screen, Screen::Options | Screen::Price);
     let kept = portal.from.is_some() && (before == Screen::Page || over(before));
     let page = current == Screen::Page || over(current) && kept;
     let opened = current == Screen::Page && before != Screen::Page && !(over(before) && kept);
     if opened && portal.from.is_some() && portal.way.at >= 1.0 {
-        // Back from a game, which always ends at home.
+        // Returning from a game always ends on the home screen.
         portal.from = Some(before);
     }
     if opened && (portal.fading || portal.from != Some(before)) {
@@ -157,11 +152,11 @@ pub fn advance(
         }
     }
     let Some(from) = portal.from.filter(|_| !portal.fading) else { return };
-    // On the way into a game the page stays as it was, and is back afterwards.
+    // While a game starts the page stays as it was, and is there again afterwards.
     if app.launching && portal.way.at >= 1.0 {
         return;
     }
-    // What it closes towards flies away when a game starts, so it doesn't stay behind.
+    // The cover it closes to flies away when a game starts, so it must not remain.
     if app.launching {
         portal.seen = (portal.seen - dt / 0.08).max(0.0);
     }
@@ -230,12 +225,12 @@ mod tests {
         assert_eq!(show(true, true), (Some(Screen::Library), 1.0));
         assert_eq!(show(true, false), (Some(Screen::Library), 1.0));
         assert_eq!(show(false, false), (None, 0.0));
-        // Options that were opened from home have no page to go back to.
+        // Options that were opened from the home screen have no page to go back to.
         assert_eq!(show(false, true), (None, 0.0));
     }
 
     #[test]
-    fn its_edges_never_catch_up_with_what_they_push() {
+    fn its_edges_never_touch_what_they_push() {
         for step in 1..100 {
             let portal = half_way(step as f32 / 100.0);
             let (place, slot) = (portal.place(), portal.slot.place);

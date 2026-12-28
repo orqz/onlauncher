@@ -1,4 +1,3 @@
-//! Steam games, and the shortcuts to other programs added to Steam.
 use super::registry::{self, Hive};
 use super::vdf::{self, Value};
 use super::{appinfo, env_dir, home, is_extra};
@@ -32,7 +31,7 @@ fn installs() -> Vec<PathBuf> {
     distinct(install_dirs())
 }
 
-/// Those that exist, once each and in the same order.
+/// Those that exist, without duplicates and in the same order.
 fn distinct(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     dirs.into_iter().filter_map(|dir| dir.canonicalize().ok()).filter(|dir| seen.insert(dir.clone())).collect()
@@ -114,7 +113,6 @@ fn scan_install(steam: &Path) -> Vec<Game> {
     games
 }
 
-/// An app in the user's account.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct App {
@@ -280,18 +278,16 @@ fn shortcuts(account: &Path) -> Vec<Game> {
         .collect()
 }
 
-// ---- For the page of one game ----
-
 /// An update that Steam has not installed yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Update {
-    /// Still to download, when Steam knows it already.
+    /// Bytes left to download, if Steam knows that already.
     pub bytes: Option<u64>,
-    /// Steam began with it. Whether it is at it right now is not in its files.
+    /// Steam has started it. Its files don't say whether it is downloading right now.
     pub begun: bool,
 }
 
-/// The updates that wait for these games, by Steam's own files. Nothing is asked of Steam.
+/// The updates that wait for these games, from Steam's own files. Nothing goes online.
 pub fn updates(appids: &[u32]) -> Vec<(u32, Update)> {
     updates_in(&all_libraries(), appids)
 }
@@ -349,7 +345,7 @@ pub fn proton_folders() -> Vec<PathBuf> {
     own.chain(["/usr/share/steam/compatibilitytools.d".into()]).chain(common).collect()
 }
 
-/// The Windows that Proton made for a game.
+/// The Windows folder that Proton made for a game.
 pub fn windows_folder(install_dir: &Path, appid: u32) -> Option<PathBuf> {
     let steamapps = install_dir.parent()?.parent()?;
     Some(steamapps.join(format!("compatdata/{appid}/pfx"))).filter(|dir| dir.is_dir())
@@ -378,7 +374,6 @@ fn screenshots_in(account: &Path, appid: u32) -> Vec<PathBuf> {
     pictures
 }
 
-/// Art the user picked in Steam.
 fn add_custom_art(game: &mut Game, account: Option<&Path>, id: u32) {
     let Some(grid) = account.map(|dir| dir.join("config/grid")) else { return };
     let find = |suffix: &str| {
@@ -392,7 +387,6 @@ fn add_custom_art(game: &mut Game, account: Option<&Path>, id: u32) {
     game.logo = find("_logo");
 }
 
-/// Art Steam downloaded, for whatever is still missing.
 fn add_store_art(game: &mut Game, cache: &Path) {
     // Files are either right here or one folder deeper. Replaced art can stay
     // behind in its old folder, so the newest folder goes first.
@@ -553,7 +547,7 @@ mod tests {
         let half = r#""StateFlags" "4" "TargetBuildID" "6" "BytesToDownload" "9" "BytesDownloaded" "4""#;
         assert_eq!(app(half), Some(Update { bytes: Some(5), begun: false }));
         assert_eq!(app(""), None);
-        // A broken file and a game that is not there say nothing.
+        // A broken file and a missing game give nothing.
         let steam = fake_steam("steam-updates");
         let libraries = libraries(&steam.0);
         let waiting: Vec<_> = updates_in(&libraries, &[10, 13, 20, 99]).into_iter().map(|(appid, _)| appid).collect();

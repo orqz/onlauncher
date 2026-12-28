@@ -1,15 +1,14 @@
 //! Numbers such as the frame rate on top of a running game.
 //!
-//! MangoHud measures and draws, inside the game's own picture, so the screen
-//! still gets that picture directly. What is ours is the look and the way in:
+//! MangoHud measures and draws them, inside the game's own picture, so the screen still gets that picture directly.
+//! onlauncher sets the look and gets MangoHud into the game:
 //!
-//! - Programs onlauncher starts itself run through the `mangohud` command.
-//! - Steam and Heroic start games themselves and pass nothing on from us. They
-//!   do tell every game its own number in an environment variable, and Vulkan
-//!   can load a layer for one value of one variable. So a small layer of our own
-//!   is registered for just the game being started; see `layer.c`.
+//! - Programs that onlauncher starts itself run through the `mangohud` command.
+//! - Steam and Heroic start games themselves and pass nothing on. But they give every game its number in an environment
+//!   variable, and Vulkan can load a layer for one value of one variable. So a small layer is registered for just the
+//!   game being started; see `layer.c`.
 //!
-//! Games with anti-cheat are left alone, and so is everything not started here.
+//! Games with anti-cheat, and games not started here, are left alone.
 pub(crate) mod anticheat;
 mod hud;
 
@@ -34,7 +33,7 @@ static LAYERS: [(&str, &[u8]); 0] = [];
 /// Whether the numbers will show in this game. Reads its folder and may go online.
 fn will_show(game: &Game, config: &Config, host: &Host, check: fn(&Game) -> Verdict) -> bool {
     let way_in = match &game.launch {
-        // The Flatpak and Snap versions of launchers don't see our layer.
+        // The Flatpak and Snap versions of launchers don't see the layer.
         LaunchTarget::Uri(_) => marker(game).is_some() && !game.install_dir.as_deref().is_some_and(in_sandbox),
         _ => library::way(game) != library::Way::Store,
     };
@@ -46,7 +45,7 @@ fn wanted(game: &Game, config: &Config) -> bool {
     config.starts.get(&game.id).and_then(|start| start.overlay).unwrap_or(config.overlay.on)
 }
 
-/// Whether this computer can show the overlay at all, and if not, why.
+/// Whether this computer can show the overlay, or the reason why not.
 pub fn available() -> Result<(), String> {
     available_on(&Host::current())
 }
@@ -61,7 +60,7 @@ fn available_on(host: &Host) -> Result<(), String> {
     Ok(())
 }
 
-/// Brings the files on disk in line with the settings. A running game follows within a second.
+/// Writes the files for the settings. A running game follows within a second.
 pub fn apply(config: &Config) -> io::Result<()> {
     if !config.overlay.on {
         leave(&layer_dir())?;
@@ -69,24 +68,24 @@ pub fn apply(config: &Config) -> io::Result<()> {
             return Ok(());
         }
     }
-    // These are the settings to keep from now on.
+    // The copy from [`show`] is out of date now.
     let _ = std::fs::remove_file(changed());
     write_settings(&config.overlay)
 }
 
-/// Shows or hides the numbers in the game that runs, if it was started with them. The settings stay as they are.
+/// Shows or hides the numbers in the running game, if it was started with them. Does not change the settings.
 pub fn show(config: &Config, shown: bool) -> io::Result<()> {
     std::fs::create_dir_all(folder())?;
     keep(&settings_file(), &changed())?;
     write_settings(&Overlay { on: shown, ..config.overlay.clone() })
 }
 
-/// Undoes [`show`]. For when the game is over, and for the start of the app, as the one before may have crashed.
+/// Undoes [`show`]. Called when a game is over, and at the start of the app in case it crashed before.
 pub fn tidy() {
     let _ = put_back(&settings_file(), &changed());
 }
 
-/// Copies the settings as they are before the first change.
+/// Copies the settings before the first change.
 fn keep(settings: &Path, copy: &Path) -> io::Result<()> {
     if copy.exists() {
         return Ok(());
@@ -117,8 +116,8 @@ pub fn is_shown() -> bool {
     std::fs::read_to_string(settings_file()).is_ok_and(|text| !text.lines().any(|line| line == "no_display=1"))
 }
 
-/// Whether one of these programs shows our numbers, so that [`show`] does something. A game that was started without
-/// them can't get them later.
+/// Whether one of these programs has the overlay, so that [`show`] has an effect. A game that was started without it
+/// can't get it later.
 #[cfg(target_os = "linux")]
 pub fn is_in(programs: &[u32]) -> bool {
     let read = |pid: &u32, what: &str| std::fs::read(format!("/proc/{pid}/{what}")).unwrap_or_default();
@@ -133,14 +132,14 @@ pub fn is_in(programs: &[u32]) -> bool {
     })
 }
 
-/// Forgets the last game, so that it has no overlay when started from elsewhere.
+/// Unregisters the last game, so that it has no overlay when started from elsewhere.
 pub fn forget() -> io::Result<()> {
     leave(&layer_dir())
 }
 
-/// Gets the overlay ready for a game about to start. Returns the settings file when the program
-/// has to be told about it. Whatever goes wrong here, the game still starts. Gamescope brings its own
-/// overlay, so with `in_gamescope` the program itself stays as it is.
+/// Prepares the overlay for a game that is about to start. Returns the settings file when the program has to be told
+/// about it. If anything fails, the game still starts. Gamescope has its own overlay, so with `in_gamescope` the
+/// program itself is not changed.
 pub(crate) fn prepare(
     game: &Game,
     config: &Config,
@@ -198,7 +197,7 @@ fn settings_file() -> PathBuf {
     folder().join("hud.conf")
 }
 
-/// Where Vulkan looks for layers added by this user, as Steam's own overlay does.
+/// Where Vulkan looks for the user's layers. Steam's own overlay uses it too.
 fn layer_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .filter(|dir| !dir.is_empty())
@@ -229,7 +228,7 @@ fn enter(layers: &Path, folder: &Path, variable: &str, value: &str) -> io::Resul
                     "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion"
                 },
                 "enable_environment": { variable: value },
-                // Set by the user's own MangoHud, which would otherwise be drawn twice.
+                // Set by the user's own MangoHud, which would be drawn twice.
                 "disable_environment": { "MANGOHUD": "1" }
             }
         });

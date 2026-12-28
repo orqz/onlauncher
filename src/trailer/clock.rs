@@ -1,13 +1,13 @@
-//! Keeps the picture and the sound together.
+//! Keeps picture and sound together.
 
 /// Seconds without news from the sound until the picture goes on by itself.
 const SILENT: f64 = 0.2;
-/// Further apart than this the sound skips ahead by itself, see `sound::track`.
+/// Above this difference the sound skips ahead by itself, see `sound::track`.
 const APART: f64 = 0.25;
 /// How fast a small difference goes away.
 const PULL: f64 = 3.0;
 
-/// Goes with the screen, which makes the picture smooth, and is drawn gently to where the sound is.
+/// Follows the screen, which makes the picture smooth, and is slowly corrected towards the sound.
 #[derive(Default, Debug)]
 pub struct Clock {
     /// Seconds since the start of the trailer.
@@ -25,7 +25,7 @@ impl Clock {
         } else {
             self.since += dt;
         }
-        // The sound moves on in steps, one for each buffer.
+        // The sound advances in steps, one for each buffer.
         let apart = self.heard + self.since - self.at;
         if self.heard > 0.0 && self.since < SILENT && apart.abs() < APART {
             // Never backwards.
@@ -45,7 +45,7 @@ mod tests {
         let mut clock = Clock::default();
         let mut before = 0.0;
         for frame in 0..1800 {
-            // The device begins late, is a little slow, and reports whole buffers.
+            // The device starts late, is a little slow, and reports whole buffers.
             let time = (f64::from(frame) * DT - 0.05).max(0.0) * 0.999;
             clock.tick(DT, (time / 0.0107).floor() * 0.0107);
             assert!((0.0..DT * 1.5).contains(&(clock.at - before)), "{frame}");
@@ -55,7 +55,7 @@ mod tests {
     }
 
     #[test]
-    fn goes_on_without_sound() {
+    fn continues_without_sound() {
         let mut clock = Clock::default();
         (0..180).for_each(|_| clock.tick(DT, 0.0));
         assert!((clock.at - 1.0).abs() < 0.001);

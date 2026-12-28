@@ -1,27 +1,23 @@
-//! Looks at the wishlist and the free games now and then, and says what is new, once.
+//! Checks the wishlist and the free games regularly, and reports each change once.
 //!
-//! Only Steam, Epic and GamerPower are asked here: CheapShark wants to be asked when the user is
-//! looking for something. Whoever calls this shows the notices inside onlauncher only.
+//! Only asks Steam, Epic and GamerPower: CheapShark wants to be asked when the user is looking for something. The
+//! notices are only shown inside onlauncher.
 use super::*;
 
 const HOURS: u64 = 60 * 60;
-/// Between two looks, and after a failure. The latter doubles with every failure in a row.
+/// Between two checks, and after a failure. The latter doubles with every failure in a row.
 const PAUSE: u64 = 6 * HOURS;
 const RETRY: u64 = HOURS;
 const LONGEST_RETRY: u64 = 24 * HOURS;
 const SOON: u64 = 24 * HOURS;
-/// How long to remember what was said.
+/// How long to remember what was reported.
 const MEMORY: u64 = 120 * 24 * HOURS;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
-    /// A game costs what the user wished for, or less.
     Under { title: String, steam_appid: u32, price: Money },
-    /// The sale of a game on the wishlist ends within a day.
     Ending { title: String, steam_appid: u32, price: Money, ends: u64 },
-    /// A game on the wishlist came out.
     Out { title: String, steam_appid: u32 },
-    /// There is a new free game to keep.
     Free { title: String, store: String, ends: Option<u64>, url: String },
 }
 
@@ -43,14 +39,13 @@ struct Watch {
     /// Unix seconds.
     next: u64,
     failures: u32,
-    /// What was said, and when.
     told: BTreeMap<String, u64>,
-    /// The free games of the first time are not news.
+    /// Set after the first check. The free games of that one are not reported.
     started: bool,
 }
 
-/// None when it is not time yet. Call it every few minutes from a background thread, but never
-/// while a game runs or onlauncher has stepped aside. Blocking.
+/// None when it is not time yet. Call it every few minutes from a background thread, but never while a game runs.
+/// Blocking.
 pub fn check(config: &Config) -> Option<Vec<Notice>> {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
@@ -60,7 +55,7 @@ pub fn check(config: &Config) -> Option<Vec<Notice>> {
     if !watch.is_due(time) {
         return None;
     }
-    // Saved first, so that nothing is asked again right away if something goes wrong below.
+    // Saved first, so that a failure below does not lead to another request right away.
     watch.next = time + PAUSE;
     write_own(&path, &watch).ok()?;
 
@@ -102,7 +97,7 @@ impl Watch {
         let mut notices = Vec::new();
         for wish in &wishes.list {
             let Some(item) = wish.steam_appid.and_then(|id| items.get(&id)) else { continue };
-            // An old answer is no news.
+            // An old answer is not worth a notice.
             if time.saturating_sub(item.seen) > PAUSE {
                 continue;
             }
@@ -123,7 +118,7 @@ impl Watch {
             }
         }
         for gift in gifts.unwrap_or_default().iter().filter(|gift| gift.is_free(time)) {
-            // There are small free games every day, but few that people wait for.
+            // Small games are free every day, so only the large stores count.
             let large = matches!(gift.store.as_str(), "Steam" | "GOG" | "Epic Games Store");
             let new = self.is_new(format!("free:{}", gift.id()), time);
             if new && large && self.started && !wishes.has_claimed(gift) {
@@ -144,7 +139,7 @@ impl Watch {
     }
 }
 
-/// Keeps which wishes are not out yet. True when something changed.
+/// Remembers which wishes are not out yet. True when something changed.
 fn remember_waiting(wishes: &mut Wishes, items: &HashMap<u32, Item>) -> bool {
     let mut changed = false;
     for wish in &mut wishes.list {
@@ -172,7 +167,7 @@ mod tests {
     #[test]
     fn everything_is_said_once() {
         let mut wishes = Wishes::default();
-        wishes.wait_for("Cake", Some(1), Some(eur(1000)));
+        wishes.set_target("Cake", Some(1), Some(eur(1000)));
         wishes.add("Tea", Some(2));
         wishes.list[1].waiting = true;
         let fresh = |item: Item| (item.id, Item { seen: NOW, ..item });
@@ -182,7 +177,7 @@ mod tests {
         assert_eq!(words(&watch.look(&wishes, &items, None, NOW)), ["Cake is €9.00 now", "Tea is out now"]);
         assert!(watch.look(&wishes, &items, None, NOW).is_empty());
 
-        // Another price is news again, but an answer from yesterday is not.
+        // Another price is reported again, but not one from yesterday's answer.
         items.get_mut(&1).unwrap().price = Some(price(800, 2000));
         assert!(watch.look(&wishes, &items, None, NOW + 2 * PAUSE).is_empty());
         assert_eq!(words(&watch.look(&wishes, &items, None, NOW)), ["Cake is €8.00 now"]);

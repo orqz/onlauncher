@@ -1,7 +1,7 @@
-//! Where games keep their saves, as collected by the players of PCGamingWiki and compiled by the Ludusavi project:
+//! Where games keep their saves, collected by PCGamingWiki and compiled by the Ludusavi project:
 //! <https://github.com/mtkennerly/ludusavi-manifest>. Downloaded only when somebody looks for saves.
 //!
-//! The file has 18 MB of YAML that a program wrote, so it is read line by line for the one game that matters.
+//! The file is 18 MB of generated YAML, so it is read line by line for the one game that matters.
 use crate::meta;
 use crate::model::*;
 use std::time::Duration;
@@ -16,7 +16,7 @@ const LIMIT: u64 = 64 << 20;
 pub struct Place {
     /// Starts with a placeholder such as `<home>`, and can hold `*`.
     pub path: String,
-    /// It only counts where one of these fits. Without any it always does.
+    /// It only counts if one of these fits, or if there are none.
     pub when: Vec<When>,
     pub save: bool,
 }
@@ -27,7 +27,7 @@ pub struct When {
     pub store: Option<String>,
 }
 
-/// Blocking. In a `hurry`, as when a game is about to start, only what was downloaded before is used.
+/// Blocking. In a `hurry`, such as when a game is about to start, only what was downloaded before is used.
 pub fn places(game: &Game, hurry: bool) -> Result<Vec<Place>, String> {
     if hurry && !meta::cache_dir().join(NAME).is_file() {
         return Err("onlauncher has not looked for the saves of this game yet.".into());
@@ -138,7 +138,7 @@ fn unquote(text: &str) -> String {
     if let Some(inner) = text.strip_prefix('\'').and_then(|text| text.strip_suffix('\'')) {
         return inner.replace("''", "'");
     }
-    // In double quotes, this file escapes the way JSON does.
+    // Text in double quotes is escaped like JSON in this file.
     if text.starts_with('"')
         && let Ok(inner) = serde_json::from_str(text)
     {

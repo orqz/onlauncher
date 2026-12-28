@@ -183,7 +183,7 @@ impl BinaryParser<'_> {
             let value = match kind {
                 0 => self.map(depth + 1)?,
                 1 => Value::Text(self.reader.text()?),
-                // Floats, pointers and colours are never used, only stepped over.
+                // Floats, pointers and colours are only skipped.
                 2 | 3 | 4 | 6 => Value::Number(self.reader.u32()?.cast_signed().into()),
                 7 | 10 => Value::Number(self.reader.u64()?.cast_signed()),
                 _ => return None,

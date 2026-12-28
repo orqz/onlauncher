@@ -59,8 +59,8 @@ pub fn scan() -> Vec<Game> {
     find(&folders(), &Host::current())
 }
 
-/// The user's own come first and stand in for others of the same name.
-fn folders() -> Vec<PathBuf> {
+/// Where such programs are described. The user's own come first and replace others of the same name.
+pub fn folders() -> Vec<PathBuf> {
     let shared = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
     let shared = if shared.is_empty() { "/usr/local/share:/usr/share".into() } else { shared };
     [env_dir("XDG_DATA_HOME", home().join(".local/share")), home().join(".local/share/flatpak/exports/share")]
@@ -132,7 +132,7 @@ fn game(name: &str, text: &str, host: &Host) -> Option<Game> {
 /// Compares whole names, as a game can be called "Steamworld" or "Kitchen".
 fn is_launcher(name: &str) -> bool {
     let name = name.strip_suffix(".appimage").unwrap_or(name);
-    // Downloaded programs have a version behind their name, or what they run on.
+    // Downloaded programs have a version or a platform after their name.
     let version = name.match_indices(['-', '_']).find(|(at, _)| {
         let rest = &name[at + 1..];
         rest.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit())
@@ -147,7 +147,7 @@ fn is_there(program: &Path, host: &Host) -> bool {
     if program.is_absolute() { program.exists() } else { host.which(&program.to_string_lossy()).is_some() }
 }
 
-/// Flatpak marks where files to open would stand, and there are none.
+/// Flatpak marks the place of files to open. There are none.
 fn without_files(args: Vec<String>) -> Vec<String> {
     if !args.iter().any(|arg| arg == "--file-forwarding") {
         return args;

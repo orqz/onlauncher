@@ -1,23 +1,24 @@
-//! What friends get to see on Discord, next to the rows that change it.
+//! What friends see on Discord, next to the rows that change it.
 use super::place::Layout;
 use crate::{
-    motion::{Feel, Spring, Still},
-    parts::{Fit, Flow, at, dark_pill, label, panel, picture, pill},
+    motion::{Feel, Spring},
+    parts::{Fit, Flow, at, centered, dark_pill, label, panel, picture, pill},
     settings::{Item, Section, Sight, short},
     state::App,
     theme,
+    views::kit::Kit,
 };
 use bevy::prelude::*;
 use onlauncher_core::friends::Shown;
 use std::path::PathBuf;
 
-/// The card is not wider than it is on a profile.
+/// The card is not wider than on a profile.
 const WIDEST: f32 = 560.0;
 const PAD: f32 = 30.0;
 const HEAD: f32 = 42.0;
 const BUTTON: f32 = 60.0;
 
-/// Everything that decides how the card looks.
+/// The content of the card.
 #[derive(Clone, PartialEq)]
 struct Looks {
     shown: Option<Shown>,
@@ -29,7 +30,7 @@ struct Parts {
     layout: Layout,
     root: Entity,
     card: Option<(Entity, Looks)>,
-    /// Top of the card, which stands in the middle whatever is on it.
+    /// Top of the card, which is centred.
     top: Spring,
 }
 
@@ -37,14 +38,11 @@ struct Parts {
 pub struct Memory(Option<Parts>);
 
 pub fn update(
-    time: Res<Time>,
     app: Res<App>,
-    still: Res<Still>,
     layout: Option<Res<super::Measured>>,
     screens: Query<(Entity, &super::Screen)>,
-    mut flows: Query<&mut Flow>,
     mut nodes: Query<&mut Node>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
     let Some(layout) = layout.map(|layout| layout.0) else { return };
@@ -56,9 +54,9 @@ pub fn update(
     if memory.0.as_ref().is_some_and(|parts| wanted.is_none() || parts.layout != layout)
         && let Some(parts) = memory.0.take()
     {
-        match flows.get_mut(parts.root) {
+        match kit.flows.get_mut(parts.root) {
             Ok(mut flow) if parts.layout == layout => flow.leave(0, Vec2::new(60.0, 0.0)),
-            _ => commands.entity(parts.root).try_despawn(),
+            _ => kit.commands.entity(parts.root).despawn(),
         }
     }
     let (Some((left, room)), Some(sight)) = (wanted, sight) else { return };
@@ -68,10 +66,10 @@ pub fn update(
     let parts = memory.0.get_or_insert_with(|| {
         let place = at(left, goal, width, layout.screen.y);
         let root =
-            commands.spawn((place, Flow::arrive(3, Vec2::new(90.0, 0.0)), Pickable::IGNORE, ChildOf(screen))).id();
+            kit.commands.spawn((place, Flow::arrive(3, Vec2::new(90.0, 0.0)), Pickable::IGNORE, ChildOf(screen))).id();
         Parts { layout, root, card: None, top: Spring::rest(goal) }
     });
-    parts.top.follow(goal, still.feel(Feel::NORMAL), time.delta_secs().min(0.05));
+    parts.top.follow(goal, kit.still.feel(Feel::NORMAL), kit.dt());
     if let Ok(mut node) = nodes.get_mut(parts.root)
         && node.top != px(parts.top.at)
     {
@@ -81,21 +79,20 @@ pub fn update(
         return;
     }
     let first = parts.card.is_none();
-    if let Some((old, _)) = parts.card.take()
-        && let Ok(mut flow) = flows.get_mut(old)
-    {
-        flow.leave(0, Vec2::ZERO);
+    if let Some((old, _)) = parts.card.take() {
+        kit.leave(old, 0, Vec2::ZERO);
     }
-    // The first one comes in with the root.
+    // The first one appears with the root.
     let flow = if first { Flow::here() } else { Flow::arrive(1, Vec2::ZERO) };
-    let card = commands.spawn((at(0.0, 0.0, width, layout.screen.y), flow, Pickable::IGNORE, ChildOf(parts.root))).id();
-    commands.entity(card).with_children(|card| fill(card, &looks, width));
+    let card =
+        kit.commands.spawn((at(0.0, 0.0, width, layout.screen.y), flow, Pickable::IGNORE, ChildOf(parts.root))).id();
+    kit.commands.entity(card).with_children(|card| fill(card, &looks, width));
     parts.card = Some((card, looks));
 }
 
-/// None until it is known what the game's store says about it.
+/// None until the game's store data is known.
 fn looks(app: &App, sight: &Sight) -> Option<Looks> {
-    // What a row is about is what its preview shows.
+    // The preview belongs to the row in focus.
     let browsing = app.settings.inside && app.settings.item() == Item::Browsing;
     if browsing || sight.game.is_none() {
         let shown = (sight.on && app.config.discord.browsing).then(Shown::browsing);
@@ -103,7 +100,7 @@ fn looks(app: &App, sight: &Sight) -> Option<Looks> {
     }
     let (id, title) = sight.game.as_ref()?;
     let shown = if sight.on { app.settings.seen(id)?.clone() } else { None };
-    // The same picture as on the web, but already here.
+    // The same picture as on the web, but already loaded.
     let game = app.games.iter().find(|game| game.id == *id);
     let art =
         game.filter(|_| shown.as_ref().is_some_and(|shown| shown.picture.is_some())).and_then(|game| app.cover(game));
@@ -120,7 +117,7 @@ fn card_height(looks: &Looks, width: f32) -> f32 {
     PAD * 2.0 + HEAD + middle + if shown.button.is_some() { BUTTON + 24.0 } else { 0.0 }
 }
 
-/// The card and the words below it.
+/// Height of the card and the text below it.
 fn height(looks: &Looks, width: f32) -> f32 {
     card_height(looks, width) + 70.0
 }
@@ -157,7 +154,7 @@ fn column(node: Node) -> Node {
     Node { flex_direction: FlexDirection::Column, justify_content: JustifyContent::Center, row_gap: px(5), ..node }
 }
 
-/// Built like the card on a Discord profile, in our own look.
+/// Built like the card on a Discord profile, in the style of this app.
 fn profile(card: &mut ChildSpawnerCommands, shown: &Shown, art: Option<PathBuf>, width: f32) {
     card.spawn((at(PAD, PAD - 4.0, width - PAD * 2.0, 28.0), Pickable::IGNORE)).with_child(label(
         "Playing",
@@ -173,24 +170,25 @@ fn profile(card: &mut ChildSpawnerCommands, shown: &Shown, art: Option<PathBuf>,
         left += size + 24.0;
     }
     let room = width - left - PAD;
-    // Wide letters take about 17 units at this size, and there is place for two lines.
+    // Wide letters take about 17 units at this size, and two lines fit.
     let title = short(&shown.title, (room / 17.0 * 1.8) as usize);
     card.spawn((column(at(left, PAD + HEAD, room, size)), Pickable::IGNORE)).with_children(|column| {
         column.spawn(super::row::lines_of(&crate::words::name(&title), 28.0, 700, theme::WHITE));
         if let Some(line) = &shown.line {
             column.spawn(label(line.as_str(), 21.0, 500, theme::MUTED));
         }
-        // Any time does to show that there is one.
+        // Any time will do, only to show that there is one.
         if shown.timed {
             column.spawn(label("12:34", 21.0, 600, theme::ONLINE));
         }
     });
     if let Some((words, _)) = &shown.button {
-        let node = Node {
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            ..at(PAD, PAD + HEAD + size + 24.0, width - PAD * 2.0, BUTTON)
-        };
-        card.spawn((pill(node, super::row::HALF), Pickable::IGNORE)).with_child(label(*words, 22.0, 600, theme::WHITE));
+        let node = centered(at(PAD, PAD + HEAD + size + 24.0, width - PAD * 2.0, BUTTON));
+        card.spawn((pill(node, crate::views::control::HALF), Pickable::IGNORE)).with_child(label(
+            *words,
+            22.0,
+            600,
+            theme::WHITE,
+        ));
     }
 }

@@ -50,7 +50,7 @@ pub fn owned() -> Vec<Game> {
 /// What Heroic installs next to GOG's games. It is listed like a game.
 const REDISTRIBUTABLES: &str = "gog-redist";
 
-/// Asked to start a game that is not installed, Heroic offers to install it.
+/// Heroic offers to install a game that is started without being installed.
 fn owned_in(config: &Path) -> Vec<Game> {
     [("legendary_library", "library", Source::Epic), ("gog_library", "games", Source::Gog)]
         .into_iter()
@@ -70,7 +70,7 @@ fn owned_in(config: &Path) -> Vec<Game> {
         .collect()
 }
 
-/// Games paired with the name Heroic files them under.
+/// Games with the name Heroic uses for them.
 type Named = Vec<(String, Game)>;
 
 /// Heroic installs Epic games with Legendary, which keeps its own list.

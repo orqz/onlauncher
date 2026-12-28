@@ -1,10 +1,9 @@
-//! What the user thinks of a game.
 use super::{Config, Shelf};
 use serde::{Deserialize, Serialize};
 
 const LONGEST_NOTE: usize = 500;
 
-/// From half a star to five stars. Saved as that number.
+/// From half a star to five stars. Saved as the number of stars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "f32", into = "f32")]
 pub struct Rating(u8);
@@ -34,7 +33,7 @@ impl TryFrom<f32> for Rating {
     type Error = &'static str;
 
     fn try_from(stars: f32) -> Result<Self, Self::Error> {
-        // Out of range or no number at all ends up as 0 or 255.
+        // Invalid numbers end up as 0 or 255.
         Self::from_halves((stars * 2.0).round() as u8).ok_or("a rating goes from 0.5 to 5")
     }
 }
@@ -57,7 +56,7 @@ impl Config {
         self.shelves.insert(id.to_owned(), shelf);
     }
 
-    /// Unix seconds. None as well for games finished before onlauncher kept the date.
+    /// Unix seconds. None for games finished before onlauncher kept the date.
     pub fn finished_on(&self, id: &str) -> Option<u64> {
         self.finished.get(id).copied()
     }
@@ -71,18 +70,18 @@ impl Config {
         self.opinions.get(id).map_or("", |opinion| &opinion.note)
     }
 
-    /// None takes the rating back.
+    /// None removes the rating.
     pub fn rate(&mut self, id: &str, rating: Option<Rating>) {
-        self.opine(id, |opinion| opinion.rating = rating);
+        self.change_opinion(id, |opinion| opinion.rating = rating);
     }
 
     /// Anything beyond 500 letters is cut off.
     pub fn write_note(&mut self, id: &str, note: &str) {
         let note = note.trim().chars().take(LONGEST_NOTE).collect();
-        self.opine(id, |opinion| opinion.note = note);
+        self.change_opinion(id, |opinion| opinion.note = note);
     }
 
-    fn opine(&mut self, id: &str, change: impl FnOnce(&mut Opinion)) {
+    fn change_opinion(&mut self, id: &str, change: impl FnOnce(&mut Opinion)) {
         let opinion = self.opinions.entry(id.to_owned()).or_default();
         change(opinion);
         if *opinion == Opinion::default() {

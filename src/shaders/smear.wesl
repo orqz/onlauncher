@@ -1,6 +1,6 @@
-// A cover that is smeared sideways as far as it moves while one picture is taken, with its shadow.
+// A cover with motion blur in the direction it moves, and its shadow.
 //
-// The node is larger than the cover, so that there is room for both.
+// The node is larger than the cover, to leave room for both.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
 struct Look {
@@ -15,7 +15,7 @@ struct Look {
 
 const STEPS: i32 = 24;
 
-// In cover widths, from the middle of the cover.
+// In cover widths, from the centre of the cover.
 fn outside(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
     let q = abs(p) - half_size + radius;
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
@@ -31,10 +31,10 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let pixel = fwidth(p.y);
 
     let size = vec2<f32>(textureDimensions(art));
-    // The largest part from the middle that has the shape of a cover.
+    // The largest part from the centre that has the shape of a cover.
     let part = vec2<f32>(min(size.x, size.y / shape), min(size.y, size.x * shape)) / size;
 
-    // A little noise in place of steps that could be told apart.
+    // A little noise instead of visible steps.
     let noise = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715)))) - 0.5;
     var color = vec3<f32>(0.0);
     var seen = 0.0;

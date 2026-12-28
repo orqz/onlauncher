@@ -7,7 +7,7 @@ pub struct Link {
     pub url: String,
 }
 
-/// Uses only what is known already, so it asks nobody.
+/// Uses only what is known already. Sends no request.
 pub fn links(game: &Game) -> Vec<Link> {
     let link = |name, url| Link { name, url };
     let title = if game.source == Source::Emulated {

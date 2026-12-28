@@ -10,12 +10,12 @@ mod choices;
 mod clock;
 mod combo;
 mod direct;
-#[cfg(any(debug_assertions, feature = "measure"))]
-mod frames;
+mod drawn;
 mod friends;
 mod grid;
 mod input;
 mod lock;
+mod logo;
 mod motion;
 mod online;
 mod options;
@@ -32,13 +32,13 @@ mod saving;
 mod screen;
 mod settings;
 mod sheet;
-#[cfg(any(debug_assertions, feature = "measure"))]
-mod shots;
 mod sift;
 mod single;
 mod sound;
 mod state;
 mod stock;
+#[cfg(test)]
+mod testing;
 mod theme;
 mod trailer;
 mod upkeep;
@@ -65,7 +65,7 @@ fn main() {
         return combo::watch();
     }
     let wanted = single::wanted();
-    let Some(bell) = single::claim(wanted.as_deref()) else { return };
+    let Some(lock) = single::claim(wanted.as_deref()) else { return };
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = onlauncher_core::report::write(&format!("{info}\n{}", std::backtrace::Backtrace::force_capture()));
@@ -78,33 +78,29 @@ fn main() {
     onlauncher_core::typing::tidy(false);
     std::thread::spawn(onlauncher_core::autostart::repair);
     let mut app = App::new();
-    let mut plugins = DefaultPlugins
+    let plugins = DefaultPlugins
         .set(WindowPlugin {
             primary_window: Some(Window {
                 title: "onlauncher".into(),
-                // Desktops find the icon by this.
+                // Desktops find the icon by this name.
                 name: Some("onlauncher".into()),
-                // Never tears, not even when a frame is late.
+                // No tearing, even when a frame is late.
                 present_mode: PresentMode::Fifo,
                 resolution: (1600, 900).into(),
                 mode: screen::first(config.comfort.windowed),
                 ..default()
             }),
-            // Closing the window to make room for a game is not the end; `aside` tells the two apart.
+            // The window also closes to make room for a game; `aside` tells the two apart.
             exit_condition: ExitCondition::DontExit,
             ..default()
         })
-        // Takes graphics memory in small steps instead of large blocks that a game could use.
+        // Uses graphics memory in small steps instead of large blocks that a game could use.
         .set(RenderPlugin {
             render_creation: WgpuSettings { memory_hints: MemoryHints::MemoryUsage, ..default() }.into(),
             ..default()
         });
-    // A script plays by itself. The controller next to this PC may be in use for something else.
-    if onlauncher_core::desk::is_scripted() {
-        plugins = plugins.disable::<bevy::gilrs::GilrsPlugin>();
-    }
     app.add_plugins(plugins)
-        // Barely runs while a game is in front.
+        // Nearly idle while a game is in front.
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
             unfocused_mode: UpdateMode::reactive_low_power(Duration::from_millis(500)),
@@ -121,6 +117,7 @@ fn main() {
             art::plugin,
             parts::plugin,
             backdrop::plugin,
+            logo::plugin,
             direct::plugin,
             camera::plugin,
             views::plugin,
@@ -142,10 +139,10 @@ fn main() {
                 input::write,
                 input::read,
                 receive,
-                settings::tend,
-                quick::tend,
-                writing::tend,
-                state::prices::tend,
+                settings::update,
+                quick::update,
+                writing::update,
+                state::prices::update,
                 online::update,
                 rumble::follow,
             )
@@ -154,13 +151,11 @@ fn main() {
         )
         .add_systems(Last, (quit, saving::finish).chain().after(bevy::window::ExitSystems));
     app.world_mut().resource_mut::<state::App>().wanted = wanted;
-    aside::plugin(&mut app, bell);
+    aside::plugin(&mut app, lock);
     rest::plugin(&mut app);
     #[cfg(target_os = "linux")]
     over::plugin(&mut app);
     app.configure_sets(Update, views::Draw.run_if(aside::is_here));
-    #[cfg(any(debug_assertions, feature = "measure"))]
-    app.add_plugins((shots::plugin, frames::plugin));
     app.run();
     onlauncher_core::typing::tidy(true);
 }
@@ -171,7 +166,7 @@ fn quit(app: Res<state::App>, mut exit: MessageWriter<AppExit>) {
     }
 }
 
-/// Everything is laid out for a 1080-unit tall screen, then scaled to fit.
+/// The layout is made for a height of 1080 units, then scaled to fit.
 fn fit(width: f32, height: f32) -> f32 {
     (height / 1080.0).min(width / 1500.0).max(0.3)
 }
@@ -183,7 +178,7 @@ fn scale(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale
     }
 }
 
-/// Opens the screen that the user starts with, and welcomes those who are new.
+/// Opens the screen that the user starts with, or the welcome screens for new users.
 fn begin(mut app: ResMut<state::App>, worker: Res<Worker>) {
     words::speak(app.config.comfort.language);
     let tab = match app.config.comfort.start {
@@ -195,9 +190,9 @@ fn begin(mut app: ResMut<state::App>, worker: Res<Worker>) {
 }
 
 fn welcome(app: &mut state::App) {
-    // Whoever has settings knows their way.
+    // With existing settings the user is not new.
     let new = !onlauncher_core::data_dir().join("config.json").exists();
-    if new && !app.config.comfort.welcomed && !onlauncher_core::desk::is_scripted() {
+    if new && !app.config.comfort.welcomed {
         app.open_sheet(sheet::Page::Tour(0));
     }
 }

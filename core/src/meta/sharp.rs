@@ -7,13 +7,15 @@ use std::time::Instant;
 
 const ASSETS: &str = "https://shared.steamstatic.com/store_item_assets";
 
-/// Only this many games around the selection are ever fetched.
+/// Art is only fetched for this many games around the selection.
 const NEARBY: usize = 7;
-/// The same for a screen full of small covers.
-const COVERS: usize = 18;
+/// The same for a screen of small covers.
+const COVERS: usize = 30;
+/// Covers fetched at once before the first of them is shown.
+const AT_ONCE: usize = 6;
 /// Room for the art of about 250 games.
 const DISK_LIMIT: u64 = 512 << 20;
-/// How long to leave a picture alone after it could not be had.
+/// Pause before a picture that could not be fetched is tried again.
 const RETRY: Duration = Duration::from_secs(10 * 60);
 
 /// Pictures to show in place of the local ones; None keeps those.
@@ -45,21 +47,27 @@ impl Sharpener {
         Self { queue, done: Mutex::new(rx) }
     }
 
-    /// Replaces what is being fetched. Call it when the selection comes to rest,
-    /// with the selected game first, or with no games to stop, as when one starts.
+    /// Replaces what is being fetched. Call it when the selection comes to rest, with the selected game first. No games
+    /// stops it, such as when a game starts.
     pub fn near(&self, games: &[&Game]) {
-        self.want(games.iter().filter_map(|g| Wanted::new(g)), NEARBY);
+        self.want(games.iter().filter_map(|g| Wanted::new(g)).take(NEARBY));
     }
 
     /// The same for Steam games that the user does not have, such as those on sale.
     /// Their art arrives under [`app_key`].
     pub fn near_apps(&self, appids: &[u32]) {
-        self.want(appids.iter().map(|&id| Wanted::app(id)), COVERS);
+        self.want(appids.iter().map(|&id| Wanted::app(id)).take(NEARBY));
     }
 
-    fn want(&self, wanted: impl Iterator<Item = Wanted>, most: usize) {
+    /// The same for many covers side by side. The rest of the art is fetched for the first game only.
+    pub fn covers(&self, appids: &[u32]) {
+        let covers = appids.iter().take(COVERS).map(|&id| Wanted { whole: false, ..Wanted::app(id) });
+        self.want(covers.chain(appids.first().map(|&id| Wanted::app(id))));
+    }
+
+    fn want(&self, wanted: impl Iterator<Item = Wanted>) {
         let mut state = self.queue.lock();
-        state.wanted = wanted.take(most).collect();
+        state.wanted = wanted.collect();
         state.turn += 1;
         self.queue.changed.notify_one();
     }
@@ -79,8 +87,8 @@ impl Drop for Sharpener {
     }
 }
 
-/// What the art of a game asked for with [`Sharpener::near_apps`] is called. Differs from the ids of
-/// games, whose own pictures may have been chosen by the user.
+/// The name for the art of [`Sharpener::near_apps`]. Differs from the ids of games, whose pictures the user may have
+/// chosen.
 pub fn app_key(appid: u32) -> String {
     format!("app:{appid}")
 }
@@ -96,9 +104,9 @@ pub fn steam_art(appid: u32) -> SharpArt {
     art
 }
 
-/// The web address of a Steam game's cover, once it is certain that there is a picture. Blocking.
+/// The web address of a Steam game's cover, or None if there is no picture at it. Blocking.
 pub(super) fn public_cover(appid: u32) -> Option<String> {
-    // The normal size is plenty, and it is there more often than the sharp one.
+    // The normal size is enough, and exists more often than the sharp one.
     let urls = addresses(&[appid]).remove(&appid)?.cover;
     urls.into_iter().rev().find(|url| image(&dir(), url).is_some())
 }
@@ -121,7 +129,7 @@ impl Queue {
         self.state.lock().unwrap_or_else(|broken| broken.into_inner())
     }
 
-    /// Waits for a turn other than `seen`. None once nobody is listening.
+    /// Waits for a turn other than `seen`. None once the [`Sharpener`] is gone.
     fn next(&self, seen: u64) -> Option<(u64, Vec<Wanted>)> {
         let state = self.lock();
         let waiting = |state: &mut State| !state.closed && state.turn == seen;
@@ -151,7 +159,21 @@ fn work(queue: &Queue, done: &mpsc::Sender<(String, SharpArt)>) {
         let ids: Vec<u32> = wanted.iter().map(|w| w.appid).collect();
         let known = addresses(&ids);
         missing.retain(|_, since| since.elapsed() < RETRY);
-        for game in &wanted {
+        let (whole, covers): (Vec<_>, Vec<_>) = wanted.iter().partition(|game| game.whole);
+        for games in covers.chunks(AT_ONCE) {
+            if !queue.is_current(turn) {
+                break;
+            }
+            let urls: Vec<_> =
+                games.iter().map(|game| known.get(&game.appid).map_or(vec![], |urls| urls.cover.clone())).collect();
+            for (game, cover) in games.iter().zip(download_to(&dir(), &urls)) {
+                cover.iter().for_each(|path| touch(path));
+                if done.send((game.id.clone(), SharpArt { cover, ..SharpArt::default() })).is_err() {
+                    return;
+                }
+            }
+        }
+        for game in whole {
             if !queue.is_current(turn) {
                 break;
             }
@@ -175,17 +197,15 @@ fn work(queue: &Queue, done: &mpsc::Sender<(String, SharpArt)>) {
                 hero: pictures.next().flatten(),
                 logo: pictures.next().flatten(),
             };
-            // For a game that is not here nobody knows better, so that there is nothing is an answer too.
-            let stranger = game.id == app_key(game.appid);
-            if (stranger || art != SharpArt::default()) && done.send((game.id.clone(), art)).is_err() {
+            // A game that is not in the library has no local picture, so the lack of one has to be reported too.
+            let unowned = game.id == app_key(game.appid);
+            if (unowned || art != SharpArt::default()) && done.send((game.id.clone(), art)).is_err() {
                 return;
             }
         }
         prune(&dir(), DISK_LIMIT);
     }
 }
-
-// ---- Which pictures ----
 
 #[derive(Clone)]
 struct Wanted {
@@ -194,6 +214,8 @@ struct Wanted {
     cover: Local,
     hero: Local,
     logo: Vec<String>,
+    /// Everything, and not only the cover.
+    whole: bool,
 }
 
 /// What the PC already has for one picture.
@@ -201,14 +223,18 @@ struct Wanted {
 enum Local {
     Nothing,
     Small,
-    /// Picked by the user in Steam, so never replaced.
+    /// Picked by the user, so never replaced.
     Chosen,
 }
 
 impl Local {
-    fn of(path: &Option<PathBuf>) -> Self {
+    fn of(path: &Option<PathBuf>, source: Source) -> Self {
         match path {
             None => Local::Nothing,
+            // Stores of these games keep no pictures, so the user put it there.
+            Some(path) if matches!(source, Source::Local | Source::Emulated) && !path.starts_with(cache_dir()) => {
+                Local::Chosen
+            }
             Some(path) if path.parent().is_some_and(|dir| dir.ends_with("config/grid")) => Local::Chosen,
             Some(_) => Local::Small,
         }
@@ -231,14 +257,22 @@ impl Wanted {
         Some(Self {
             id: game.id.clone(),
             appid,
-            cover: Local::of(&game.cover),
-            hero: Local::of(&game.hero),
-            logo: Local::of(&game.logo).pick(&logo_urls(appid, game.logo.as_deref())),
+            cover: Local::of(&game.cover, game.source),
+            hero: Local::of(&game.hero, game.source),
+            logo: Local::of(&game.logo, game.source).pick(&logo_urls(appid, game.logo.as_deref())),
+            whole: true,
         })
     }
 
     fn app(appid: u32) -> Self {
-        Self { id: app_key(appid), appid, cover: Local::Nothing, hero: Local::Nothing, logo: logo_urls(appid, None) }
+        Self {
+            id: app_key(appid),
+            appid,
+            cover: Local::Nothing,
+            hero: Local::Nothing,
+            logo: logo_urls(appid, None),
+            whole: true,
+        }
     }
 
     fn urls(&self, known: &Addresses) -> [Vec<String>; 3] {
@@ -246,19 +280,17 @@ impl Wanted {
     }
 }
 
-// ---- Where they are ----
-
 /// Web addresses of one game's art, sharp ones first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Addresses {
     pub cover: Vec<String>,
     pub hero: Vec<String>,
-    /// The store's wide picture with the logo on it, 616 by 353.
     pub capsule: Vec<String>,
+    pub header: Vec<String>,
 }
 
-/// Newer art sits in folders with unguessable names, which the store's own
-/// lookup knows. Games it can't tell about get the classic addresses.
+/// Newer art is in folders with random names, which only the store's lookup knows. Games it does not know get the
+/// classic addresses.
 pub(super) fn addresses(ids: &[u32]) -> HashMap<u32, Addresses> {
     let wanted = serde_json::json!({ "include_assets": true });
     let assets = browse::look_up(ids, "art", &wanted, |item| item["assets"].clone());
@@ -286,6 +318,8 @@ fn parse_addresses(id: u32, assets: &Value) -> Addresses {
         ),
         hero: or_classic(urls(&["library_hero_2x", "library_hero"]), &["library_hero_2x.jpg", "library_hero.jpg"]),
         capsule: or_classic(urls(&["main_capsule"]), &["capsule_616x353.jpg"]),
+        // Anywhere else the classic address works, which stays the same when the store page changes.
+        header: or_classic(urls(&["header"]).into_iter().filter(|url| !url.contains('?')).collect(), &["header.jpg"]),
     }
 }
 
@@ -296,8 +330,7 @@ fn asset_url(id: u32, format: &str, file: &str) -> Option<String> {
     if folder != format!("steam/apps/{id}/") || file.contains("..") || !file.chars().all(safe) {
         return None;
     }
-    // A file in a hashed folder never changes, while the version does whenever
-    // anything on the store page does.
+    // A file in a hashed folder never changes, while the version changes with every edit of the store page.
     let version = if file.contains('/') { "" } else { version };
     let plain = version.chars().all(|c| c.is_ascii_alphanumeric() || "?=".contains(c));
     plain.then(|| format!("{ASSETS}/{folder}{file}{version}"))
@@ -305,7 +338,7 @@ fn asset_url(id: u32, format: &str, file: &str) -> Option<String> {
 
 /// The store lookup leaves logos out, but Steam's own cache uses the same
 /// folder names as the server: `librarycache/620/<hash>/logo.png`.
-fn logo_urls(id: u32, local: Option<&Path>) -> Vec<String> {
+pub(super) fn logo_urls(id: u32, local: Option<&Path>) -> Vec<String> {
     let folder = local.and_then(|path| path.parent()?.file_name()?.to_str());
     let hash = folder.filter(|name| name.len() == 40 && name.bytes().all(|b| b.is_ascii_hexdigit()));
     let base = match hash {
@@ -330,6 +363,7 @@ mod tests {
             "library_capsule": "library_600x900.jpg",
             "library_capsule_2x": "library_600x900_2x.jpg",
             "main_capsule": "capsule_616x353.jpg",
+            "header": format!("{HASH}/header.jpg"),
             "library_hero": format!("{HASH}/library_hero.jpg"),
             "library_hero_2x": format!("{HASH}/library_hero_2x.jpg"),
         });
@@ -338,6 +372,10 @@ mod tests {
         assert_eq!(found.hero[0], format!("{ASSETS}/steam/apps/7/{HASH}/library_hero_2x.jpg"));
         assert_eq!((found.cover.len(), found.hero.len()), (2, 2));
         assert_eq!(found.capsule, [format!("{ASSETS}/steam/apps/7/capsule_616x353.jpg?t=99")]);
+        assert_eq!(found.header, [format!("{ASSETS}/steam/apps/7/{HASH}/header.jpg")]);
+        let older =
+            parse_addresses(7, &json!({ "asset_url_format": "steam/apps/7/${FILENAME}?t=99", "header": "header.jpg" }));
+        assert_eq!(older.header, [format!("{STEAM_ART}/7/header.jpg")]);
     }
 
     #[test]
@@ -368,6 +406,12 @@ mod tests {
         assert_eq!(urls[1], [format!("{STEAM_ART}/7/library_hero_2x.jpg")]);
         assert_eq!(urls[2], [format!("{STEAM_ART}/7/{HASH}/logo_2x.png")]);
 
+        let mut beside = titled("Seven", Source::Local, "PC", Some(7));
+        beside.cover = Some("/games/seven/cover.png".into());
+        beside.hero = Some(cache_dir().join("found/image.jpg"));
+        let urls = Wanted::new(&beside).unwrap().urls(&known);
+        assert_eq!((urls[0].len(), urls[1].len()), (0, 1), "only what was found before is replaced");
+
         let bare = Wanted::new(&titled("Seven", Source::Steam, "PC", Some(7))).unwrap();
         assert_eq!(bare.urls(&known).map(|urls| urls.len()), [2, 2, 2]);
         assert!(Wanted::new(&titled("Seven", Source::Local, "PC", None)).is_none());
@@ -392,6 +436,11 @@ mod tests {
         assert_eq!((wanted.len(), wanted[1].id.as_str()), (2, "app:8"));
         let urls = wanted[0].urls(&parse_addresses(7, &Value::Null));
         assert_eq!(urls.map(|urls| urls.len()), [2, 2, 2]);
+        // All covers come first, and then the rest for the first game.
+        sharpener.covers(&[7, 8]);
+        let (turn, wanted) = sharpener.queue.next(turn).unwrap();
+        let order: Vec<_> = wanted.iter().map(|game| (game.appid, game.whole)).collect();
+        assert_eq!(order, [(7, false), (8, false), (7, true)]);
         let queue = sharpener.queue.clone();
         drop(sharpener);
         assert!(queue.next(turn).is_none());

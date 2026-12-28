@@ -1,7 +1,7 @@
-//! Where the parts of the page go. Layout units, measured from the top left of the window.
+//! The positions of the parts of the page, in layout units from the top left of the window.
 use bevy::math::{Rect, Vec2};
 
-/// Distance of the content from the left edge, where the menu is, and from the others.
+/// Distance of the content from the left edge, where the menu is, and from the other edges.
 pub const EDGE: f32 = 196.0;
 pub const RIGHT: f32 = 46.0;
 pub const TOP: f32 = 40.0;
@@ -11,17 +11,17 @@ pub const HEAD: f32 = 76.0;
 /// The top of the second part.
 const START: f32 = 156.0;
 pub const GAP: f32 = 24.0;
-/// Screenshots in the first part.
+/// Size of the screenshots in the first part.
 pub const SMALL: Vec2 = Vec2::new(356.0, 200.0);
-/// The first one of the second part, and those next to it.
+/// Size of the first one in the second part, and of those next to it.
 const LARGE: Vec2 = Vec2::new(995.0, 560.0);
 const PAIR: Vec2 = Vec2::new(476.0, 268.0);
-/// Room for the buttons of the first part.
+/// Width of the buttons of the first part.
 const BUTTONS: f32 = 966.0;
 const ROW: f32 = 86.0;
-/// From their last word to the screenshots.
+/// Between their last label and the screenshots.
 pub const BESIDE: f32 = 40.0;
-/// The cards below, and from their headings to them.
+/// Height of the cards below, and the distance from their headings.
 pub const CARD: f32 = 116.0;
 pub const HEADING: f32 = 60.0;
 const CARD_GAP: f32 = 16.0;
@@ -31,9 +31,9 @@ const LEAST: f32 = 300.0;
 pub struct Room(pub Vec2);
 
 impl Room {
-    /// How many screenshots stand in the first part, and the corner of the first one. `buttons` is where the row of
-    /// buttons ends. It grows with every button and with the language, and the screenshots make way: first there are
-    /// fewer of them, and then the last one stands above the row.
+    /// The number of screenshots in the first part, and the corner of the first one. `buttons` is the right end of the
+    /// buttons, which depends on their number and the language. The screenshots make room: first there are fewer of
+    /// them, and then the last one is above the buttons.
     pub fn shots(self, buttons: f32) -> (usize, Vec2) {
         let free = self.0.x - RIGHT - (buttons + BESIDE).max(BUTTONS);
         let fit = (((free + GAP) / (SMALL.x + GAP)) as usize).min(3);
@@ -51,7 +51,7 @@ impl Room {
         Rect::from_corners(corner, corner + SMALL)
     }
 
-    /// The same one in the second part, before the row is scrolled.
+    /// The same one in the second part, before scrolling.
     pub fn large(index: usize) -> Rect {
         let Some(at) = index.checked_sub(1) else {
             return Rect::from_corners(Vec2::new(EDGE, START), Vec2::new(EDGE, START) + LARGE);
@@ -61,7 +61,7 @@ impl Room {
         Rect::from_corners(corner, corner + PAIR)
     }
 
-    /// A screenshot on its way from the first part to the second. The upper ones hurry up, and those further back
+    /// A screenshot on its way from the first part to the second. The upper ones are faster, and those further back
     /// come later, so that they never cover each other.
     pub fn between(self, index: usize, first: Vec2, reel: f32, down: f32) -> Rect {
         let (small, large) = (self.small(index, first), Self::large(index));
@@ -76,7 +76,7 @@ impl Room {
         Rect::from_corners(corner, corner + small.size().lerp(large.size(), down))
     }
 
-    /// How far the row of screenshots is scrolled, so that the one in focus is in view. Moves only when it has to.
+    /// The scroll position of the screenshots at which the one in focus is visible. Changes only when necessary.
     pub fn reel(self, focus: usize, count: usize, now: f32) -> f32 {
         let right = self.0.x - RIGHT;
         let place = Self::large(focus);
@@ -89,13 +89,13 @@ impl Room {
         if shots { self.0.y - BOTTOM - CARD } else { START + HEADING }
     }
 
-    /// The fourth part, from left to right: how well the game runs, links, and add-ons. `links` is whether there are
-    /// any. Measured from the top of the cards. The last one is the whole row of add-ons.
+    /// The fourth part, from left to right: how well the game runs, links, and the whole row of add-ons. `links` is
+    /// whether there are any. Relative to the top of the cards.
     pub fn facts(self, facts: usize, links: bool) -> [Rect; 3] {
         let right = self.0.x - RIGHT;
         let wide = right - EDGE > 2000.0;
         let column = if wide { 330.0 } else { 270.0 };
-        // The words need no room behind them.
+        // The text needs no space after it.
         let facts = Rect::new(EDGE, 0.0, EDGE + column * facts as f32 - 30.0 * (facts > 0) as u8 as f32, CARD);
         let start = if facts.width() > 0.0 { facts.max.x + if wide { 60.0 } else { 40.0 } } else { EDGE };
         let pills = Rect::new(start, 0.0, start + if links { 396.0 } else { 0.0 }, CARD);
@@ -103,7 +103,7 @@ impl Room {
         [facts, pills, Rect::new(start, 0.0, right, CARD)]
     }
 
-    /// How many facts there is room for next to the add-ons.
+    /// The number of facts that fit next to the add-ons.
     pub fn most_facts(self) -> usize {
         if self.0.x > 1700.0 { 2 } else { 1 }
     }
@@ -116,7 +116,7 @@ impl Room {
         (Rect::new(left, 0.0, left + width, CARD), count)
     }
 
-    /// Left edge and width of the first price, and how many fit. The rest follow at `price`.
+    /// Left edge and width of the first price, and how many fit. The positions of the rest come from `price`.
     fn prices(self, times: bool) -> (f32, f32, usize) {
         let left = Self::beat(times).max.x + if times { 120.0 } else { 64.0 };
         let free = self.0.x - RIGHT - left;
@@ -128,7 +128,7 @@ impl Room {
         self.prices(times).2
     }
 
-    /// How long the game takes: numbers, or a card with a link. Measured from the top of the cards, like the prices.
+    /// How long the game takes: numbers, or a card with a link. Relative to the top of the cards, like the prices.
     pub fn beat(times: bool) -> Rect {
         Rect::new(EDGE, 0.0, EDGE + if times { 520.0 } else { 400.0 }, CARD)
     }
@@ -140,7 +140,7 @@ impl Room {
     }
 }
 
-/// Goes ahead of the rest on the way down, and stays behind on the way back.
+/// Ahead of the rest on the way down, and behind on the way back.
 pub fn early(down: f32) -> f32 {
     1.0 - (1.0 - down) * (1.0 - down)
 }

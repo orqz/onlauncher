@@ -1,29 +1,34 @@
-//! A short list of rows with a white plate that travels between them, as in the filters and the list over everything.
-use super::home;
+//! A short list of rows with a white plate that moves between them, as in the filters and the list on top of
+//! everything.
+use super::kit::Kit;
 use crate::{
     choices::Mark,
     input::Click,
-    motion::{Feel, Spring, Still, snap, stretch},
-    parts::{Covered, Fade, Flow, Icon, Line, Paint, Pose, Press, at, filling, icon, label, pill, plate},
+    motion::{Feel, Spring, snap, stretch},
+    parts::{
+        Covered, Cut, Fade, Fit, Flow, Icon, Line, Pose, Press, at, centered, filling, icon, label, picture, pill,
+        plate, sized,
+    },
     state::Action,
     theme,
 };
-use bevy::{ecs::system::SystemParam, prelude::*};
+use bevy::prelude::*;
+use std::path::PathBuf;
 
 const PAD: f32 = 30.0;
 const RADIUS: f32 = 30.0;
 const KNOB: f32 = 36.0;
 const SLIDER: f32 = 246.0;
-/// Between two groups of rows, with a thin line in it.
+/// Space between two groups of rows, with a thin line in it.
 const APART: f32 = 17.0;
-/// Grey words on the dark panel and on the plate, and the empty part of a switch on both.
+/// Grey text on the dark panel and on the plate, and the empty part of a switch on both.
 const QUIET: [Color; 2] = [theme::MUTED, Color::srgb(0.33, 0.33, 0.36)];
 const FAINT: [Color; 2] = [Color::srgba(1.0, 1.0, 1.0, 0.18), Color::srgba(0.047, 0.047, 0.059, 0.18)];
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum End {
     Nothing,
-    /// There is more behind it.
+    /// Opens another list.
     Arrow,
     Switch(bool),
     /// From 0 to 1.
@@ -32,7 +37,7 @@ pub enum End {
 }
 
 impl End {
-    /// Where the moving part of it belongs.
+    /// The position of its moving part.
     fn value(&self) -> f32 {
         match self {
             End::Switch(on) => *on as u8 as f32,
@@ -41,7 +46,7 @@ impl End {
         }
     }
 
-    /// What has to be built again when it changes.
+    /// The part of a control that needs a new node when it changes.
     fn shape(&self) -> Self {
         match self {
             End::Switch(_) => End::Switch(false),
@@ -54,8 +59,10 @@ impl End {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Row {
     pub icon: Option<Icon>,
+    /// The cover of a game, in place of the icon.
+    pub picture: Option<PathBuf>,
     pub words: String,
-    /// Small, below the words.
+    /// Small, below the text.
     pub note: String,
     /// At the end, before the control.
     pub more: String,
@@ -80,43 +87,8 @@ struct Moving {
     what: What,
 }
 
-/// What drawing a list needs from the world.
-#[derive(SystemParam)]
-pub struct Kit<'w, 's> {
-    pub commands: Commands<'w, 's>,
-    pub time: Res<'w, Time>,
-    pub still: Res<'w, Still>,
-    pub poses: Query<'w, 's, &'static mut Pose>,
-    pub fades: Query<'w, 's, &'static mut Fade>,
-    pub flows: Query<'w, 's, &'static mut Flow>,
-    pub paints: Query<'w, 's, &'static mut Paint>,
-    pub children: Query<'w, 's, &'static Children>,
-}
-
-impl Kit<'_, '_> {
-    pub fn dt(&self) -> f32 {
-        self.time.delta_secs().min(0.05)
-    }
-
-    pub fn put(&mut self, entity: Entity, at: Vec2, scale: Vec2) {
-        home::put(&mut self.commands, &mut self.poses, entity, at, scale);
-    }
-
-    pub fn paint(&mut self, entity: Entity, color: Color) {
-        if let Ok(mut paint) = self.paints.get_mut(entity) {
-            paint.set_if_neq(Paint(color));
-        }
-    }
-
-    pub fn fade(&mut self, entity: Entity, seen: f32) {
-        if let Ok(mut fade) = self.fades.get_mut(entity) {
-            fade.set_if_neq(Fade(seen.clamp(0.0, 1.0)));
-        }
-    }
-}
-
 struct Page {
-    /// Comes and goes as a whole.
+    /// Fades as a whole.
     root: Entity,
     inner: Entity,
     plate: Entity,
@@ -126,7 +98,7 @@ struct Page {
 #[derive(Default)]
 pub struct Rows {
     page: Option<Page>,
-    /// Tells one list from the next, which comes in from the side.
+    /// Tells lists apart. Another one comes in from the side.
     id: usize,
     shown: Vec<Row>,
     at: Spring,
@@ -135,7 +107,7 @@ pub struct Rows {
     values: Vec<Spring>,
 }
 
-/// Where rows start, and where the last one ends.
+/// The tops of all rows, and the bottom of the last one.
 fn tops(rows: &[Row], height: f32) -> (Vec<f32>, f32) {
     let mut y = 0.0;
     let tops = rows.iter().enumerate().map(|(index, row)| {
@@ -152,7 +124,7 @@ pub fn whole(rows: &[Row], height: f32) -> f32 {
 }
 
 impl Rows {
-    /// `parent` has to clip and to be as large as `room`.
+    /// `parent` has to clip its content and be as large as `room`.
     pub fn draw(
         &mut self,
         kit: &mut Kit,
@@ -175,15 +147,12 @@ impl Rows {
         if new {
             let side = room.x * 0.5 * if id > self.id { 1.0 } else { -1.0 };
             let first = self.page.is_none();
-            if let Some(mut flow) = self.page.take().and_then(|page| kit.flows.get_mut(page.root).ok()) {
-                flow.leave(0, Vec2::new(-side, 0.0));
+            if let Some(old) = self.page.take() {
+                kit.leave(old.root, 0, Vec2::new(-side, 0.0));
             }
             let root = kit.commands.spawn((filling(), Pickable::IGNORE, ChildOf(parent))).id();
-            if !first {
-                kit.commands.entity(root).insert(Flow::arrive(1, Vec2::new(side, 0.0)));
-            } else {
-                kit.commands.entity(root).insert(Flow::arrive(0, Vec2::ZERO));
-            }
+            let flow = if first { Flow::arrive(0, Vec2::ZERO) } else { Flow::arrive(1, Vec2::new(side, 0.0)) };
+            kit.commands.entity(root).insert(flow);
             (self.id, self.at, self.scroll) = (id, Spring::rest(top), Spring::rest(rest));
             self.here = Spring::rest(focus.is_some() as u8 as f32);
             self.page = Some(Page { root, inner: root, plate: root, moving: vec![] });
@@ -249,7 +218,6 @@ fn layer(
 ) {
     let side = dark as usize;
     let (ink, paper) = if dark { (theme::DARK, theme::WHITE) } else { (theme::WHITE, theme::DARK) };
-    let sized = |width: f32, height: f32| Node { width: px(width), height: px(height), flex_shrink: 0.0, ..default() };
     for (index, (row, top)) in rows.iter().zip(tops).enumerate() {
         if row.apart && index > 0 && !dark {
             let line = at(PAD, top - APART / 2.0 - 1.0, width - 2.0 * PAD, 2.0);
@@ -268,7 +236,10 @@ fn layer(
             line.insert((Click(row.click), Press::default()));
         }
         line.with_children(|line| {
-            if let Some(picture) = row.icon {
+            if let Some(cover) = &row.picture {
+                let node = Node { border_radius: BorderRadius::all(px(6)), ..sized(36.0, 54.0) };
+                line.spawn(picture(Some(cover.clone()), 200, Fit::Cover(2.0 / 3.0), node));
+            } else if let Some(picture) = row.icon {
                 line.spawn(icon(picture, 30.0, ink));
             }
             let words = Node {
@@ -280,14 +251,14 @@ fn layer(
                 ..default()
             };
             line.spawn((words, Pickable::IGNORE)).with_children(|words| {
-                words.spawn((label(row.words.as_str(), 27.0, 600, ink), super::parts::Cut::new(row.words.as_str())));
+                words.spawn((label(row.words.as_str(), 27.0, 600, ink), Cut::new(row.words.as_str())));
                 if !row.note.is_empty() {
                     words.spawn(label(row.note.as_str(), 19.0, 500, QUIET[side]));
                 }
             });
             let mut mover = |entity, what| moving.push(Moving { entity, row: index, dark: side, what });
-            if row.end == End::Slider(0.0) || matches!(row.end, End::Slider(_)) {
-                // Nothing in it changes its size, so moving it costs no new layout.
+            if matches!(row.end, End::Slider(_)) {
+                // Nothing in it changes its size, so moving it needs no new layout.
                 line.spawn((sized(SLIDER, KNOB), Pickable::IGNORE)).with_children(|slider| {
                     let track = Node { overflow: Overflow::clip(), ..at(0.0, KNOB / 2.0 - 6.0, SLIDER, 12.0) };
                     slider.spawn((pill(track, FAINT[side]), Pickable::IGNORE)).with_children(|track| {
@@ -322,12 +293,7 @@ fn layer(
                 }
                 End::Check(mark) => {
                     let on = matches!(mark, Mark::On);
-                    let node = Node {
-                        border: px(2).all(),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        ..sized(36.0, 36.0)
-                    };
+                    let node = Node { border: px(2).all(), ..centered(sized(36.0, 36.0)) };
                     let edge = if on { ink } else { ink.with_alpha(0.4) };
                     let fill = pill(node, if on { ink } else { ink.with_alpha(0.0) });
                     let mut circle = line.spawn((fill, BorderColor::all(Color::NONE), Line(edge), Pickable::IGNORE));

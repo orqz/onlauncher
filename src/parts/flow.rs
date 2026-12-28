@@ -1,6 +1,6 @@
-//! Arriving, leaving, pressing and counting.
+//! Animations for arriving, leaving, pressing and counting.
 use super::{Animate, Fade, Pose, label};
-use crate::motion::{Feel, Spring, Still};
+use crate::motion::{Feel, Spring, Still, passed};
 use bevy::{
     picking::events::{PointerCancel, PointerOut, PointerPress, PointerRelease},
     prelude::*,
@@ -14,11 +14,11 @@ pub fn plugin(app: &mut bevy::app::App) {
         .add_observer(|event: On<PointerCancel>, parts: Query<&mut Press>| hold(event.entity, false, parts));
 }
 
-/// Seconds between one part and the next.
+/// Seconds between two parts.
 const STEP: f32 = 0.025;
 
-/// Brings a part in and takes it away again. Parts of one group follow each other, and one that is told to leave
-/// while it still arrives turns around from where it is.
+/// Fades and moves a part in and out. Parts of one group follow each other. One that has to leave while it still
+/// arrives turns around at its current place.
 #[derive(Component)]
 #[require(Pose, Fade)]
 pub struct Flow {
@@ -30,7 +30,7 @@ pub struct Flow {
 }
 
 impl Flow {
-    /// `from` is where it starts, compared to its place. Spawn it in `views::Draw`, or it shows for one frame.
+    /// `from` is the start, relative to its place. Spawn it in `views::Draw`, or it is visible for one frame.
     pub fn arrive(order: usize, from: Vec2) -> Self {
         Self {
             wait: order as f32 * STEP,
@@ -41,14 +41,14 @@ impl Flow {
         }
     }
 
-    /// For a part that takes the place of another one and is seen at once.
+    /// For a part that replaces another one and is visible at once.
     pub fn here() -> Self {
         Self { seen: Spring::rest(1.0), ..Self::arrive(0, Vec2::ZERO) }
     }
 
-    /// The node is despawned once it can't be seen any more.
+    /// The node is despawned once it is invisible.
     pub fn leave(&mut self, order: usize, to: Vec2) {
-        // What never showed has no place to leave from.
+        // A part that was never visible leaves at once.
         self.wait = if self.seen.at < 0.02 { 0.0 } else { order as f32 * STEP * 0.4 };
         self.goal = to;
         self.leaving = true;
@@ -61,14 +61,14 @@ fn flow(
     mut parts: Query<(Entity, &mut Flow, &mut Pose, &mut Fade)>,
     mut commands: Commands,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     for (entity, mut flow, mut pose, mut fade) in &mut parts {
         let flow = &mut *flow;
         flow.wait -= dt;
         let started = flow.wait <= 0.0;
-        // A part that waits to arrive stands still, but it has to be hidden all the same.
+        // A part that waits to arrive stands still, but still has to be hidden.
         let dt = if started || flow.leaving { dt } else { 0.0 };
-        // While a leaving part waits for its turn it finishes what it was doing.
+        // While a leaving part waits for its turn it finishes its movement.
         let (goal, seen) = if flow.leaving && started { (flow.goal, 0.0) } else { (Vec2::ZERO, 1.0) };
         let feel = if flow.leaving { Feel::QUICK } else { Feel::NORMAL };
         flow.at[0].follow(goal.x, feel, dt);
@@ -86,12 +86,12 @@ fn flow(
     }
 }
 
-/// Gives way a little under the finger and springs back.
+/// Shrinks a little while pressed and springs back.
 #[derive(Component, Default)]
 #[require(Pose)]
 pub struct Press {
     held: bool,
-    /// Seconds left of a press that came from a controller or key.
+    /// Seconds left of a press from a controller or key.
     tapped: f32,
     amount: Spring,
 }
@@ -112,7 +112,7 @@ fn hold(entity: Entity, held: bool, mut parts: Query<&mut Press>) {
 }
 
 fn press(time: Res<Time>, mut parts: Query<(&mut Press, &mut Pose)>) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     for (mut press, mut pose) in &mut parts {
         let down = press.held || press.tapped > 0.0;
         if !down && press.amount.at == 0.0 && press.amount.speed() == 0.0 {
@@ -135,13 +135,13 @@ pub struct Count {
 
 impl Count {
     pub fn new(to: u32, unit: &'static str) -> Self {
-        // Starting close by keeps long numbers readable while they run.
+        // Starts close to the value, so long numbers stay readable while they run.
         Self { to, unit, at: Spring::rest(to as f32 * 0.4), shown: None }
     }
 }
 
 fn count(time: Res<Time>, still: Res<Still>, mut numbers: Query<(&mut Count, &mut Text)>) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     for (mut count, mut text) in &mut numbers {
         if count.shown == Some(count.to) {
             continue;
@@ -156,7 +156,7 @@ fn count(time: Res<Time>, still: Res<Still>, mut numbers: Query<(&mut Count, &mu
     }
 }
 
-/// Words that roll over when they change. `light_up` colours them.
+/// Text that rolls over when it changes. `light_up` colours it.
 #[derive(Component)]
 #[require(Node, Pickable = Pickable::IGNORE)]
 pub struct Word {
@@ -185,11 +185,11 @@ fn roll(
         for part in children.into_iter().flatten() {
             if let Ok((mut flow, mut node)) = parts.get_mut(*part) {
                 flow.leave(0, Vec2::new(0.0, -way));
-                // The new word takes the space.
+                // The new text takes the space.
                 node.position_type = PositionType::Absolute;
             }
         }
-        // It waits until the old word is mostly gone, or both would be read at once.
+        // It waits until the old text is mostly gone, or both would be visible at once.
         let (order, from) = if word.shown.is_some() { (3, way) } else { (0, 0.0) };
         let text = label(word.now.as_str(), word.size, word.weight, Color::WHITE);
         commands.spawn((text, Flow::arrive(order, Vec2::new(0.0, from)), ChildOf(entity)));

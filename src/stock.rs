@@ -1,13 +1,14 @@
-//! What stands behind the list of games: copies from several stores joined to one entry, and what is known about each
-//! game to sort, filter and search by. Slow parts run in the background and come in one by one.
+//! The data behind the list of games: copies from several stores joined to one entry, and the facts about each game for
+//! sorting, filters and search. Slow parts run in the background and arrive one by one.
 use crate::{
+    drawn::{self, Drawn},
     state::App,
-    worker::{Msg, Worker},
+    worker::{Msg, Worker, catch},
 };
-use bevy::platform::collections::HashSet;
+use bevy::platform::collections::{HashMap, HashSet};
 use onlauncher_core::{
-    Game, desk,
-    history::History,
+    Game,
+    history::{History, now},
     library::{
         self,
         arrange::Shown,
@@ -16,6 +17,7 @@ use onlauncher_core::{
         facts::{self, AllFacts, Facts},
         search::Index,
     },
+    meta::pictures,
 };
 use std::{
     collections::BTreeMap,
@@ -23,12 +25,12 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
-/// Between two questions to a website.
+/// Between two requests to a website.
 const PAUSE: Duration = Duration::from_secs(4);
-/// Until another look whether a game is still running.
+/// Until the next check whether a game is still running.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
@@ -40,36 +42,37 @@ pub struct Stock {
     pub entries: Entries,
     pub facts: AllFacts,
     pub drives: Vec<Drive>,
-    /// To search in. Made again when it is needed after a change.
+    /// By game id, for games without pictures of their own.
+    pub drawn: HashMap<String, Drawn>,
+    /// For the search. Built again when it is needed after a change.
     pub index: Option<Index>,
-    /// There are other games than the background knows of.
+    /// The background work does not know the current games yet.
     due: bool,
-    /// Counts the looks, so that late answers can be told apart and old threads stop.
+    /// Counts the runs, so that late answers can be told apart and old threads stop.
     round: Arc<AtomicU64>,
-    /// A game runs, so nothing may get in its way.
+    /// A game runs, so the background work pauses.
     busy: Arc<AtomicBool>,
 }
 
-/// What a background thread found out.
+/// Results of the background threads.
 pub enum Found {
     Facts(AllFacts),
     Added(BTreeMap<String, u64>),
     One(String, Box<Facts>),
     Size(String, Option<u64>),
     Drives(Vec<Drive>),
-}
-
-pub fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    Drawn(String, Drawn),
+    /// A game with pictures from Steam.
+    Pictures(Box<Game>),
 }
 
 impl App {
-    /// Everything there is to know when choosing from the library.
+    /// Everything needed to choose from the library.
     pub fn all(&self) -> Shown<'_> {
         Shown { games: &self.games, installed: self.installed, config: &self.config, facts: &self.stock.facts }
     }
 
-    /// Puts new games in the place of the old ones, where there are any. Selections stay on their games.
+    /// Replaces the installed games, the owned ones, or both. Selections stay on their games.
     pub fn fill(&mut self, installed: Option<Vec<Game>>, owned: Option<Vec<Game>>) {
         let selected = |shown: &[usize], at: usize| shown.get(at).map(|&at| self.games[at].id.clone());
         let home = selected(&self.shown, self.selected);
@@ -95,10 +98,10 @@ impl App {
             self.stock.owned.iter().filter(|game| !known.contains(game.id.as_str())).cloned().collect();
         drop(known);
         self.stock.history.fill(&mut owned);
-        self.games.extend(owned.into_iter().map(|game| copies::dress(game, &self.config)));
+        self.games.extend(owned.into_iter().map(|game| copies::apply_own_look(game, &self.config)));
         self.stock.index = None;
         self.stock.due |= news;
-        // Nobody has any games yet while the first look goes on.
+        // There are no games yet while the first scan runs.
         let begun = news && self.config.library.begin();
         if joined || begun {
             self.save();
@@ -112,18 +115,20 @@ impl App {
         self.refill_review();
     }
 
-    /// Takes the sessions that were written down. The games follow with the next answer.
+    /// Takes over the recorded sessions. The games follow with the next answer.
     pub fn receive_history(&mut self, history: History) {
         self.history = history.under(&self.stock.entries.ids());
         self.stock.history = history;
     }
 
-    /// Joins, names and pictures changed, so the games have to be put together anew.
+    /// Joins, names or pictures changed, so the list has to be built again.
     pub fn refill(&mut self) {
+        // There may be something new to draw.
+        self.stock.due = true;
         self.fill(None, None);
     }
 
-    pub fn learn_found(&mut self, found: Found, round: u64) {
+    pub fn receive_found(&mut self, found: Found, round: u64) {
         if round != self.stock.round.load(SeqCst) {
             return;
         }
@@ -140,7 +145,7 @@ impl App {
                     self.save();
                 }
             }
-            // One game more does not make the others jump while somebody looks at them.
+            // A single new result does not reorder the list while the user looks at it.
             Found::One(id, facts) => {
                 self.stock.facts.insert(id, *facts);
                 self.stock.index = None;
@@ -149,11 +154,19 @@ impl App {
                 self.stock.facts.entry(id).or_default().size = size;
             }
             Found::Drives(drives) => self.stock.drives = drives,
+            Found::Drawn(id, drawn) => drop(self.stock.drawn.insert(id, drawn)),
+            Found::Pictures(game) => {
+                if let Some(old) = self.stock.installed.iter_mut().find(|old| old.id == game.id) {
+                    (old.steam_appid, old.cover, old.hero, old.logo) =
+                        (game.steam_appid, game.cover, game.hero, game.logo);
+                    self.fill(None, None);
+                }
+            }
         }
     }
 
-    /// Starts to find out about new games, on threads that step aside for everything else.
-    pub fn study(&mut self, worker: &Worker) {
+    /// Starts looking up new games, on threads with a low priority.
+    pub fn look_up_new(&mut self, worker: &Worker) {
         self.stock.busy.store(self.playing.is_some(), SeqCst);
         if !std::mem::take(&mut self.stock.due) || self.games.is_empty() {
             return;
@@ -161,56 +174,60 @@ impl App {
         let mine = self.stock.round.fetch_add(1, SeqCst) + 1;
         let (round, busy) = (self.stock.round.clone(), self.stock.busy.clone());
         let (games, installed, config) = (self.games.clone(), self.installed, self.config.clone());
-        let mut sizes = Sizes::default();
-        let mut waiting: Vec<(Game, Facts)> = vec![];
-        let mut step = 0;
-        worker.keep_running(move || {
-            let answer = |found| Some(Msg::Found(Box::new(found), mine));
-            step += 1;
-            if step == 1 {
-                disk::quiet();
-                sizes = Sizes::load();
-                sizes.keep(&games);
-                let facts = facts::gather(&games, &config, &sizes);
-                let unknown = |game: &&Game| {
-                    facts.get(&game.id).is_none_or(|facts| facts.hours.is_none() || facts.genres.is_empty())
-                };
-                // What is installed is what people choose from. Last ones are taken first.
-                let ask = games[..installed].iter().filter(unknown);
-                waiting =
-                    ask.rev().map(|game| (game.clone(), facts.get(&game.id).cloned().unwrap_or_default())).collect();
-                return answer(Found::Facts(facts));
-            }
-            if step == 2 {
-                return answer(Found::Added(library::newly_added(&games[..installed], &config.library, now())));
-            }
-            if step == 3 {
-                return answer(Found::Drives(disk::drives(&games[..installed], &sizes)));
-            }
-            loop {
-                if round.load(SeqCst) != mine {
-                    return None;
-                }
-                if busy.load(SeqCst) {
+        worker.stream(move |send| {
+            let answer = |found| send(Msg::Found(Box::new(found), mine));
+            let installed = &games[..installed];
+            disk::quiet();
+            let current = || {
+                while busy.load(SeqCst) && round.load(SeqCst) == mine {
                     std::thread::sleep(PATIENCE);
+                }
+                round.load(SeqCst) == mine
+            };
+            drawn::all(&games, &current, &|id, drawn| answer(Found::Drawn(id, drawn)));
+            let mut sizes = Sizes::load();
+            sizes.keep(&games);
+            let facts = facts::gather(&games, &config, &sizes);
+            // Installed games matter most. The last ones are taken first.
+            let mut waiting: Vec<(&Game, Facts)> = installed
+                .iter()
+                .map(|game| (game, facts.get(&game.id).cloned().unwrap_or_default()))
+                .filter(|(_, facts)| facts.hours.is_none() || facts.genres.is_empty())
+                .rev()
+                .collect();
+            answer(Found::Facts(facts));
+            answer(Found::Added(library::newly_added(installed, &config.library, now())));
+            answer(Found::Drives(disk::drives(installed, &sizes)));
+            let mut bare = pictures::missing(installed, &config);
+            bare.reverse();
+            while current() {
+                if let Some(mut game) = bare.pop().cloned() {
+                    match catch(|| pictures::find(&mut game, &config).map(|()| game)) {
+                        Some(Ok(game)) => answer(Found::Pictures(Box::new(game))),
+                        // Without a connection the others are tried on another day.
+                        Some(Err(_)) => bare.clear(),
+                        None => {}
+                    }
+                    std::thread::sleep(PAUSE);
                     continue;
                 }
                 let wanted = || round.load(SeqCst) == mine && !busy.load(SeqCst);
-                if let Some(id) = sizes.measure_next(&games[..installed], now(), &wanted) {
+                if let Some(id) = sizes.measure_next(installed, now(), &wanted) {
                     let size = games.iter().find(|game| game.id == id).and_then(|game| sizes.of(game));
-                    return answer(Found::Size(id, size));
+                    answer(Found::Size(id, size));
+                    continue;
                 }
                 if !wanted() {
                     continue;
                 }
-                // A script must not bother any website.
-                let (game, known) = waiting.pop().filter(|_| !desk::is_scripted())?;
-                let learned = facts::learn(&game, &config, &known);
+                let Some((game, known)) = waiting.pop() else { return };
+                // An error with one game does not stop the others.
+                let Some(learned) = catch(|| facts::learn(game, &config, &known)) else { continue };
                 if learned.online {
                     std::thread::sleep(PAUSE);
                 }
                 if learned.facts != known {
-                    return answer(Found::One(game.id, Box::new(learned.facts)));
+                    answer(Found::One(game.id.clone(), Box::new(learned.facts)));
                 }
             }
         });

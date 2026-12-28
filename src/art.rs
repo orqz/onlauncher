@@ -1,4 +1,4 @@
-//! Loads pictures from disk and hands them to the graphics card without holding up a frame. Keeps the recent ones.
+//! Loads pictures from disk and sends them to the graphics card without delaying a frame. Keeps the recent ones.
 use crate::worker::{Msg, Worker, catch};
 use bevy::{
     asset::RenderAssetUsages,
@@ -21,22 +21,22 @@ use std::{
     time::Duration,
 };
 
-/// Memory for pictures that are not on screen at the moment.
+/// Memory for pictures that are not on screen.
 const BUDGET: usize = 512 << 20;
-/// Pictures asked for within this many frames are still on screen.
+/// Pictures requested within this many frames are still on screen.
 const RECENT: u64 = 2;
 const HERO_PIXELS: u32 = 3840;
-/// Width of the blurred copy, and how far it is blurred. Together they look like frosted glass.
+/// Width of the blurred copy, and its blur. Together they look like frosted glass.
 const SOFT_PIXELS: u32 = 256;
 const BLUR: f32 = 2.6;
-/// The same for a picture that fills the window without being made for it. No other picture may have this width.
+/// The same for a small picture that fills the window. No other picture may have this width.
 pub const HAZE_PIXELS: u32 = 96;
 const HAZE: f32 = 5.0;
-/// Graphics cards refuse anything longer.
+/// Graphics cards refuse larger pictures.
 const LONGEST: u32 = 8192;
-/// Few enough to leave the other cores to the interface.
+/// Leaves the other cores to the interface.
 const THREADS: usize = 3;
-/// How much of a picture is sent to the graphics card at once, and the rest in between.
+/// Bytes sent to the graphics card at once, with a pause after each.
 const PIECE: usize = 1 << 20;
 const REST: Duration = Duration::from_millis(2);
 
@@ -61,7 +61,7 @@ struct Entry {
     sharp: Option<Handle<Image>>,
     soft: Option<Handle<Image>>,
     bytes: usize,
-    /// The frame it was last asked for.
+    /// The frame it was last requested in.
     used: u64,
     wants_soft: bool,
 }
@@ -76,32 +76,32 @@ pub struct Hero {
 /// A picture that is ready to use.
 pub struct Loaded {
     image: Box<Image>,
-    /// Set when the pixels are on the graphics card already.
+    /// Set when the pixels are already on the graphics card.
     sent: Option<GpuImage>,
     soft: Option<Box<Image>>,
 }
 
-/// A file, and the widest it may be. The same cover can be small on one screen and large on another.
+/// A file and its maximum width. The same cover can be small on one screen and large on another.
 pub type Key = (PathBuf, u32);
 
 #[derive(Resource, Default)]
 pub struct Art {
     pictures: HashMap<Key, Entry>,
     broken: HashSet<PathBuf>,
-    /// Broken ones that were fetched again. Once is enough, as the next copy may be no better.
+    /// Broken ones that were fetched again. This is done once only, as the next copy may be broken too.
     again: HashSet<PathBuf>,
     frame: u64,
     bytes: usize,
     jobs: Arc<Jobs>,
     started: bool,
-    /// Nothing can be seen, so nothing is loaded.
+    /// Loads nothing while nothing is visible.
     asleep: bool,
     card: Option<Card>,
-    /// Pictures the renderer does not know about yet.
+    /// Pictures that the renderer does not know yet.
     fresh: Vec<(AssetId<Image>, GpuImage)>,
 }
 
-/// Pictures to load. Those asked for last come first, so what is on screen never waits for what was passed by.
+/// Pictures to load. The latest come first, so what is on screen never waits for what was scrolled past.
 #[derive(Default)]
 struct Jobs {
     waiting: Mutex<Vec<Job>>,
@@ -133,12 +133,12 @@ impl Art {
         self.load(path, max, false, worker)?.sharp.clone()
     }
 
-    /// Only a very blurred copy, to fill the window with a picture that is too small for that.
+    /// Only a very blurred copy, to fill the window with a picture that is too small for it.
     pub fn blurred(&mut self, path: &Path, worker: &Worker) -> Option<Handle<Image>> {
         self.get(path, HAZE_PIXELS, worker)
     }
 
-    /// The largest copy there is of a picture, for the time until the wanted one is loaded.
+    /// The largest loaded copy of a picture, until the right one is ready.
     pub fn stand_in(&self, path: &Path) -> Option<Handle<Image>> {
         let copies = self.pictures.iter().filter(|((file, width), _)| file == path && *width != HAZE_PIXELS);
         let ready = copies.filter(|(_, entry)| entry.state == State::Ready);
@@ -192,8 +192,8 @@ impl Art {
         }
     }
 
-    /// Frees the memory of every picture. The ones on screen keep their handles, so that
-    /// [`Art::bring_back`] can fill them again without anything having to be drawn anew.
+    /// Frees the memory of every picture. The ones on screen keep their handles, so that [`Art::bring_back`] can fill
+    /// them again without building the screen anew.
     pub fn put_away(&mut self, images: &mut Assets<Image>) {
         self.asleep = true;
         self.bytes = 0;
@@ -205,7 +205,7 @@ impl Art {
         let frame = self.frame;
         self.pictures.retain(|_, entry| {
             for handle in [&entry.sharp, &entry.soft].into_iter().flatten() {
-                // Removing it would not free the texture while handles remain; a single pixel does.
+                // Removing it would not free the texture while handles remain, but a single pixel does.
                 let _ = images.insert(handle.id(), Image::default());
             }
             (entry.state, entry.bytes) = (State::Away, 0);
@@ -213,7 +213,7 @@ impl Art {
         });
     }
 
-    /// Loads pictures again that are asked for from now on, and none of those from before.
+    /// Loads pictures again from now on, but none that were requested before.
     pub fn wake(&mut self) {
         self.asleep = false;
     }
@@ -232,7 +232,7 @@ impl Art {
         }
     }
 
-    /// The way to the graphics card, for pictures that are not files.
+    /// For pictures that are not files.
     pub fn card(&self) -> Option<Card> {
         self.card.clone()
     }
@@ -256,7 +256,7 @@ impl Art {
         self.broken.contains(path)
     }
 
-    /// Call this when a file was fetched. False if it is still the one that can't be shown.
+    /// Call this when a file was fetched. False if it is still the broken one.
     pub fn renew(&mut self, path: &Path) -> bool {
         if !self.broken.contains(path) {
             return true;
@@ -270,7 +270,7 @@ impl Art {
     }
 
     pub fn store(&mut self, key: Key, picture: Option<Loaded>, images: &mut Assets<Image>) {
-        // One that was still on its way when everything was put away is loaded again later.
+        // One that was still loading when everything was put away is loaded again later.
         let Some(entry) = self.pictures.get_mut(&key).filter(|entry| entry.state != State::Away) else { return };
         entry.used = self.frame;
         self.bytes -= std::mem::take(&mut entry.bytes);
@@ -303,7 +303,7 @@ impl Art {
     }
 }
 
-/// Puts an image where the screen already looks for it, if it was there before.
+/// Replaces the image of an existing handle, or makes a new one.
 fn fill(place: &mut Option<Handle<Image>>, image: Image, images: &mut Assets<Image>) -> AssetId<Image> {
     match place {
         Some(handle) => {
@@ -315,13 +315,13 @@ fn fill(place: &mut Option<Handle<Image>>, image: Image, images: &mut Assets<Ima
     }
 }
 
-/// The way to the graphics card from any thread. Bevy would send a whole picture within one frame.
+/// Sends pictures to the graphics card from any thread. Bevy would send a whole picture within one frame.
 #[derive(Clone)]
 pub struct Card {
     device: RenderDevice,
     queue: RenderQueue,
     sampler: Sampler,
-    /// Lets one picture through at a time.
+    /// One picture at a time.
     turn: Arc<Mutex<()>>,
 }
 
@@ -342,7 +342,7 @@ impl Card {
         (image, Some(sent))
     }
 
-    /// Room for a picture like this one, without its pixels.
+    /// A texture for this image, without its pixels.
     pub fn make(&self, image: &Image) -> GpuImage {
         let texture = self.device.create_texture(&image.texture_descriptor);
         GpuImage {
@@ -355,7 +355,7 @@ impl Card {
         }
     }
 
-    /// Sends four bytes per pixel in small pieces, with a rest after each.
+    /// Sends four bytes per pixel in small pieces, with a pause after each.
     pub fn write(&self, picture: &GpuImage, pixels: &[u8], rest: Duration) {
         let width = picture.texture_descriptor.size.width;
         let row = width as usize * 4;
@@ -408,7 +408,7 @@ fn decode(path: &Path, max: u32, soft: bool) -> Option<(Image, Option<Image>)> {
     Some((ready(picture), soft))
 }
 
-/// Cuts away the empty space around a logo, so it lines up with the text below it.
+/// Cuts off the empty space around a logo, so it lines up with the text below it.
 fn trim(picture: image::DynamicImage) -> image::DynamicImage {
     let pixels = picture.to_rgba8();
     let solid = pixels.enumerate_pixels().filter(|(_, _, pixel)| pixel[3] > 24);

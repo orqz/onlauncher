@@ -1,4 +1,3 @@
-//! The battery of a laptop or handheld.
 use std::{fs, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,7 +7,7 @@ pub struct Charge {
 }
 
 impl Charge {
-    /// Low enough to say so. One that is charging takes care of itself.
+    /// Low enough to say so. Not while it charges.
     pub fn is_low(self) -> bool {
         self.percent < 15 && !self.charging
     }

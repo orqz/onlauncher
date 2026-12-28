@@ -6,10 +6,10 @@ use crate::model::*;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// No game keeps this many separate files that have to be named one by one.
+/// No game has this many places to keep saves in.
 const MOST_PLACES: usize = 500;
 
-/// Every place where a game may keep its saves, whether something is there yet or not.
+/// Every place where a game may keep its saves, whether it exists yet or not.
 #[derive(Debug)]
 pub struct Finder {
     spots: Vec<Spot>,
@@ -18,13 +18,13 @@ pub struct Finder {
 
 #[derive(Debug, PartialEq)]
 struct Spot {
-    /// A folder that exists, without links in its path.
+    /// An existing folder, with links resolved.
     base: PathBuf,
     /// Names below it, which can hold `*` and `?`. Empty for a folder the user picked.
     names: Vec<String>,
 }
 
-/// Where the names of the placeholders lead for one system: this computer, or the Windows that a game runs in.
+/// The folders behind the placeholders in one system: this computer, or the Windows that a game runs in.
 struct World {
     os: &'static str,
     folders: Vec<(&'static str, PathBuf)>,
@@ -63,7 +63,7 @@ impl Finder {
         Self { spots, broad: broad(host) }
     }
 
-    /// The files and folders that are there, none inside another.
+    /// The existing files and folders, none inside another.
     pub fn places(&self) -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = Vec::new();
         for spot in &self.spots {
@@ -177,7 +177,7 @@ fn worlds(host: &Host, game: &Game, options: &StartOptions) -> Vec<World> {
     worlds
 }
 
-/// The folder with the Windows a game runs in, where that is known for sure.
+/// The folder with the Windows that a game runs in, if it is known for sure.
 fn windows_of(host: &Host, game: &Game, options: &StartOptions) -> Option<PathBuf> {
     match &game.launch {
         LaunchTarget::Exe { path, .. } if extension(path) == "exe" => {
@@ -195,7 +195,7 @@ fn windows_of(host: &Host, game: &Game, options: &StartOptions) -> Option<PathBu
 fn here(host: &Host) -> World {
     let var = |name: &str, usual: &str| {
         let set = std::env::var_os(name).map(PathBuf::from).filter(|dir| dir.is_absolute());
-        // The computers made up by tests have no variables.
+        // The computers in tests have no variables.
         set.filter(|_| !cfg!(test)).unwrap_or_else(|| host.home.join(usual))
     };
     let home = ("<home>", host.home.clone());
@@ -240,7 +240,7 @@ fn windows(drive: &Path, user: &Path) -> World {
 }
 
 impl World {
-    /// None for paths with placeholders that say nothing certain here, such as Steam's own folders.
+    /// None for paths with placeholders that have no clear meaning here, such as Steam's own folders.
     fn spot(&self, path: &str) -> Option<Spot> {
         let (start, rest) = path.split_once('/')?;
         let (_, base) = self.folders.iter().find(|(name, _)| *name == start)?;
@@ -262,7 +262,7 @@ fn matches(base: &Path, names: &[String]) -> Vec<PathBuf> {
     for name in names {
         let mut next = Vec::new();
         for folder in &found {
-            // An exact name saves looking through the whole folder.
+            // An exact name does not need a look through the whole folder.
             let exact = folder.join(name);
             if !name.contains(['*', '?']) && fs::symlink_metadata(&exact).is_ok() {
                 next.push(exact);
@@ -278,7 +278,7 @@ fn matches(base: &Path, names: &[String]) -> Vec<PathBuf> {
     found
 }
 
-/// Whether a file name fits a pattern. Capitals do not matter, as games for Windows are careless with them.
+/// Whether a file name fits a pattern. Ignores capitals, as Windows games are not consistent with them.
 fn fits(pattern: &str, name: &str) -> bool {
     let lower = |text: &str| text.to_lowercase().chars().collect::<Vec<_>>();
     let (pattern, name) = (lower(pattern), lower(name));

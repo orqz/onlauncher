@@ -17,9 +17,8 @@ pub use activity::Shown;
 use activity::{describe, forms, needs_listing, took_name};
 use pipe::Pipe;
 
-/// The Application ID of onlauncher itself, from <https://discord.com/developers/applications>. It is public.
-/// The application is called "onlauncher". Its logo is a matter of its own, see `LOGO` in `activity.rs`.
-/// Nothing is shown on Discord while this is empty.
+/// The Application ID of onlauncher, from <https://discord.com/developers/applications>. It is public. Nothing is shown
+/// on Discord while this is empty.
 const APPLICATION_ID: &str = "";
 
 /// Discord may be started after the game, or start again meanwhile.
@@ -43,7 +42,7 @@ enum Wish {
 
 type AskStore = Box<dyn Fn(&Game) -> Option<Listing> + Send>;
 
-/// What it needs from outside, which tests make up.
+/// Tests replace this.
 struct World {
     places: Box<dyn Fn() -> Vec<PathBuf> + Send>,
     listing: AskStore,
@@ -97,7 +96,7 @@ pub fn discord_ready(config: &Config) -> bool {
     application_id(config).is_some()
 }
 
-/// What the user wants to be seen. Whoever hides a game here does not want to show it there.
+/// What friends may see. A game that is hidden here is not shown there either.
 fn rules(config: &Config) -> Discord {
     let mut rules = config.discord.clone();
     rules.games.extend(config.library.hidden.iter().map(|id| (id.clone(), Showing::Nothing)));
@@ -125,12 +124,11 @@ pub fn check_discord(config: &Config) -> Check {
     }
 }
 
-/// The part of the work that belongs to one wish.
 struct Task {
     wish: Wish,
     listing: Option<Listing>,
     questions: u32,
-    /// The first of the [`forms`] that Discord has not turned down.
+    /// The first of the [`forms`] that Discord has not refused.
     form: usize,
 }
 
@@ -164,7 +162,7 @@ fn keep_shown(id: &str, settings: &Discord, world: &World, changes: &Receiver<Wi
     let mut task = Task::new(Wish::Nothing);
     let mut connection: Option<Pipe> = None;
     let mut last: Option<Instant> = None;
-    // When there is something to do again without being asked.
+    // When to try again without being asked.
     let mut due: Option<Instant> = None;
     let mut asked = false;
     loop {
@@ -175,8 +173,7 @@ fn keep_shown(id: &str, settings: &Discord, world: &World, changes: &Receiver<Wi
         let now = Instant::now();
         match change {
             Ok(wish) => {
-                // Discord takes the activity down by itself when the connection ends. So the last game is gone
-                // at once, while the next one may have to wait.
+                // Discord removes the activity by itself when the connection ends, so the last game is gone at once.
                 connection = None;
                 task = Task::new(changes.try_iter().last().unwrap_or(wish));
                 asked = false;
@@ -206,7 +203,7 @@ fn keep_shown(id: &str, settings: &Discord, world: &World, changes: &Receiver<Wi
             connection = connect(id, &(world.places)());
         }
         if let Some(pipe) = &mut connection {
-            // Saying it again changes nothing, but it finds out whether Discord is still there.
+            // Sending it again changes nothing, but shows whether Discord is still there.
             if tell(pipe, &forms(&shown, since), &mut task.form).is_err() {
                 connection = None;
             }
@@ -224,7 +221,7 @@ fn tell(pipe: &mut Pipe, forms: &[serde_json::Value], form: &mut usize) -> io::R
         }
         *form += 1;
     }
-    // Asking again would give the same answer, but the next minute may be another Discord.
+    // Asking again would give the same answer. In a minute it may be another version of Discord.
     *form = 0;
     Err(pipe::refused())
 }

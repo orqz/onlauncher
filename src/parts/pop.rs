@@ -1,41 +1,41 @@
-//! A short bounce for something small that has just changed.
+//! A short bounce for a small part that has just changed.
 use super::{Animate, Pose};
-use crate::motion::{Feel, Spring, Still};
+use crate::motion::{Feel, Spring, Still, passed};
 use bevy::prelude::*;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Update, pop.in_set(Animate));
 }
 
-/// Insert it to start one. It takes itself away when it is over.
+/// Insert it to start a bounce. It removes itself at the end.
 #[derive(Component)]
 #[require(Pose)]
 pub struct Pop {
-    /// How much larger it is.
+    /// The added size.
     more: Spring,
 }
 
 impl Pop {
-    /// Comes up from a smaller size, with a little weight.
+    /// Grows from a smaller size, with a little overshoot.
     pub fn up() -> Self {
         Self { more: Spring::rest(-0.22) }
     }
 
-    /// Jumps up from where it is and falls back.
+    /// Grows from the current size and shrinks again.
     pub fn jump() -> Self {
         let mut more = Spring::rest(0.0);
         more.set_speed(17.0);
         Self { more }
     }
 
-    /// Comes down like a stamp.
+    /// Shrinks from a larger size, like a stamp.
     pub fn stamp() -> Self {
         Self { more: Spring::rest(1.1) }
     }
 }
 
 fn pop(time: Res<Time>, still: Res<Still>, mut parts: Query<(Entity, &mut Pop, &mut Pose)>, mut commands: Commands) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     for (entity, mut pop, mut pose) in &mut parts {
         pop.more.follow(0.0, still.feel(Feel::POP), dt);
         let scale = Vec2::splat(1.0 + pop.more.at);
@@ -68,7 +68,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pop_ends_at_the_usual_size_and_goes_away() {
+    fn a_pop_ends_at_the_usual_size_and_is_removed() {
         for pop in [Pop::up, Pop::jump, Pop::stamp] {
             let (_, over, scale) = furthest(pop(), false);
             assert!(over && scale == Vec2::ONE);

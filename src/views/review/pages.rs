@@ -1,4 +1,4 @@
-//! The words and covers of a page. What is closer to the eye comes from further away and arrives later, so a turn has
+//! The text and covers of a page. Parts in front come from further away and arrive later, which gives a turn some
 //! depth.
 use super::{Screen, day, span, title};
 use crate::{
@@ -6,19 +6,18 @@ use crate::{
     backdrop::INSET,
     clock,
     input::Click,
-    motion::Still,
     parts::{
-        Fit, Flow, Icon, Paint, Pop, Press, at, dark_pill, filling, label, main_button, picture, stars, stars_width,
-        tag,
+        Fit, Flow, Icon, Paint, Pop, at, centered, dark_pill, filling, fit, heading, label, main_button, picture,
+        stars, stars_width, tag,
     },
     review::{Page, Review},
     state::{Action, App},
     theme,
     views::{
-        home,
+        kit::{Kit, Leaving},
         you::{fact, number, pieces},
     },
-    words::name,
+    words::{days, games, many, name},
     worker::Worker,
 };
 use bevy::prelude::*;
@@ -30,63 +29,50 @@ use onlauncher_core::{
 const LOGO: Vec2 = Vec2::new(620.0, 250.0);
 const LOW_LOGO: Vec2 = Vec2::new(420.0, 130.0);
 const LOGO_PIXELS: u32 = 800;
-/// From the bottom of the screen to that of the words.
+/// Distance of the text from the bottom of the screen.
 const BOTTOM: f32 = INSET + 96.0;
-/// Free space right of the covers.
+/// Space right of the covers.
 const RIGHT: f32 = 100.0;
 const GAP: f32 = 24.0;
-/// The most room that words next to covers need.
+/// The largest width of text next to covers.
 const WORDS: f32 = 640.0;
-/// Seconds to wait for a logo before the title is written instead.
+/// Seconds to wait for a logo before the title is shown instead.
 const PATIENCE: f32 = 0.35;
 /// An evening starts at five.
 const EVENING: u32 = 17;
 
-/// The page, the revision of the review, whether the logo is there, and the size of the screen.
+/// The page, the revision of the review, whether the logo is loaded, and the size of the screen.
 type About = (Page, u32, bool, Vec2);
 
-/// A page on the screen, and what it was made from.
+/// A page on the screen, and what it was built from.
 struct Group {
     about: About,
     root: Entity,
-    /// Everything that moves by itself, and how far it comes.
+    /// The parts that are animated separately, and how far they come.
     parts: Vec<(Entity, f32)>,
 }
 
 #[derive(Default)]
 pub struct Memory {
     group: Option<Group>,
-    /// Pages on their way out, and the seconds they have left.
-    old: Vec<(Entity, f32)>,
     waited: f32,
     button: Option<Entity>,
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     app: Res<App>,
     worker: Res<Worker>,
     window: Single<&Window>,
     scale: Res<UiScale>,
     screens: Query<(Entity, &Screen)>,
     mut art: ResMut<Art>,
-    mut flows: Query<&mut Flow>,
-    mut presses: Query<&mut Press>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
     let memory = &mut *memory;
-    let dt = time.delta_secs().min(0.05);
-    memory.old.retain_mut(|(root, left)| {
-        *left -= dt;
-        if *left <= 0.0 {
-            commands.entity(*root).despawn();
-        }
-        *left > 0.0
-    });
+    let dt = kit.dt();
     let review = app.review.as_ref();
-    // Everything of the other pages is loaded before it is turned to.
+    // Everything of the other pages is loaded in advance.
     for game in review.iter().flat_map(|review| &review.art).filter_map(|&at| app.games.get(at)) {
         if let Some(hero) = app.hero(game) {
             art.hero(&hero, &worker);
@@ -101,38 +87,36 @@ pub fn update(
     let screen = window.size() / scale.0;
     let about = review.map(|review| (review.page(), review.revision, there, screen));
     if memory.group.as_ref().map(|group| &group.about) != about.as_ref() {
-        // The same page again, because of its logo or the window. It only changes places.
+        // The same page again, because of its logo or the window. It is only replaced in place.
         let same = memory.group.as_ref().zip(review).is_some_and(|(group, review)| group.about.0 == review.page());
         memory.waited += dt;
         let hold = logo.is_some() && !there && memory.waited < PATIENCE;
         let way = review.map_or(1.0, |review| review.way);
         if let Some(group) = memory.group.take_if(|_| !(hold && same)) {
             for (order, (part, far)) in group.parts.into_iter().enumerate() {
-                if let Ok(mut flow) = flows.get_mut(part) {
-                    let to = match review {
-                        Some(_) if same => Vec2::ZERO,
-                        Some(_) => Vec2::new(-way * far, 0.0),
-                        None => Vec2::new(0.0, 60.0),
-                    };
-                    flow.leave(order.min(4) / 2, to);
-                }
+                let to = match review {
+                    Some(_) if same => Vec2::ZERO,
+                    Some(_) => Vec2::new(-way * far, 0.0),
+                    None => Vec2::new(0.0, 60.0),
+                };
+                kit.leave(part, order.min(4) / 2, to);
             }
-            memory.old.push((group.root, 0.8));
+            kit.commands.entity(group.root).insert(Leaving(0.8));
             memory.button = None;
         }
         if let (Some(review), Some(about), false, Some((root, _))) =
             (review, about, hold, screens.iter().find(|(_, screen)| **screen == Screen::Review))
         {
             memory.waited = 0.0;
-            let root = commands.spawn((filling(), Pickable::IGNORE, ChildOf(root))).id();
+            let root = kit.commands.spawn((filling(), Pickable::IGNORE, ChildOf(root))).id();
             let mut page = Drawing {
-                commands: &mut commands,
+                commands: &mut kit.commands,
                 app: &app,
                 review,
                 root,
                 screen,
                 way: if same { 0.0 } else { way },
-                still: still.0,
+                still: kit.still.0,
                 parts: vec![],
             };
             let title = named.map(|(_, title)| title).unwrap_or_default();
@@ -143,13 +127,13 @@ pub fn update(
         memory.waited = 0.0;
     }
     if review.is_some_and(|review| review.tap)
-        && let Some(mut press) = memory.button.and_then(|button| presses.get_mut(button).ok())
+        && let Some(button) = memory.button
     {
-        press.tap();
+        kit.tap(button);
     }
 }
 
-/// The game that a page is about, if it is still in the library, and its title.
+/// The game of a page, if it is still in the library, and its title.
 fn named<'a>(review: &Review, app: &'a App) -> Option<(Option<&'a Game>, String)> {
     let year = &review.year;
     let id = match review.page() {
@@ -173,10 +157,10 @@ struct Drawing<'a, 'w, 's> {
 }
 
 impl Drawing<'_, '_, '_> {
-    /// A part of the page. The next one always comes from a little further away.
+    /// A part of the page. Each one comes from a little further away than the last.
     fn part(&mut self, parent: Entity, node: Node) -> Entity {
         let far = 90.0 + 55.0 * self.parts.len() as f32;
-        // The words before need a moment to leave.
+        // The old text needs a moment to leave.
         let flow = Flow::arrive(self.parts.len() + 2, Vec2::new(self.way * far, 0.0));
         let part = self.commands.spawn((node, flow, Pickable::IGNORE, ChildOf(parent))).id();
         self.parts.push((part, far));
@@ -199,13 +183,8 @@ impl Drawing<'_, '_, '_> {
                     .spawn((picture(Some(logo), LOGO_PIXELS, Fit::Within(room), Node::default()), ChildOf(part)))
             }
             None => {
-                let (words, size) = home::fit(title, WORDS, &[(84.0, 1), (66.0, 2), (52.0, 3)]);
-                let words = (
-                    theme::text(words, size, 800, Color::NONE),
-                    Paint(theme::WHITE),
-                    Node { max_width: px(WORDS), ..default() },
-                );
-                self.commands.spawn((words, ChildOf(part)));
+                let words = heading(title, WORDS, &[(84.0, 1), (66.0, 2), (52.0, 3)], 1.2);
+                self.commands.spawn((words, Node { max_width: px(WORDS), ..default() }, ChildOf(part)));
             }
         }
     }
@@ -228,7 +207,7 @@ impl Drawing<'_, '_, '_> {
         }
     }
 
-    /// Covers in the corner on the right, as many as there is room for.
+    /// Covers in the corner on the right, as many as fit.
     fn covers(&mut self, head: &str, width: f32, games: &[(&str, String, Option<u8>)]) {
         let room = (self.screen.x - RIGHT - theme::EDGE - WORDS) / (width + GAP);
         let most = if self.screen.x > 2000.0 { 4.0 } else { 3.0 };
@@ -246,7 +225,7 @@ impl Drawing<'_, '_, '_> {
         let around = self.commands.spawn((place, Pickable::IGNORE, ChildOf(self.root))).id();
         if !head.is_empty() {
             let part = self.part(around, at(0.0, 0.0, all, 44.0));
-            // The art is not darkened as high as this.
+            // The art is not darkened this far up.
             let pill =
                 Node { height: px(44), padding: px(20).horizontal(), align_items: AlignItems::Center, ..default() };
             self.commands.spawn((dark_pill(pill), Pickable::IGNORE, ChildOf(part))).with_child(label(
@@ -333,7 +312,7 @@ impl Drawing<'_, '_, '_> {
                 self.head(column, "Finished".into());
                 self.number(column, &[(year.finished.len() as u32, "")]);
                 if let Some((id, _)) = year.finished.first() {
-                    let (title, _) = home::fit(&super::title(self.app, year, id), 420.0, &[(32.0, 1)]);
+                    let (title, _) = fit(&super::title(self.app, year, id), 420.0, &[(32.0, 1)]);
                     self.facts(column, &[(title, if year.finished.len() == 1 { "" } else { "was the last one" })]);
                 }
                 let covers: Vec<_> = year.finished.iter().map(|(id, date)| (id.as_str(), day(*date), None)).collect();
@@ -345,10 +324,10 @@ impl Drawing<'_, '_, '_> {
                 self.logo(column, logo, title, Vec2::new(LOGO.x, 220.0));
                 let row = self.part(column, Node { width: px(stars_width(84.0)), height: px(84), ..default() });
                 self.commands.spawn((stars(rating.halves(), 84.0, theme::WHITE), ChildOf(row)));
-                // Only the first line, and never one that has to be cut.
+                // Only the first line, and none that would have to be cut.
                 let note = self.app.config.note(id).lines().next().unwrap_or_default().trim();
                 let quote = name(&format!("“{note}”"));
-                if !note.is_empty() && home::fit(&quote, WORDS + 160.0, &[(40.0, 2)]).0 == quote {
+                if !note.is_empty() && fit(&quote, WORDS + 160.0, &[(40.0, 2)]).0 == quote {
                     let row =
                         self.part(column, Node { margin: px(34).top(), max_width: px(WORDS + 160.0), ..default() });
                     self.commands.spawn((
@@ -374,7 +353,7 @@ impl Drawing<'_, '_, '_> {
                 };
                 let row = self
                     .part(column, Node { width: px(super::card::LEFT), margin: UiRect::vertical(px(34)), ..default() });
-                let (words, size) = home::fit(&words, super::card::LEFT, &[(84.0, 1), (66.0, 1), (66.0, 2), (52.0, 4)]);
+                let (words, size) = fit(&words, super::card::LEFT, &[(84.0, 1), (66.0, 1), (66.0, 2), (52.0, 4)]);
                 self.commands.spawn((theme::text(words, size, 800, Color::NONE), Paint(theme::WHITE), ChildOf(row)));
                 let row = self.part(column, Node::default());
                 let button = self
@@ -398,16 +377,10 @@ impl Drawing<'_, '_, '_> {
 /// The cover of a game that fills `parent`, or its title.
 pub fn cover(commands: &mut Commands, app: &App, parent: Entity, title: String, id: &str, radius: f32) {
     let round = || BorderRadius::all(px(radius));
-    let ground = Color::srgb(0.086, 0.086, 0.106);
-    let node = Node {
-        border_radius: round(),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        padding: px(14).all(),
-        ..filling()
-    };
-    let ground =
-        commands.spawn((node, BackgroundColor(Color::NONE), Paint(ground), Pickable::IGNORE, ChildOf(parent))).id();
+    let node = Node { border_radius: round(), padding: px(14).all(), ..centered(filling()) };
+    let ground = commands
+        .spawn((node, BackgroundColor(Color::NONE), Paint(theme::CARD), Pickable::IGNORE, ChildOf(parent)))
+        .id();
     match app.games.iter().find(|game| game.id == id).and_then(|game| app.cover(game)) {
         Some(path) => {
             let node = Node { border_radius: round(), ..filling() };
@@ -415,12 +388,15 @@ pub fn cover(commands: &mut Commands, app: &App, parent: Entity, title: String, 
                 .spawn((picture(Some(path), super::card::COVER_PIXELS, Fit::Cover(2.0 / 3.0), node), ChildOf(parent)));
         }
         None => {
-            let (words, size) = home::fit(&title, 140.0, &[(22.0, 4), (18.0, 6)]);
-            let words =
-                (theme::text(words, size, 700, Color::NONE), TextLayout::justify(Justify::Center), Paint(theme::SOFT));
-            commands.spawn((words, ChildOf(ground)));
+            commands.spawn((nameless(&title, 140.0), ChildOf(ground)));
         }
     }
+}
+
+/// The title of a game on a small card, in place of its cover.
+pub fn nameless(title: &str, room: f32) -> impl Bundle + use<> {
+    let (words, size) = fit(title, room, &[(22.0, 4), (18.0, 6)]);
+    (theme::text(words, size, 700, Color::NONE), TextLayout::justify(Justify::Center), Paint(theme::SOFT))
 }
 
 pub fn hours(seconds: u64) -> String {
@@ -428,16 +404,4 @@ pub fn hours(seconds: u64) -> String {
         0 => format!("{} min", (seconds / 60).max(1)),
         hours => format!("{hours} h"),
     }
-}
-
-fn many(count: usize, one: &str, more: &str) -> String {
-    if count == 1 { format!("1 {one}") } else { format!("{count} {more}") }
-}
-
-pub fn days(count: usize) -> String {
-    many(count, "day", "days")
-}
-
-pub fn games(count: usize) -> String {
-    many(count, "game", "games")
 }

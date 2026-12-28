@@ -1,27 +1,24 @@
 //! Below the screenshots: how long the game takes, and what it costs.
 use super::{
-    Focus, Motion, Nodes,
+    FROM, Focus, Motion, Nodes,
     place::{HEADING, Room},
 };
 use crate::{
     input::Click,
-    motion::{Feel, Spring, Still},
-    parts::{Fade, Flow, Icon, Paint, Pose, Press, at, icon, label},
+    motion::{Feel, Spring},
+    parts::{Cut, Flow, Icon, Paint, Press, at, icon, label},
     state::{Action, App, Below, Strip},
     theme::{self, text},
-    views::parts::{Cut, store},
+    views::kit::{Kit, moved},
 };
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, text::LineHeight};
 use onlauncher_core::{Game, meta};
 
 const RADIUS: f32 = 26.0;
 const CARD: Color = Color::srgba(1.0, 1.0, 1.0, 0.055);
-/// Good news in numbers, on dark and on white.
-const SAVING: Color = Color::srgb(0.373, 0.843, 0.529);
-const SAVING_DARK: Color = Color::srgb(0.06, 0.47, 0.22);
-/// Space that the plate leaves around numbers without a card.
+/// The colours of good news, on dark and on white, and the space of the plate around numbers without a card.
 const AROUND: Vec2 = Vec2::new(28.0, 14.0);
-/// How far the cards come from below.
+/// The distance that the cards rise.
 const DISTANCE: f32 = 380.0;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -52,7 +49,7 @@ pub struct Memory {
     game: String,
     cards: Vec<Card>,
     top: Option<Spring>,
-    /// What the cards were last compared with, and whether some are still to come.
+    /// The state the cards were last built for, and whether some are still missing.
     seen: Option<(u64, Room)>,
     unfinished: bool,
 }
@@ -67,15 +64,11 @@ pub fn times_expected(app: &App) -> bool {
 }
 
 pub fn update(
-    time: Res<Time>,
     app: Res<App>,
-    still: Res<Still>,
     nodes: Res<Nodes>,
     mut motion: ResMut<Motion>,
-    mut flows: Query<&mut Flow>,
-    mut layers: Query<(&mut Pose, &mut Fade, &mut Visibility), Without<Press>>,
-    mut presses: Query<(&mut Pose, &mut Press)>,
-    mut commands: Commands,
+    mut views: Query<&mut Visibility>,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
     let memory = &mut *memory;
@@ -85,33 +78,31 @@ pub fn update(
     let Some(game) = app.game() else { return };
     let new_game = memory.game != motion.game;
     memory.game.clone_from(&motion.game);
-    // The page itself comes first. After that one card is made in each frame, since new words take time to draw.
+    // The page itself comes first. After that one card is built per frame, since drawing new letters takes long.
     let ready = motion.age > 0.3 || motion.down() > 0.0;
     let now = Some((app.revision, motion.room));
     if new_game || ready && (memory.unfinished || memory.seen != now) {
         memory.seen = now;
-        memory.unfinished = !build(memory, looks(&app, game, motion.room), new_game, &nodes, &mut flows, &mut commands);
+        memory.unfinished = !build(memory, looks(&app, game, motion.room), new_game, &nodes, &mut kit);
     }
 
-    // Both layers move as one.
-    let dt = time.delta_secs().min(0.05);
+    // Both layers move together.
+    let dt = kit.dt();
     let shots = app.detail(game).is_some_and(|details| !details.screenshots.is_empty());
     let goal = motion.room.cards(shots);
     let top = memory.top.get_or_insert(Spring::rest(goal));
     if motion.down.at == 0.0 {
         *top = Spring::rest(goal);
     }
-    top.follow(goal, still.feel(Feel::NORMAL), dt);
+    top.follow(goal, kit.still.feel(Feel::NORMAL), dt);
     let down = motion.down();
-    let place = Vec2::new(0.0, top.at + motion.lift() + if still.0 { 0.0 } else { (1.0 - down) * DISTANCE });
+    let place = Vec2::new(0.0, top.at + motion.lift() + if kit.still.0 { 0.0 } else { (1.0 - down) * DISTANCE });
     for layer in [nodes.cards, nodes.covered] {
-        if let Ok((mut pose, mut fade, mut visibility)) = layers.get_mut(layer) {
-            if pose.at != place {
-                pose.at = place;
-            }
-            let seen = (down * 1.7 - 0.7).max(0.0) * motion.second();
-            fade.set_if_neq(Fade(seen));
-            // What can't be seen can't be clicked either.
+        let seen = (down * 1.7 - 0.7).max(0.0) * motion.second();
+        kit.put(layer, place, Vec2::ONE);
+        kit.fade(layer, seen);
+        if let Ok(mut visibility) = views.get_mut(layer) {
+            // Invisible parts can't be clicked.
             visibility.set_if_neq(if seen > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
         }
     }
@@ -119,34 +110,30 @@ pub fn update(
     let first = (app.strip == Strip::Buttons && !shots).then_some(0);
     let focus = first.or((app.strip == Strip::Offers).then_some(app.focus));
     for card in memory.cards.iter().filter(|card| card.index.is_some()) {
-        let Ok((pose, mut press)) = presses.get_mut(card.light) else { continue };
         let focused = card.index == focus;
         if focused && app.page.tap && app.strip == Strip::Offers {
-            press.tap();
+            kit.tap(card.light);
         }
-        let press = pose.press;
-        if let Some((mut dark, ..)) = card.dark.and_then(|dark| layers.get_mut(dark).ok())
-            && dark.press != press
-        {
-            dark.press = press;
+        let press = kit.press(card.light);
+        if let Some(dark) = card.dark {
+            kit.follow_press(dark, press);
         }
         if focused {
             let around = if matches!(card.look, Look::Times(_)) { AROUND } else { Vec2::ZERO };
-            let area = Rect { min: card.place.min + place - around, max: card.place.max + place + around };
+            let area = moved(Rect { min: card.place.min - around, max: card.place.max + around }, place);
             motion.focus =
                 Some(Focus { item: (Strip::Offers, focus.unwrap_or(0)), place: area, radius: RADIUS, press });
         }
     }
 }
 
-/// Takes away what is out of date and adds one new card. True when all of them are there.
+/// Removes outdated cards and adds one new card. True when all of them are there.
 fn build(
     memory: &mut Memory,
     wanted: Vec<(Look, Rect, Option<usize>)>,
     new_game: bool,
     nodes: &Nodes,
-    flows: &mut Query<&mut Flow>,
-    commands: &mut Commands,
+    kit: &mut Kit,
 ) -> bool {
     memory.cards.retain_mut(|card| {
         let same = wanted.iter().find(|(look, place, _)| (look, place) == (&card.look, &card.place));
@@ -155,7 +142,7 @@ fn build(
                 if card.index != *index
                     && let Some(index) = *index
                 {
-                    commands.entity(card.light).insert(Click(Action::PickOn(Strip::Offers, index)));
+                    kit.commands.entity(card.light).insert(Click(Action::PickOn(Strip::Offers, index)));
                 }
                 card.index = *index;
                 return true;
@@ -163,9 +150,10 @@ fn build(
             _ => {}
         }
         for part in [Some(card.light), card.dark].into_iter().flatten() {
-            match flows.get_mut(part) {
-                Ok(mut flow) if !new_game => flow.leave(0, Vec2::ZERO),
-                _ => commands.entity(part).despawn(),
+            if new_game {
+                kit.commands.entity(part).despawn();
+            } else {
+                kit.send_away(part, Vec2::ZERO);
             }
         }
         false
@@ -175,14 +163,13 @@ fn build(
         .filter(|(look, place, _)| !memory.cards.iter().any(|card| card.place == *place && card.look == *look));
     let Some((look, place, index)) = missing.next() else { return true };
     let last = missing.next().is_none();
-    let from = Vec2::new(0.0, 26.0);
-    let light = commands.spawn((card(place, &look), Flow::arrive(0, from), ChildOf(nodes.cards))).id();
-    commands.entity(light).with_children(|inside| fill(inside, &look, false));
+    let light = kit.commands.spawn((card(place, &look), Flow::arrive(0, FROM), ChildOf(nodes.cards))).id();
+    kit.commands.entity(light).with_children(|inside| fill(inside, &look, false));
     let dark = index.map(|index| {
-        commands.entity(light).insert((Click(Action::PickOn(Strip::Offers, index)), Press::default()));
+        kit.commands.entity(light).insert((Click(Action::PickOn(Strip::Offers, index)), Press::default()));
         let node = Node { overflow: Overflow::clip(), ..node(place) };
-        commands
-            .spawn((node, Flow::arrive(0, from), Pickable::IGNORE, ChildOf(nodes.covered)))
+        kit.commands
+            .spawn((node, Flow::arrive(0, FROM), Pickable::IGNORE, ChildOf(nodes.covered)))
             .with_children(|inside| fill(inside, &look, true))
             .id()
     });
@@ -190,7 +177,7 @@ fn build(
     last
 }
 
-/// What belongs below the screenshots at the moment, where, and its place in the order of focus.
+/// What belongs below the screenshots, where, and its position in the order of focus.
 fn looks(app: &App, game: &Game, room: Room) -> Vec<(Look, Rect, Option<usize>)> {
     let times = times_expected(app);
     let heading = |look, over: Rect| (look, Rect::new(over.min.x, -HEADING, over.max.x, 30.0 - HEADING), None);
@@ -200,7 +187,7 @@ fn looks(app: &App, game: &Game, room: Room) -> Vec<(Look, Rect, Option<usize>)>
             Below::Beat => {
                 let place = Room::beat(times);
                 let known = app.beat(game).and_then(|beat| beat.times.as_ref());
-                // Whoever knows the hours has to be named next to them.
+                // The source of the hours has to be named next to them.
                 looks.push(heading(Look::Heading("How long to beat", known.map(|times| times.source.clone())), place));
                 let look = known.map_or(Look::Link, |known| {
                     let all =
@@ -213,7 +200,8 @@ fn looks(app: &App, game: &Game, room: Room) -> Vec<(Look, Rect, Option<usize>)>
             Below::Offer(at) => {
                 let Some(offer) = app.offers(game).get(at) else { continue };
                 let look = Look::Offer {
-                    store: store(offer),
+                    // Prices from another country are not what the user would pay.
+                    store: if offer.us_only { format!("{}, US price", offer.store) } else { offer.store.clone() },
                     price: meta::money(offer.price, &offer.currency),
                     saving: (offer.savings_percent > 0).then(|| format!("−{}%", offer.savings_percent)),
                 };
@@ -250,7 +238,7 @@ fn card(place: Rect, look: &Look) -> impl Bundle {
     (node(place), BackgroundColor(Color::NONE), Paint(color))
 }
 
-/// The words of a card, for the glass below the plate or for the plate itself.
+/// The text of a card, for the glass below the plate or for the plate itself.
 fn fill(card: &mut ChildSpawnerCommands, look: &Look, dark: bool) {
     let strong = if dark { theme::DARK } else { theme::WHITE };
     let soft = if dark { theme::DARK.with_alpha(0.72) } else { theme::WHITE.with_alpha(0.78) };
@@ -267,6 +255,7 @@ fn fill(card: &mut ChildSpawnerCommands, look: &Look, dark: bool) {
         row_gap: px(1),
         flex_grow: 1.0,
         flex_basis: px(0),
+        min_width: px(0),
         overflow: Overflow::clip(),
         ..default()
     };
@@ -317,7 +306,7 @@ fn fill(card: &mut ChildSpawnerCommands, look: &Look, dark: bool) {
                     column.spawn(label(price.as_str(), 34.0, 700, strong));
                 });
                 if let Some(saving) = saving {
-                    row.spawn(label(saving.as_str(), 27.0, 700, if dark { SAVING_DARK } else { SAVING }));
+                    row.spawn(label(saving.as_str(), 27.0, 700, if dark { theme::GREEN_DARK } else { theme::GREEN }));
                 }
             })
         }

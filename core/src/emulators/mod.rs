@@ -1,4 +1,3 @@
-//! Consoles, their file types and the emulators that run them.
 mod command;
 pub(crate) mod consoles;
 pub(crate) mod host;
@@ -15,7 +14,7 @@ use programs::{Emulator, Program};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// Every known console as id and name, for letting the user choose one.
+/// Every known console as id and name.
 pub fn consoles() -> impl Iterator<Item = (&'static str, &'static str)> {
     consoles::CONSOLES.iter().map(|c| (c.id, c.name))
 }
@@ -116,7 +115,6 @@ fn core_hint(console: &Console, rom: &Path) -> String {
     }
 }
 
-/// Everything needed to start a game of one console.
 struct Setup {
     /// None for a program the user chose for the whole console.
     emulator: Option<&'static Emulator>,
@@ -131,7 +129,6 @@ enum Choice {
     Nothing,
 }
 
-/// An emulator that can play this game.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
     /// For [`StartOptions::emulator`].
@@ -223,7 +220,6 @@ fn bios_found(console: &Console, setup: &Setup, rom: &Path, host: &Host) -> bool
     })
 }
 
-/// The command that plays a ROM, or a sentence saying what is missing.
 pub(crate) fn rom_command(rom: &Path, system: &str, config: &Config, host: &Host) -> Result<Invocation, String> {
     let console = consoles::by_id(system).ok_or(UNKNOWN_CONSOLE)?;
     let setup = match choose(console, rom, config, host) {

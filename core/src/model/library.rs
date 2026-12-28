@@ -1,7 +1,7 @@
 //! How the user keeps the library: collections, own names and pictures, hidden games, and games
 //! that are in more than one store.
 use super::{Config, Rating, Shelf, Source};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -19,9 +19,12 @@ pub struct Library {
     pub names: BTreeMap<String, String>,
     /// Game id to the user's own pictures.
     pub art: BTreeMap<String, OwnArt>,
+    /// Game id to the Steam id of the game that the user says it is, or 0 for none.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub on_steam: BTreeMap<String, u32>,
     /// Game id to when it first appeared, in Unix seconds.
     pub added: BTreeMap<String, u64>,
-    /// Id of a copy to the id of the entry it is shown under. Kept when a store is gone for a while.
+    /// Id of a copy to the id of the entry it is shown under. Stays when a store is gone for a while.
     pub merged: BTreeMap<String, String>,
     /// Copies the user wants as entries of their own.
     pub split: BTreeSet<String>,
@@ -30,10 +33,10 @@ pub struct Library {
     /// Newest first.
     pub searches: Vec<String>,
     pub sort: Sort,
-    /// The other way round.
+    /// In the opposite direction.
     pub reversed: bool,
     pub ask: Ask,
-    /// The collections that are there from the start were made. They can be deleted like any other.
+    /// The first collections were made. They can be deleted like any other.
     pub begun: bool,
 }
 
@@ -44,17 +47,17 @@ pub struct Collection {
     pub name: String,
     /// Game ids the user put in, in that order.
     pub games: Vec<String>,
-    /// Makes it a smart one: games that fit are in it by themselves.
+    /// Makes it a smart collection: games that fit are in it automatically.
     pub rule: Option<Rule>,
 }
 
-/// What the collections that are there from the start are filled with.
+/// The rules of the first collections.
 fn starters() -> [Rule; 2] {
     [Rule { almost_finished: true, ..Rule::default() }, Rule { unplayed: true, ..Rule::default() }]
 }
 
 impl Collection {
-    /// Nobody asked for this one, so it is only worth showing with games in it.
+    /// The user did not make this one, so it is only shown with games in it.
     pub fn is_starter(&self) -> bool {
         self.rule.as_ref().is_some_and(|rule| starters().contains(rule))
     }
@@ -71,7 +74,7 @@ pub struct OwnArt {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Sort {
-    /// What the user is likely to want next, as onlauncher has always done it.
+    /// What the user is likely to want next. The default.
     #[default]
     Picks,
     Name,
@@ -194,7 +197,13 @@ impl Mood {
     }
 }
 
-/// What to show. Within one kind any of the values will do, and every kind has to fit. The empty rule fits all.
+/// Leaves out names from another version that this one does not know.
+fn known<'de, D: Deserializer<'de>>(names: D) -> Result<Vec<Source>, D::Error> {
+    let names = Vec::<serde_json::Value>::deserialize(names)?;
+    Ok(names.into_iter().filter_map(|name| serde_json::from_value(name).ok()).collect())
+}
+
+/// A filter. Within one kind any of the values is enough, and every kind has to fit. The empty rule fits all.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rule {
@@ -203,19 +212,20 @@ pub struct Rule {
     pub collections: Vec<u32>,
     pub genres: Vec<String>,
     pub consoles: Vec<String>,
+    #[serde(deserialize_with = "known")]
     pub sources: Vec<Source>,
     /// Names of drives, see [`crate::library::disk`].
     pub drives: Vec<String>,
     /// The story takes at most so many hours.
     pub hours: Option<u32>,
     pub controller: bool,
-    /// Can be played together, wherever the others are.
+    /// Can be played together, on one or several PCs.
     pub coop: bool,
     /// Several players in front of one screen.
     pub couch: bool,
     pub favourites: bool,
     pub unplayed: bool,
-    /// Well into the story, by how long it takes others.
+    /// Close to the end of the story, by the time others need for it.
     pub almost_finished: bool,
     pub installed: Option<bool>,
     /// Rated at least this by the user.
@@ -247,7 +257,7 @@ impl Library {
         self.collections.iter_mut().find(|collection| collection.id == id)
     }
 
-    /// Makes the collections everyone starts with. True the first time.
+    /// Makes the first collections. True the first time.
     pub fn begin(&mut self) -> bool {
         if std::mem::replace(&mut self.begun, true) {
             return false;
@@ -296,7 +306,7 @@ impl Library {
         self.collection_mut(id).map(|collection| collection.name = name).is_some()
     }
 
-    /// The games stay where they are; only the collection goes. It can be given back to [`Library::put_back`].
+    /// Deletes only the collection, not its games. The result can be given to [`Library::put_back`].
     pub fn drop_collection(&mut self, id: u32) -> Option<(usize, Collection)> {
         let at = self.collections.iter().position(|collection| collection.id == id)?;
         Some((at, self.collections.remove(at)))
@@ -408,6 +418,16 @@ mod tests {
         let again: Config = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
         assert_eq!(again.library, config.library);
         assert_eq!((again.library.names.len(), again.library.hidden.len(), again.finished.len()), (1, 1, 2));
+    }
+
+    #[test]
+    fn unknown_games_and_stores_are_ignored() {
+        let saved = r#"{ "favourites": ["gone:1"], "library": { "hidden": ["gone:1"], "collections": [
+            { "id": 1, "name": "Mine", "rule": { "sources": ["Steam", "Gone"], "coop": true } }] } }"#;
+        let config: Config = serde_json::from_str(saved).unwrap();
+        let rule = config.library.collections[0].rule.clone().unwrap();
+        assert_eq!((rule.sources, rule.coop), (vec![Source::Steam], true));
+        assert!(config.favourites.contains("gone:1") && config.library.hidden.contains("gone:1"));
     }
 
     #[test]

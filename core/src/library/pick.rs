@@ -1,8 +1,8 @@
-//! Finds the game that somebody means, for `onlauncher --play`.
+//! Finds the game that is meant, for `onlauncher --play`.
 use crate::meta::match_key;
 use crate::model::Game;
 
-/// By id, or by title: the exact one, else the only one that starts with these words, else the only one that has
+/// By id, or by title: the exact one, else the only one that starts with these words, else the only one that contains
 /// them. The error is a sentence for the user.
 pub fn pick<'a>(games: &'a [Game], wanted: &str) -> Result<&'a Game, String> {
     if let Some(game) = games.iter().find(|game| game.id == wanted) {

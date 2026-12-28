@@ -1,15 +1,15 @@
-//! A column of cards with rows, buttons and the music that plays, such as the quick menu.
+//! A column of cards with rows, buttons and the current music, such as the quick menu.
 //!
-//! Whoever owns the board says what is on it with `Board`, on every frame if they like; only what changed is built
-//! again. What the mouse does comes back as `Touched`. The board takes the height of its node, and knows nothing about
-//! the window it is in.
+//! The owner sets the content with `Board`, on every frame if needed; only changes are built again. Mouse input comes
+//! back as `Touched`. The board takes the height of its node, and does not depend on its window.
 use super::{
-    Animate, Covered, Fit, Flow, Icon, Paint, Pose, Press, at, avatar, filling, icon, label, picture, pill, plate,
+    Animate, Covered, Cut, Fit, Flow, Icon, Paint, Pose, Press, at, avatar, centered, filling, icon, label, picture,
+    pill, plate,
 };
 use crate::{
-    motion::{Feel, Spring, Still, snap},
+    motion::{Feel, Spring, Still, passed, snap},
     theme,
-    views::{Draw, parts::Cut},
+    views::Draw,
 };
 use bevy::{
     camera::NormalizedRenderTarget,
@@ -21,7 +21,7 @@ use bevy::{
 };
 use std::path::PathBuf;
 
-/// How wide a board is made to be.
+/// The usual width of a board.
 pub const WIDTH: f32 = 640.0;
 const GAP: f32 = 16.0;
 const PAD: f32 = 14.0;
@@ -30,35 +30,32 @@ const ROW: f32 = WIDTH - 2.0 * PAD;
 const SLEEVE: f32 = 150.0;
 const CIRCLE: f32 = 84.0;
 const TOOLS: f32 = 166.0;
-/// The line of a slider, and where it starts in its row.
+/// Length of a slider, and its start within the row.
 const SLIDE: f32 = 244.0;
 const SLIDE_AT: f32 = 238.0;
 const HANDLE: f32 = 36.0;
 const CARD: Color = Color::srgba(0.102, 0.102, 0.122, 0.985);
-/// Colours are mixed as light, so these are fainter than they look.
+/// Colours are mixed in linear light, so these are fainter than they look.
 const FAINT: Color = Color::srgba(1.0, 1.0, 1.0, 0.0165);
 const BED: f32 = 0.055;
-const GREY: Color = Color::srgb(0.353, 0.353, 0.384);
 
-/// Everything on it. Ids are the owner's own; no two things on one board may share one.
+/// The whole content. The owner chooses the ids, each only once per board.
 #[derive(Component, Clone, Default, PartialEq, Debug)]
 #[require(Pose, State)]
 pub struct Board {
     pub head: Head,
     pub cards: Vec<Card>,
-    /// What the plate is on.
+    /// The id under the focus plate.
     pub focus: Option<u32>,
-    /// How far a row that has to be held is filled, from 0 to 1.
+    /// How far a held row is filled, from 0 to 1.
     pub filled: f32,
-    /// In the middle of its height instead of at the top.
+    /// Vertically centred instead of at the top.
     pub centered: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Head {
-    /// The time, and small things to know at the other end: their words turn red when they matter.
     Time(String, Vec<(Icon, String, bool)>),
-    /// Large words, with a small line for what is worth knowing.
     Words(String, String),
 }
 
@@ -72,14 +69,14 @@ impl Default for Head {
 pub struct Card {
     pub id: u32,
     pub items: Items,
-    /// It lies at the bottom, whatever is above it.
+    /// It stays at the bottom, whatever is above it.
     pub last: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Items {
     Rows(Vec<Row>),
-    /// Round buttons with a word below them.
+    /// Round buttons with labels below them.
     Tools(Vec<Tool>),
     Song(Sleeve),
 }
@@ -90,10 +87,10 @@ pub struct Row {
     pub height: f32,
     pub face: Face,
     pub words: String,
-    /// Smaller words below.
+    /// The smaller text below.
     pub note: String,
     pub end: End,
-    /// A press is not enough: `Board::filled` shows how long it is held.
+    /// Has to be held instead of pressed; `Board::filled` shows the progress.
     pub hold: bool,
 }
 
@@ -113,7 +110,6 @@ impl Row {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Face {
-    /// Words alone.
     Bare,
     Icon(Icon),
     /// Their picture, or the first letter of their name.
@@ -123,14 +119,14 @@ pub enum Face {
 #[derive(Clone, PartialEq, Debug)]
 pub enum End {
     Nothing,
-    /// Leads to a choice.
+    /// Opens a choice.
     Value(String),
     /// In percent. It may be more than 100.
     Slider(u32),
     Cover(Option<PathBuf>),
     /// A button or key.
     Sign(super::prompt::Prompt),
-    /// One of several, and whether it is the one.
+    /// One of several, and whether it is selected.
     Chosen(bool),
 }
 
@@ -146,11 +142,11 @@ pub struct Sleeve {
     pub picture: Option<PathBuf>,
     pub title: String,
     pub artist: String,
-    /// Back, the one in the middle, and on. None for what this player can't do.
+    /// Back, play or pause, and next. None for actions this player does not have.
     pub buttons: [Option<(u32, Icon)>; 3],
 }
 
-/// Something on a board was used with the mouse.
+/// Mouse input on a board.
 #[derive(Message, Clone, Copy, PartialEq, Debug)]
 pub struct Touched {
     pub board: Entity,
@@ -161,9 +157,9 @@ pub struct Touched {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum How {
     Click,
-    /// The button went down on a row that has to be held.
+    /// Pressed on a row that has to be held.
     Hold,
-    /// A slider was moved, to this many percent.
+    /// A slider was moved to this percentage.
     Slide(u32),
 }
 
@@ -188,13 +184,13 @@ enum Live {
 #[derive(Component)]
 struct Number(Entity, u32);
 
-/// What is on screen.
+/// The current state on screen.
 #[derive(Component, Default)]
 struct State {
     layers: Option<Layers>,
     head: Option<(Head, Entity)>,
     cards: Vec<Shown>,
-    /// Left, top, width, height and roundness of the plate, and how strong the bed of a held row is.
+    /// Left, top, width, height and corner radius of the plate, and the opacity behind a held row.
     spot: Option<[Spring; 5]>,
     bed: Spring,
     slides: Vec<(u32, Spring)>,
@@ -217,14 +213,14 @@ struct Shown {
 
 pub fn plugin(app: &mut bevy::app::App) {
     app.add_message::<Touched>()
-        // It also has to be drawn while the rest of the app has made way for a game.
+        // It also has to be drawn while the rest of the app is hidden for a game.
         .add_systems(Update, draw.after(Draw).before(Animate))
         .add_observer(
             |mut event: On<PointerClick>,
              targets: Query<&Target>,
              sliders: Query<(), With<Slider>>,
              mut touched: MessageWriter<Touched>| {
-                // A slider is moved and not pressed.
+                // A slider is dragged and not pressed.
                 if sliders.contains(event.entity) {
                     event.propagate(false);
                 } else if event.button == PointerButton::Primary
@@ -263,7 +259,7 @@ pub fn plugin(app: &mut bevy::app::App) {
 
 type Sliders<'w, 's> = Query<'w, 's, (&'static Slider, &'static ComputedNode, &'static UiGlobalTransform)>;
 
-/// What dragging on a slider asks for. The pointer is measured in units of its window, and nodes in pixels.
+/// The value for a drag on a slider. The pointer is measured in units of its window, and nodes in pixels.
 fn slide(entity: Entity, pointer: &Location, sliders: &Sliders, windows: &Query<&Window>) -> Option<Touched> {
     let (slider, node, place) = sliders.get(entity).ok()?;
     let NormalizedRenderTarget::Window(window) = pointer.target else { return None };
@@ -283,7 +279,7 @@ impl Items {
         }
     }
 
-    /// Where something is in its card, how round it is, and whether it has to be held.
+    /// The area of an item within its card, its corner radius, and whether it has to be held.
     fn find(&self, id: u32) -> Option<(Rect, f32, bool)> {
         match self {
             Items::Rows(rows) => {
@@ -303,7 +299,7 @@ impl Items {
         }
     }
 
-    /// The same without what a slider shows, which moves without being built again.
+    /// The same without the values of sliders, which move without being built again.
     fn still(&self) -> Self {
         let mut still = self.clone();
         if let Items::Rows(rows) = &mut still {
@@ -331,11 +327,11 @@ fn song_middle(at: usize) -> Vec2 {
 }
 
 impl Board {
-    /// Top of the head, and of every card, on a board of this height.
+    /// Top of the head and of every card, for a board of this height.
     fn tops(&self, height: f32) -> (f32, Vec<f32>) {
         let count = self.cards.len() as f32;
         let all = self.cards.iter().map(|card| card.items.height()).sum::<f32>() + (count - 1.0).max(0.0) * GAP;
-        // The words above are not counted, so that the cards are what is in the middle.
+        // The head is not counted, so the cards are what is centred.
         let head = match &self.head {
             Head::Words(_, note) if !note.is_empty() => TOP + 48.0,
             _ => TOP,
@@ -344,7 +340,7 @@ impl Board {
         let head = y - GAP - head;
         let tops = self.cards.iter().map(|card| {
             let mine = card.items.height();
-            // What does not fit goes on below, where the window ends a little later than the board.
+            // Too much content goes on below, where the window ends a little later than the board.
             let top = if card.last { y.max(height - mine) } else { y };
             y = top + mine + GAP;
             top
@@ -352,7 +348,7 @@ impl Board {
         (head, tops.collect())
     }
 
-    /// Where something is on the board, how round it is, and whether it has to be held.
+    /// The area of an item on the board, its corner radius, and whether it has to be held.
     fn find(&self, id: u32, height: f32) -> Option<(Rect, f32, bool)> {
         let (_, tops) = self.tops(height);
         self.cards.iter().zip(tops).find_map(|(card, top)| {
@@ -374,7 +370,7 @@ fn draw(
     mut numbers: Query<(&Number, &mut Text)>,
     mut commands: Commands,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     for (entity, board, mut state, node) in &mut boards {
         let unit = 1.0 / node.inverse_scale_factor().max(0.001);
         let height = node.size().y / unit;
@@ -387,9 +383,9 @@ fn draw(
         let fresh = state.cards.is_empty() && state.head.is_none();
         let from = Vec2::new(if fresh { 0.0 } else { 80.0 }, 0.0);
 
-        // The words above.
+        // The head.
         if state.head.as_ref().is_none_or(|(head, _)| *head != board.head) {
-            // The time changes in place; another kind of head comes and goes.
+            // The time changes in place, while another kind of head fades in and out.
             let same = matches!((&state.head, &board.head), (Some((Head::Time(..), _)), Head::Time(..)));
             if let Some((_, old)) = state.head.take() {
                 match flows.get_mut(old) {
@@ -404,7 +400,7 @@ fn draw(
             state.head = Some((board.head.clone(), new));
         }
 
-        // Cards that are gone, new, or different.
+        // Removed, new and changed cards.
         state.cards.retain(|shown| {
             let stays = board.cards.iter().any(|card| card.id == shown.card.id);
             if !stays {
@@ -463,7 +459,7 @@ fn draw(
             }
         }
 
-        // The plate, which is as wide as a held row is full.
+        // The plate, which is as wide as a held row is filled.
         if let Some((area, round, hold)) = board.focus.and_then(|id| board.find(id, height)) {
             let full = if hold { board.filled.clamp(0.0, 1.0) } else { 1.0 };
             let goals = [area.min.x, area.min.y, area.width(), area.height(), round];
@@ -502,7 +498,7 @@ fn draw(
         let (Live::Fill(board, id) | Live::Handle(board, id)) = *live;
         let Ok((_, _, state, _)) = boards.get(board) else { continue };
         let Some((_, spring)) = state.slides.iter().find(|(known, _)| *known == id) else { continue };
-        // Louder than all of it is still the end of the line.
+        // Above 100% stays at the end of the line.
         let along = (spring.at / 100.0).clamp(0.0, 1.0) * (SLIDE - HANDLE);
         match live {
             Live::Fill(..) if node.width != px(along + HANDLE / 2.0) => node.width = px(along + HANDLE / 2.0),
@@ -589,12 +585,12 @@ fn head(commands: &mut Commands, board: Entity, head: &Head, top: f32) -> Entity
     }
 }
 
-/// Words that are too long for this end with an ellipsis.
+/// Too long text at this end gets an ellipsis.
 fn cut_line() -> Node {
     Node { width: percent(100), min_width: px(0), overflow: Overflow::clip(), ..default() }
 }
 
-/// What is on a card. The dark copy shows where the plate is.
+/// Builds the content of a card. The dark copy is visible where the plate is.
 fn fill(commands: &mut Commands, board: Entity, card: Entity, items: &Items, dark: bool) {
     let ink = if dark { theme::DARK } else { theme::WHITE };
     commands.entity(card).with_children(|card| match items {
@@ -620,12 +616,7 @@ fn fill(commands: &mut Commands, board: Entity, card: Entity, items: &Items, dar
         }
         Items::Song(song) => {
             if !dark {
-                let node = Node {
-                    border_radius: BorderRadius::all(px(30)),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..at(PAD, PAD, SLEEVE, SLEEVE)
-                };
+                let node = Node { border_radius: BorderRadius::all(px(30)), ..centered(at(PAD, PAD, SLEEVE, SLEEVE)) };
                 card.spawn((node, BackgroundColor(Color::NONE), Paint(theme::tint(&song.title)), Pickable::IGNORE))
                     .with_children(|sleeve| {
                         sleeve.spawn(icon(Icon::Disc, 54.0, theme::WHITE.with_alpha(0.4)));
@@ -661,11 +652,7 @@ fn circle(
     paper: Option<Color>,
     ink: Color,
 ) {
-    let node = Node {
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..at(area.min.x, area.min.y, area.width(), area.height())
-    };
+    let node = centered(at(area.min.x, area.min.y, area.width(), area.height()));
     let mut button = card.spawn(pill(node, paper.unwrap_or(Color::NONE)));
     if ink == theme::DARK {
         button.insert(Pickable::IGNORE);
@@ -677,7 +664,7 @@ fn circle(
 
 fn fill_row(card: &mut ChildSpawnerCommands, board: Entity, row: &Row, top: f32, dark: bool) {
     let ink = if dark { theme::DARK } else { theme::WHITE };
-    let quiet = if dark { GREY } else { theme::MUTED };
+    let quiet = if dark { theme::QUIET_DARK } else { theme::MUTED };
     let large = row.height > 95.0;
     let left = match row.face {
         Face::Person(..) => 14.0,
@@ -808,7 +795,7 @@ mod tests {
         let board = board();
         let (head, tops) = board.tops(900.0);
         assert_eq!((head, &*tops), (0.0, &[92.0, 900.0 - TOOLS][..]));
-        // Too low for everything: nothing overlaps.
+        // Too low for everything, but nothing overlaps.
         assert_eq!(board.tops(300.0).1, [92.0, 92.0 + 204.0 + GAP]);
         let (held, _, hold) = board.find(2, 900.0).unwrap();
         assert!(hold && held.min == Vec2::new(PAD, 92.0 + PAD + 88.0));

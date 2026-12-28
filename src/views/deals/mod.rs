@@ -1,4 +1,4 @@
-//! What is on sale. The selected deal fills the window with its art, and the others travel past in a row below.
+//! The deals. The art of the selected one fills the window, and the others are in a row below.
 mod bar;
 mod covers;
 mod panel;
@@ -8,23 +8,29 @@ mod words;
 
 use super::{Draw, Screen, Slide, unit};
 use crate::{
-    backdrop::{Boot, INSET, Other, Stage},
-    motion::{Feel, Spring},
-    state::App,
+    backdrop::{INSET, Other, Stage},
+    motion::{Feel, Spring, passed},
+    parts::Icon,
+    state::{App, market::WayOut},
+    views::drawn,
+    words::say,
 };
 use bevy::prelude::*;
-use onlauncher_core::{Deal, meta::SharpArt};
+use onlauncher_core::{
+    Deal,
+    meta::{SharpArt, money},
+};
 use std::path::PathBuf;
 
-/// Where the words and the first card start.
+/// Left edge of the text and of the first card.
 const LEFT: f32 = INSET + 196.0;
 /// Between the cards and the bottom of the screen.
 const BOTTOM: f32 = INSET + 62.0;
-/// Seconds to wait for large art before a small picture has to do, and before it is shown sharp as well.
+/// Seconds to wait for large art before a small picture is used, and before that one is also shown sharp.
 const PATIENCE: f32 = 0.6;
 const GIVE_UP: f32 = 3.0;
 
-/// Draws the deals, before the page that opens on top of them.
+/// The systems that draw the deals, before those of the page on top of them.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 struct Deals;
 
@@ -36,16 +42,8 @@ pub fn plugin(app: &mut bevy::app::App) {
             .in_set(Deals)
             .in_set(Draw)
             .after(super::switch)
-            .run_if(ready),
+            .run_if(drawn(Screen::Deals)),
     );
-}
-
-/// Also while the screen is on its way out.
-fn ready(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>, mut was: Local<bool>) -> bool {
-    let leaving = screens.iter().any(|(screen, slide)| *screen == Screen::Deals && slide.seen() > 0.0);
-    let now = boot.ready() && (leaving || Screen::of(&app) == Screen::Deals);
-    // Once more at the end, to give the window back to the selected game.
-    now || std::mem::replace(&mut *was, now)
 }
 
 /// Sizes in layout units.
@@ -54,7 +52,7 @@ struct Layout {
     screen: Vec2,
     /// Pixels per unit.
     unit: f32,
-    /// The middle of the selected card, measured from the top left of the screen.
+    /// The centre of the selected card, from the top left of the screen.
     middle: Vec2,
     travel: f32,
 }
@@ -64,14 +62,14 @@ fn measure(window: Single<&Window>, scale: Res<UiScale>, mut layout: ResMut<Layo
     layout.set_if_neq(now);
 }
 
-/// The best there is to show for a deal at the moment.
+/// The best available picture for a deal.
 #[derive(Clone, PartialEq, Debug)]
 enum Look {
-    /// The answer may still come.
+    /// The result may still come.
     Waiting,
-    /// Large art, made for this.
+    /// Large art, made for this size.
     Wide(PathBuf),
-    /// Blurred, with the picture itself on it once that is `sure` to be the best.
+    /// Blurred, with the picture itself on top once it is `sure` that there is no better one.
     Small {
         picture: PathBuf,
         cover: bool,
@@ -100,7 +98,23 @@ impl Look {
     }
 }
 
-/// Fills the window with the selected deal.
+/// For the button that is offered when there is nothing to show.
+fn way_icon(way: WayOut) -> Icon {
+    match way {
+        WayOut::Search | WayOut::Further => Icon::Search,
+        WayOut::Again => Icon::Again,
+        WayOut::Clear => Icon::Close,
+    }
+}
+
+/// The text of a price while it counts. Whole prices count without cents.
+fn counted(at: f32, to: f32, currency: &str) -> String {
+    let now = if to.fract() == 0.0 { at.round() } else { (at * 100.0).round() / 100.0 };
+    // "Free" only at the very end.
+    say(&money(now.max(if to >= 0.005 { 0.01 } else { 0.0 }), currency))
+}
+
+/// Shows the selected deal in the background.
 fn stage(
     mut app: ResMut<App>,
     layout: Res<Layout>,
@@ -114,8 +128,8 @@ fn stage(
     let slide = screens.iter().find(|(screen, _)| **screen == Screen::Deals).map(|(_, slide)| slide);
     let seen = slide.map_or(0.0, Slide::seen);
     stage.row = seen;
-    // Words stand all over the art while there are covers.
-    veil.follow(app.market.covers() as u8 as f32, Feel::NORMAL, time.delta_secs().min(0.05));
+    // With covers there is text all over the art.
+    veil.follow(app.market.covers() as u8 as f32, Feel::NORMAL, passed(&time));
     if app.shop.sheet.is_none() {
         stage.veil = Vec2::new(0.42, 0.16) * veil.at * seen;
     }
@@ -126,9 +140,9 @@ fn stage(
         return;
     };
     let (picture, soft) = match Look::of(deal, app.deal_art(deal), app.settle) {
-        // What is there stays until it is known what comes next.
+        // The current art stays until the next one is known.
         Look::Waiting => return,
-        // Behind covers it only gives colour.
+        // Behind covers the art is only used for its colours.
         Look::Wide(hero) => (Some(hero), app.market.covers()),
         Look::Small { picture, .. } => (Some(picture), true),
         Look::Nothing => (None, false),
@@ -146,7 +160,7 @@ fn stage(
     });
 }
 
-/// "−75%", with a real minus.
+/// Such as "−75%", with a real minus.
 fn saving(deal: &Deal) -> Option<String> {
     (deal.savings_percent > 0).then(|| format!("−{}%", deal.savings_percent))
 }
@@ -178,7 +192,7 @@ mod tests {
         use crate::{
             input::Click,
             state::{Action, Tab},
-            views::parts::tests::{run, stage as headless},
+            views::testing::{run, stage as headless},
         };
         let deal = Deal { title: "Cake".into(), normal_price: 9.99, savings_percent: 50, ..default() };
         let state = App { tab: Tab::Deals, deals: Some(Ok(vec![deal; 58])), ..default() };
@@ -188,7 +202,7 @@ mod tests {
             .init_resource::<crate::backdrop::Glass>()
             .init_resource::<crate::motion::Still>()
             .add_systems(Update, (measure, row::update, words::update, stage).chain());
-        // Which cards there are, by what a click on them does.
+        // The visible cards, by the action of a click on them.
         let cards = |app: &mut bevy::app::App| {
             let world = app.world_mut();
             let mut cards: Vec<usize> = world

@@ -1,4 +1,4 @@
-//! Games the user owns but has not installed, next to the ones that are.
+//! Games the user owns but has not installed, next to the installed ones.
 use crate::{
     sound::Cue,
     state::{App, Scan},
@@ -11,16 +11,16 @@ use onlauncher_core::{
 
 #[derive(Default)]
 pub struct Stores {
-    /// One sentence when a store did not answer the way it should.
+    /// One sentence when a store could not be read.
     pub problem: Option<String>,
-    /// Counts the questions, so that late answers can be told apart.
+    /// Counts the requests, so that late answers can be told apart.
     pub asked: u64,
-    /// A store was asked to install something, so the library is worth another look.
+    /// A store was asked to install something, so the library is scanned again later.
     pub installing: bool,
 }
 
 impl App {
-    /// Looks for installed games, then for the others: first those known from last time, then what is new.
+    /// Scans for installed games, then for the others: first the saved ones, then a new list.
     pub fn rescan(&mut self, worker: &Worker) {
         self.loading = true;
         self.stores.installing = false;
@@ -31,19 +31,12 @@ impl App {
         self.scan = Scan::Running;
         self.stores.asked += 1;
         let (number, config) = (self.stores.asked, self.config.clone());
-        let (mut step, mut games) = (0, vec![]);
-        worker.keep_running(move || {
-            step += 1;
-            match step {
-                1 => Some(Msg::History(History::load())),
-                2 => {
-                    games = library::scan(&config);
-                    Some(Msg::Library(games.clone()))
-                }
-                3 => Some(Msg::Owned(owned::saved(&config, &games), number)),
-                4 => Some(Msg::Owned(owned::refresh(&config, &games, false), number)),
-                _ => None,
-            }
+        worker.stream(move |send| {
+            send(Msg::History(History::load()));
+            let games = library::scan(&config);
+            send(Msg::Library(games.clone()));
+            send(Msg::Owned(owned::saved(&config, &games), number));
+            send(Msg::Owned(owned::refresh(&config, &games, false), number));
         });
     }
 
@@ -54,7 +47,7 @@ impl App {
         }
     }
 
-    /// The selected game is not installed yet, so its main button installs it.
+    /// Whether the selected game is not installed yet, so its main button installs it.
     pub fn installs(&self) -> bool {
         let (shown, selected) = self.current();
         shown.get(selected).is_some_and(|&at| at >= self.installed)
@@ -69,7 +62,7 @@ impl App {
         worker.run(move || Msg::Installing(owned::install(&game)));
     }
 
-    /// What there is to say about Steam below all games. It leads to the settings.
+    /// A message about Steam below all games. It leads to the settings.
     pub fn steam_hint(&self) -> Option<&'static str> {
         match owned::steam_ready(&self.config) {
             false => Some("Show the Steam games you own"),

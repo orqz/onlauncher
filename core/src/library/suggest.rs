@@ -1,25 +1,23 @@
-//! What to play: short lists by what the user did so far, and a pick when nothing comes to mind.
+//! What to play: short lists from what the user did so far, and a random pick.
 use super::arrange::{Shown, never_played};
 use crate::history::History;
 use crate::model::*;
 
 const DAY: u64 = 24 * 60 * 60;
-/// Days after which a game counts as one from earlier.
+/// Days without playing after which a game counts as one from earlier.
 const LONG_AGO: u64 = 180;
 
-/// Why a game is in a list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reason {
     NeverStarted,
-    /// Days since it came.
+    /// Days since it was added.
     New(u64),
-    /// Hours to the end of the story.
     Left(f32),
     /// Days since it was last played.
     Paused(u64),
     /// Hours the whole story takes.
     Short(f32),
-    /// Minutes it is usually played for.
+    /// Minutes per session.
     Usual(u64),
 }
 
@@ -50,7 +48,6 @@ impl Reason {
         }
     }
 
-    /// For the result of a pick.
     pub fn sentence(&self) -> String {
         match self {
             Reason::NeverStarted => "You never started it.".into(),
@@ -91,8 +88,6 @@ impl Shown<'_> {
         self.facts.get(&game.id)?.hours.filter(|hours| *hours > 0.0)
     }
 
-    // ---- What should I play? ----
-
     /// The games that fit the answers, and how likely [`pick`] is to take each.
     pub fn answers(&self, ask: &Ask, history: &History, now: u64) -> Vec<(usize, u32)> {
         let ready = self.ready();
@@ -103,7 +98,7 @@ impl Shown<'_> {
     fn suits(&self, game: &Game, company: Company) -> bool {
         let facts = self.facts.get(&game.id);
         match company {
-            // Out only if it is known to need others.
+            // Left out only if it is known to need others.
             Company::Alone => !facts.is_some_and(|facts| facts.together && !facts.solo),
             Company::Friends => facts.is_some_and(|facts| facts.together),
             Company::Couch => facts.is_some_and(|facts| facts.couch),
@@ -133,7 +128,7 @@ impl Shown<'_> {
         if usual.is_some_and(|usual| usual * 10 > minutes * 13) {
             return None;
         }
-        // Hardly past the opening of something this long.
+        // Too little time for a game of this length that was hardly started.
         if time == SpareTime::HalfHour && usual.is_none() && whole.is_some_and(|whole| whole > 25.0) {
             return None;
         }
@@ -149,7 +144,7 @@ impl Shown<'_> {
         Some(shelf * if fitting { 3 } else { 1 } * if liked { 2 } else { 1 })
     }
 
-    /// Up to two honest reasons for this game, the best one first.
+    /// Up to two reasons for this game, the best one first.
     pub fn reasons(&self, game: &Game, history: &History, now: u64) -> Vec<Reason> {
         let paused = |time: u64| now.saturating_sub(time) / DAY;
         let mut reasons = vec![];
@@ -171,7 +166,7 @@ fn usual_minutes(history: &History, id: &str) -> Option<u64> {
     (sessions.len() >= 3).then(|| sessions[sessions.len() / 2])
 }
 
-/// Numbers that look random, always the same ones for the same start.
+/// Random numbers that are the same for the same start.
 struct Dice(u64);
 
 impl Dice {
@@ -206,7 +201,7 @@ pub fn wheel(chances: &[(usize, u32)], winner: usize, stops: usize, seed: u64) -
     let mut dice = Dice(!seed);
     let (mut wheel, mut after) = (vec![winner], winner);
     while wheel.len() < stops {
-        // Backwards from the end. With enough games, the winner is not given away before that.
+        // Backwards from the end. With enough games, the winner does not show up before that.
         let others: Vec<usize> = chances.iter().map(|(at, _)| *at).filter(|at| *at != after).collect();
         let hidden: Vec<usize> = others.iter().copied().filter(|at| *at != winner).collect();
         let from = if chances.len() > 2 && !hidden.is_empty() { &hidden } else { &others };

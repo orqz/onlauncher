@@ -1,5 +1,5 @@
-//! What the page does with the selected game on the left: buttons of its own next to Play, and the way to the top
-//! row, where the logo and Play stand above the second part.
+//! What the page changes about the selected game on the left: its own buttons next to Play, and the movement of the
+//! logo and Play to the top row above the second part.
 use super::{
     Motion, Nodes,
     place::{BESIDE, EDGE, HEAD, Room, TOP, early},
@@ -8,26 +8,26 @@ use crate::{
     art::Art,
     backdrop::INSET,
     input::Click,
-    motion::{Feel, Spring},
-    parts::{Drawn, Fade, Flow, Icon, Inside, Paint, Pose, Press, Word, icon, light_up, pill, second_button},
+    motion::{Feel, Spring, passed},
+    parts::{Drawn, Fade, Flow, Icon, Inside, Paint, Pose, Press, Word, centered, fit, icon, pill, second_button},
     state::{Action, App, Button},
     theme::{self, English, text},
-    views::{GameLogo, PlayButton, home::words::fit},
+    views::{GameLogo, PlayButton, kit::Kit},
 };
 use bevy::{prelude::*, text::LineHeight};
 use onlauncher_core::Shelf;
 
-/// Goes away on the way to the second part.
+/// Fades out on the way to the second part.
 #[derive(Component)]
 #[require(Pose, Fade)]
 pub struct Recedes;
 
-/// Holds Play, and takes it to the top row.
+/// Contains Play, and moves it to the top row.
 #[derive(Component)]
 #[require(Pose, Fade)]
 pub struct PlaySpot;
 
-/// The row of buttons after Play.
+/// The buttons after Play.
 #[derive(Component)]
 pub struct MoreButtons;
 
@@ -42,7 +42,7 @@ const TITLE: f32 = 440.0;
 /// How far the rest moves up while it fades.
 const AWAY: f32 = 300.0;
 
-/// Whether there is no room for the word of the last button next to all screenshots.
+/// Whether there is no room for the label of the last button next to all screenshots.
 fn is_long(app: &App, shelf: &str, room: Room) -> bool {
     let words = app.buttons().into_iter().map(|button| match button {
         Button::Play => "Play",
@@ -52,7 +52,7 @@ fn is_long(app: &App, shelf: &str, room: Room) -> bool {
         Button::Prices => "Prices",
         Button::Options => "Options",
     });
-    // Close enough for every language.
+    // An estimate that is close enough for every language.
     let wide = |words: &str| crate::words::say(words).chars().count() as f32 * 14.0 + 78.0;
     EDGE + words.map(wide).sum::<f32>() + BESIDE > room.shots(0.0).1.x
 }
@@ -69,22 +69,17 @@ pub struct Extra {
 }
 
 pub fn buttons(
-    time: Res<Time>,
     app: Res<App>,
     row: Option<Single<Entity, With<MoreButtons>>>,
-    children: Query<&Children>,
     mut words: Query<&mut Word>,
     mut nodes: Query<&mut Node>,
-    areas: Query<(&ComputedNode, &UiGlobalTransform, &Pose)>,
+    areas: Query<(&ComputedNode, &UiGlobalTransform)>,
     motion: Res<Motion>,
-    mut flows: Query<&mut Flow>,
-    mut presses: Query<&mut Press>,
-    mut paints: Query<&mut Paint>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut extra: Local<Extra>,
 ) {
     let Some(row) = row else { return };
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let game = app.game().filter(|_| app.page_open);
     let shelf = game.map(|game| match app.shelf(game) {
         Shelf::None => "No shelf",
@@ -96,7 +91,7 @@ pub fn buttons(
     let prices = app.buttons().contains(&Button::Prices).then_some("Prices").filter(|_| game.is_some());
     let Extra { shelf: first, trailer: second, prices: third, options: fourth, short } = &mut *extra;
     let long = is_long(&app, shelf.unwrap_or_default(), motion.room);
-    // When that changes the old one goes first.
+    // When that changes, the old button leaves first.
     let same = *short == long || fourth.is_none();
     *short = long;
     let options = app.buttons().contains(&Button::Options).then_some("Options").filter(|_| game.is_some() && same);
@@ -116,10 +111,8 @@ pub fn buttons(
                         width: px(66),
                         height: px(66),
                         margin: px(-12).left(),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
                         flex_shrink: 0.0,
-                        ..default()
+                        ..centered(default())
                     };
                     let inside = (icon(picture, 32.0, theme::WHITE), Inside);
                     let button = (
@@ -129,11 +122,11 @@ pub fn buttons(
                         arrive,
                         ChildOf(*row),
                     );
-                    commands.spawn(button).with_child(inside).id()
+                    kit.commands.spawn(button).with_child(inside).id()
                 } else {
                     let mut button =
-                        commands.spawn((second_button(name, picture), Click(action), arrive, ChildOf(*row)));
-                    // Their round ends show only in focus, so without this the words stand too far apart.
+                        kit.commands.spawn((second_button(name, picture), Click(action), arrive, ChildOf(*row)));
+                    // Their round ends are only visible in focus, so without this the labels would look too far apart.
                     button.entry::<Node>().and_modify(|mut node| node.margin = px(-20).left());
                     button.id()
                 };
@@ -141,33 +134,29 @@ pub fn buttons(
                 new = true;
             }
             (Some((entity, _)), None) => {
-                if let Ok(mut flow) = flows.get_mut(*entity) {
-                    flow.leave(3 - order, Vec2::new(-40.0, 0.0));
-                }
-                // It goes from where it stands, although the words before it change their width.
-                if let (Ok((button, place, pose)), Ok((all, start, _))) = (areas.get(*entity), areas.get(*row))
+                kit.leave(*entity, 3 - order, Vec2::new(-40.0, 0.0));
+                // It moves from its current place, although the labels before it change their width.
+                if let (Ok((button, place)), Ok((all, start))) = (areas.get(*entity), areas.get(*row))
                     && let Ok(mut node) = nodes.get_mut(*entity)
                 {
                     let unit = motion.unit.max(0.01);
                     let ((middle, wide), (center, room)) = (area(button, place, unit), area(all, start, unit));
                     node.position_type = PositionType::Absolute;
                     node.margin = UiRect::ZERO;
-                    node.left = px(middle.x - wide.x / 2.0 - pose.drift.x - (center.x - room.x / 2.0));
+                    let drift = kit.poses.get(*entity).map_or(0.0, |pose| pose.drift.x);
+                    node.left = px(middle.x - wide.x / 2.0 - drift - (center.x - room.x / 2.0));
                 }
                 *slot = None;
             }
             (Some((entity, light)), Some(name)) => {
                 let focused = app.button() == Some(button);
                 light.follow(focused as u8 as f32, Feel::QUICK, dt);
-                light_up(*entity, light.at.clamp(0.0, 1.0), &mut paints, &children);
-                if focused
-                    && app.page.tap
-                    && let Ok(mut press) = presses.get_mut(*entity)
-                {
-                    press.tap();
+                kit.light_up(*entity, light.at.clamp(0.0, 1.0));
+                if focused && app.page.tap {
+                    kit.tap(*entity);
                 }
-                for part in children.iter_descendants(*entity) {
-                    // Room for the longest word, so that the next button stays where it is.
+                for part in kit.children.iter_descendants(*entity) {
+                    // Room for the longest label, so that the next button does not move.
                     if button == Button::Shelf
                         && words.contains(part)
                         && let Ok(mut node) = nodes.get_mut(part)
@@ -185,13 +174,13 @@ pub fn buttons(
             (None, None) => {}
         }
     }
-    // The others can come later, when more is known about the game, but stand before it.
+    // The others can appear later, when more is known about the game, but belong before it.
     if new && let Some((options, _)) = extra.options {
-        commands.entity(*row).insert_child(usize::MAX, options);
+        kit.commands.entity(*row).insert_child(usize::MAX, options);
     }
 }
 
-/// Play is see-through while something is missing, and installs what is not there yet.
+/// Play is transparent while something is missing, and installs a game that is not installed.
 pub fn ready(
     time: Res<Time>,
     app: Res<App>,
@@ -206,7 +195,7 @@ pub fn ready(
     let Some(play) = play else { return };
     let (button, children, state) = *play;
     let wanted = app.game().is_some_and(|game| app.page_open && app.missing(game));
-    *missing = theme::approach(*missing, wanted as u8 as f32, 10.0, time.delta_secs().min(0.05));
+    *missing = theme::approach(*missing, wanted as u8 as f32, 10.0, passed(&time));
     let fill = theme::WHITE.with_alpha(1.0 - 0.88 * *missing);
     let word = theme::DARK.mix(&theme::WHITE.with_alpha(0.62), *missing).mix(&theme::WHITE, state.filled);
     let now = app.page_open && app.installs();
@@ -229,7 +218,7 @@ pub fn ready(
     }
 }
 
-/// Large letters would look rough when they are made small, so the top row has a title of its own size.
+/// Large letters look rough when they are scaled down, so the top row has a title of its own size.
 pub fn title(
     app: Res<App>,
     art: Res<Art>,
@@ -266,7 +255,7 @@ pub fn title(
     *shown = Some((title.clone(), top));
 }
 
-/// Middle and size of a node in layout units.
+/// Centre and size of a node in layout units.
 fn area(node: &ComputedNode, place: &UiGlobalTransform, unit: f32) -> (Vec2, Vec2) {
     (place.translation / unit, node.size / unit)
 }
@@ -285,7 +274,7 @@ pub fn travel(
     mut away: Query<(&mut Pose, &mut Fade, &mut Visibility), With<Recedes>>,
     mut last: Local<f32>,
 ) {
-    // Ahead of the large screenshot, which would cover Play otherwise.
+    // Before the large screenshot, which would cover Play otherwise.
     let down = early(motion.down());
     let unit = motion.unit.max(0.01);
     let left = INSET + EDGE;
@@ -304,7 +293,7 @@ pub fn travel(
             continue;
         }
         let (center, room) = area(block, place, unit);
-        // It stands in the lower left corner of its block, moved out by the space around its letters.
+        // It is in the lower left corner of its block, moved left by the space around its letters.
         let from = Vec2::new(center.x - room.x / 2.0 - 4.0 + size.x / 2.0, center.y + room.y / 2.0 - size.y / 2.0);
         let small = (LOGO / size).min_element();
         head = size.x * small;
@@ -319,7 +308,7 @@ pub fn travel(
 
     if let Some(spot) = spot {
         let (node, mut pose, parent, mut fade, mut visibility) = spot.into_inner();
-        // The list of achievements has its filters there.
+        // The filters are in the same place when the list of achievements is open.
         fade.set_if_neq(Fade(motion.play()));
         visibility.set_if_neq(if motion.play() == 0.0 { Visibility::Hidden } else { Visibility::Inherited });
         if let Ok((row, place)) = areas.get(parent.parent()) {
@@ -336,7 +325,7 @@ pub fn travel(
 
     motion.head = EDGE + head + GAP;
 
-    // New words can come in while the rest is away, so this also runs at rest.
+    // A new text can appear while the rest is hidden, so this also runs at rest.
     if down == 0.0 && *last == 0.0 {
         return;
     }
@@ -348,7 +337,7 @@ pub fn travel(
             pose.at = at;
         }
         fade.set_if_neq(seen);
-        // What can't be seen can't be clicked either.
+        // Invisible parts can't be clicked.
         visibility.set_if_neq(if seen.0 == 0.0 { Visibility::Hidden } else { Visibility::Inherited });
     }
 }
@@ -360,7 +349,7 @@ mod tests {
     #[test]
     fn install_is_still_known_in_english() {
         let state = crate::state::yours_tests::page(onlauncher_core::achievements::Achievements::None, 0);
-        let mut app = crate::views::parts::tests::stage(state, crate::views::Screen::Page);
+        let mut app = crate::views::testing::stage(state, crate::views::Screen::Page);
         app.add_systems(Update, ready);
         app.world_mut().spawn(PlayButton::default()).with_child(text("Play", 26.0, 700, theme::DARK));
         for (installed, word) in [(0, "Install"), (1, "Play")] {

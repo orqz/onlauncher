@@ -1,13 +1,13 @@
-//! What a price in dollars is about in the user's own money, at the daily rate of the European
-//! Central Bank (<https://www.ecb.europa.eu/stats/eurofxref/>).
+//! Converts dollars to the user's currency, at the daily rate of the European Central Bank
+//! (<https://www.ecb.europa.eu/stats/eurofxref/>).
 //!
-//! Only to give an idea, and always with "about" in front: a card pays another rate, and the store
-//! may ask another price here. Such an amount is never the lowest ever and never a reason to buy.
+//! Only for a rough idea, and always shown with "about": a card pays another rate, and the store may ask another price
+//! here. Such an amount is never called the lowest ever, and never a reason to buy.
 use super::*;
 
 const SOURCE: &str = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
 const TWICE_A_DAY: Duration = Duration::from_secs(12 * 60 * 60);
-/// Older than this, a rate says too little.
+/// Older rates are not used, in days.
 const TOO_OLD: i64 = 14;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -28,7 +28,7 @@ impl Rates {
         Money::from_units(money.cents as f64 / 100.0 / rate(&money.currency)? * rate(currency)?, currency)
     }
 
-    /// What has to be said near amounts that were converted.
+    /// Has to be shown near converted amounts.
     pub fn note(&self) -> String {
         let date = read_date(&self.day).map(date_words).unwrap_or_default();
         format!("\"About\" is worked out with the European Central Bank's rate of {date}.")
@@ -59,8 +59,8 @@ pub(super) fn fill(deals: &mut [Deal], currency: &str, rates: &Rates) {
     }
 }
 
-/// Real prices first, cheapest on top. Converted ones have an order of their own below, however low
-/// they look, and those that cannot be converted come last.
+/// Local prices first, cheapest on top. Converted ones come after them in an order of their own, and those that can't
+/// be converted come last.
 pub(super) fn sort(deals: &mut [Deal], currency: &str) {
     deals.sort_by_key(|deal| match &deal.about {
         _ if deal.currency == currency => (0, deal.now().cents),

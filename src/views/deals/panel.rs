@@ -1,26 +1,27 @@
-//! The filters, in a panel next to what fits them.
+//! The filters, in a panel next to the results.
 use super::{LEFT, Screen};
 use crate::{
     backdrop::INSET,
     input::Click,
-    motion::{Feel, Spring, Still},
-    parts::{self, Covered, Flow, Paint, Pose, Press, at, filling, label, plate},
+    motion::{Feel, Spring},
+    parts::{self, Covered, Flow, Press, at, centered, filling, label, plate},
     state::{
         Action, App,
         market::{self, Line, Look, Part},
     },
     theme,
+    views::kit::{Kit, resize},
 };
 use bevy::prelude::*;
 
 pub const TOP: f32 = INSET + 140.0;
 pub const WIDTH: f32 = 640.0;
 const RIM: f32 = 14.0;
-/// Highest a line gets.
+/// The largest height of a line.
 const ROW: f32 = 82.0;
 const FOOT: f32 = 96.0;
 const PAD: f32 = 44.0;
-/// Left end and length of a slider, and its thickness.
+/// Left end, length and thickness of a slider.
 const TRACK: (f32, f32, f32) = (266.0, 230.0, 14.0);
 const KNOB: f32 = 36.0;
 const SWITCH: Vec2 = Vec2::new(84.0, 48.0);
@@ -58,7 +59,7 @@ pub struct Memory {
     here: Spring,
 }
 
-/// How high every line is, so that all of them fit above the edge of the screen.
+/// The height of a line, so that all of them fit on the screen.
 fn high(rows: usize) -> f32 {
     let room = 1080.0 - TOP - 2.0 * RIM - FOOT - INSET - 24.0;
     ROW.min(room / (rows - BUTTONS) as f32)
@@ -76,7 +77,7 @@ fn area(index: usize, line: Line, rows: usize) -> Rect {
     Rect::new(RIM, top, WIDTH - RIM, top + row)
 }
 
-/// How full a slider or switch is.
+/// The position of a slider or switch.
 fn full(look: &Look) -> f32 {
     match look {
         Look::Slider(full) => *full,
@@ -90,24 +91,19 @@ fn ink(dark: bool) -> Color {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     app: Res<App>,
     screens: Query<(Entity, &Screen)>,
-    mut flows: Query<&mut Flow>,
     mut nodes: Query<&mut Node>,
-    mut poses: Query<&mut Pose>,
-    mut paints: Query<&mut Paint>,
     mut texts: Query<&mut Text>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let away = Vec2::new(0.0, -60.0);
     let Some(selected) = app.market.panel else {
-        if let Some(mut flow) = memory.parts.take().and_then(|parts| flows.get_mut(parts.root).ok()) {
-            flow.leave(0, away);
+        if let Some(parts) = memory.parts.take() {
+            kit.leave(parts.root, 0, away);
         }
         return;
     };
@@ -116,41 +112,34 @@ pub fn update(
     let selected = selected.min(lines.len() - 1);
     let target = area(selected, lines[selected], lines.len());
     let wanted = [target.min.y, target.min.x, target.width(), target.height()];
-    // An answer from the stores can bring another line, so the panel changes where it stands.
+    // A new result can add a line, which changes the position of the panel.
     let old = memory.parts.take_if(|parts| !parts.rows.iter().map(|row| row.line).eq(lines.iter().copied()));
     let changes = old.is_some();
-    if let Some(mut flow) = old.and_then(|parts| flows.get_mut(parts.root).ok()) {
-        flow.leave(0, Vec2::ZERO);
+    if let Some(parts) = old {
+        kit.leave(parts.root, 0, Vec2::ZERO);
     }
     let away = if changes { Vec2::ZERO } else { away };
     let Some(parts) = &mut memory.parts else {
         memory.plate = wanted.map(Spring::rest);
         memory.here = Spring::rest(1.0);
-        memory.parts = Some(spawn(&mut commands, screen, &lines, &app, away));
+        memory.parts = Some(spawn(&mut kit.commands, screen, &lines, &app, away));
         return;
     };
     for (spring, wanted) in memory.plate.iter_mut().zip(wanted) {
-        spring.follow(wanted, still.feel(Feel::QUICK), dt);
+        spring.follow(wanted, kit.still.feel(Feel::QUICK), dt);
     }
     memory.here.follow((app.market.part == Part::Panel && !app.menu) as u8 as f32, Feel::QUICK, dt);
     let light = memory.here.at.clamp(0.0, 1.0);
     let [top, left, width, height] = [0, 1, 2, 3].map(|at| memory.plate[at].at);
-    if let Ok(mut node) = nodes.get_mut(parts.plate)
-        && (node.width != px(width) || node.height != px(height))
-    {
-        (node.width, node.height) = (px(width), px(height));
-    }
-    if let Ok(mut pose) = poses.get_mut(parts.plate) {
-        let wanted = Pose { at: Vec2::new(left, top), scale: Vec2::splat(light), ..*pose };
-        pose.set_if_neq(wanted);
-    }
+    resize(&mut nodes, parts.plate, Vec2::new(width, height));
+    kit.put(parts.plate, Vec2::new(left, top), Vec2::splat(light));
 
     let currency = app.currency();
     for row in &mut parts.rows {
         let words = crate::words::say(&app.market.say(row.line, currency).1);
         let look = app.market.look(row.line);
         let slider = matches!(look, Look::Slider(_));
-        row.at.follow(full(&look), still.feel(Feel::QUICK), dt);
+        row.at.follow(full(&look), kit.still.feel(Feel::QUICK), dt);
         let full = row.at.at.clamp(0.0, 1.0);
         for copy in &row.copies {
             if let Some(mut text) = copy.value.and_then(|value| texts.get_mut(value).ok())
@@ -166,23 +155,19 @@ pub fn update(
                     {
                         node.width = px(TRACK.1 * full);
                     }
-                } else if let Ok(mut paint) = paints.get_mut(fill) {
-                    paint.set_if_neq(Paint(ends.with_alpha(0.22 + 0.78 * full)));
+                } else {
+                    kit.paint(fill, ends.with_alpha(0.22 + 0.78 * full));
                 }
             }
             let Some(knob) = copy.knob else { continue };
             let run = if slider { TRACK.1 - KNOB } else { SWITCH.x - SWITCH.y };
-            if let Ok(mut pose) = poses.get_mut(knob) {
-                pose.set_if_neq(Pose::at(run * full, 0.0));
-            }
-            if !slider && let Ok(mut paint) = paints.get_mut(knob) {
-                paint.set_if_neq(Paint(ends.mix(&ink(!copy.dark), full)));
+            kit.put(knob, Vec2::new(run * full, 0.0), Vec2::ONE);
+            if !slider {
+                kit.paint(knob, ends.mix(&ink(!copy.dark), full));
             }
         }
     }
-    let count = app.sale().len();
-    let words =
-        if app.market_waits() { String::new() } else { format!("{count} game{}", if count == 1 { "" } else { "s" }) };
+    let words = if app.market_waits() { String::new() } else { app.market_count() };
     if let Ok(mut text) = texts.get_mut(parts.count) {
         text.set_if_neq(Text(crate::words::say(&words)));
     }
@@ -227,12 +212,8 @@ fn copy(commands: &mut Commands, parent: Entity, index: usize, line: Line, rows:
     let (name, value) = app.market.say(line, app.currency());
     let side = PAD - RIM;
     if matches!(line, Line::Surprise | Line::Clear) {
-        let node = Node {
-            border_radius: BorderRadius::MAX,
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..at(place.min.x, place.min.y, place.width(), CLEAR.y)
-        };
+        let node =
+            Node { border_radius: BorderRadius::MAX, ..centered(at(place.min.x, place.min.y, place.width(), CLEAR.y)) };
         let edge = Outline { width: px(2), offset: px(-2), color: Color::NONE };
         commands.entity(one).insert((node, edge, parts::Line(if dark { Color::NONE } else { theme::OUTLINE })));
         commands.entity(one).with_child(label(name, 23.0, 600, ink));
@@ -268,7 +249,7 @@ fn copy(commands: &mut Commands, parent: Entity, index: usize, line: Line, rows:
     copy.fill = Some(commands.spawn((parts::pill(node(left, 0.0, thick), ink), Pickable::IGNORE, ChildOf(one))).id());
     copy.knob = Some(commands.spawn((parts::pill(node(left, KNOB, KNOB), ink), Pickable::IGNORE, ChildOf(one))).id());
     if !dark {
-        // A click left or right of the middle takes one step that way.
+        // A click left or right of the centre moves one step that way.
         let half = long / 2.0 + 20.0;
         for (at, way) in [(0.0, -1), (1.0, 1)] {
             let hit = node(left - 20.0 + at * half, half, place.height());

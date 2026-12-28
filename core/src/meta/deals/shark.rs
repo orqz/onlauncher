@@ -19,7 +19,7 @@ pub(super) fn compared(title: &str, appid: Option<u32>) -> Result<Option<Value>,
     Ok(Some(offers))
 }
 
-/// CheapShark's own number for a Steam game. Stores rename games, so this is surer than the title.
+/// CheapShark's own number for a Steam game. Stores rename games, so this is more reliable than the title.
 fn shark_id_of(appid: u32) -> Result<Option<u64>, String> {
     let url = format!("{CHEAPSHARK}/api/1.0/games?steamAppID={appid}");
     let games = cached_json(&format!("deals-app-{appid}.json"), WEEK, &url, Value::is_array)?;

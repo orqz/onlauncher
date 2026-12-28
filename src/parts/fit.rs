@@ -1,7 +1,9 @@
-//! Fits titles of any length into the room there is.
-use crate::words;
+//! Fits titles of any length into the available space.
+use super::Paint;
+use crate::{theme, words};
+use bevy::{prelude::*, text::LineHeight};
 
-/// Rough width of a character for a font size of 1. Fonts differ, so it leans wide.
+/// Approximate width of a character for a font size of 1, rather too wide, as fonts differ.
 fn width(c: char) -> f32 {
     match c {
         'i' | 'j' | 'l' | 'I' | '.' | ',' | ':' | '\'' | '!' | '|' => 0.32,
@@ -35,19 +37,24 @@ fn lines(text: &str, room: f32) -> Option<usize> {
     Some(lines)
 }
 
-/// The width and the number of lines of a text that may be `room` wide. It has to be in the language of the user already.
+/// The width and the number of lines of a text within `room`. The text has to be in the user's language already.
 pub fn wrapped(said: &str, size: f32, room: f32) -> Option<(f32, usize)> {
     Some(((measure(said) * size).min(room), lines(said, room / size)?))
 }
 
-/// Picks the largest size at which the title fits, and shortens it when none does.
-/// Every size comes with the number of lines it may take.
-/// It is measured in the language of the user.
+/// Picks the largest size at which the title fits, and shortens it when none does. Every size comes with its maximum
+/// number of lines. Measured in the user's language.
 pub fn fit(title: &str, room: f32, sizes: &[(f32, usize)]) -> (String, f32) {
     let said = words::say(title);
     let (text, size) = fitted(&said, room, sizes);
-    // What was made shorter must not be looked up again.
+    // A shortened text must not be translated again.
     (if text == said { title.to_owned() } else { words::name(&text) }, size)
+}
+
+/// The title of a game in place of its logo.
+pub fn heading(title: &str, room: f32, sizes: &[(f32, usize)], height: f32) -> impl Bundle + use<> {
+    let (words, size) = fit(title, room, sizes);
+    (theme::text(words, size, 800, Color::NONE), LineHeight::RelativeToFont(height), Paint(theme::WHITE))
 }
 
 fn fitted(title: &str, room: f32, sizes: &[(f32, usize)]) -> (String, f32) {
@@ -59,7 +66,7 @@ fn fitted(title: &str, room: f32, sizes: &[(f32, usize)]) -> (String, f32) {
     let mut short: Vec<char> = title.chars().take(200).collect();
     while short.pop().is_some() {
         let text = short.iter().collect::<String>().trim_end().to_owned() + "…";
-        // A word wider than the line may break anywhere, so judge it by total width.
+        // A word wider than the line may break anywhere, so its total width counts.
         let broken =
             lines(&text, room / smallest.0).is_none() && measure(&text) < room / smallest.0 * smallest.1 as f32 * 0.85;
         if broken || fits(&text, smallest) {

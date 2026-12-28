@@ -1,4 +1,4 @@
-//! Puts places, sizes and see-through-ness together, so that several movements can act on one node.
+//! Combines positions, sizes and transparency, so that several animations can act on one node.
 use super::Exit;
 use bevy::{platform::collections::HashSet, prelude::*, ui::UiSystems};
 
@@ -6,15 +6,15 @@ pub fn plugin(app: &mut bevy::app::App) {
     app.init_resource::<Contrast>().add_systems(PostUpdate, (pose, paint).before(UiSystems::Prepare));
 }
 
-/// Where a node is drawn, compared to where the layout puts it. This is the only thing that writes `UiTransform`,
-/// so moving something never costs a new layout.
+/// The offset of a node from its place in the layout. Nothing else writes `UiTransform`, so moving something never
+/// costs a new layout.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 #[require(UiTransform)]
 pub struct Pose {
     /// Set by the screen that owns the node.
     pub at: Vec2,
     pub scale: Vec2,
-    /// Turned by so many radians.
+    /// Rotation in radians.
     pub tilt: f32,
     /// Set by `Flow` while something arrives or leaves.
     pub drift: Vec2,
@@ -57,23 +57,23 @@ impl Default for Fade {
     }
 }
 
-/// The colour of a text, picture or shape before it is faded.
+/// The colour of a text, picture or shape before its fade is applied.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct Paint(pub Color);
 
-/// The colour of an outline, or of a border when there is no outline, before it is faded.
+/// The same for an outline, or for a border when there is no outline.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct Line(pub Color);
 
-/// How dark the `BoxShadow` below a node is before it is faded.
+/// The opacity of the `BoxShadow` before its fade is applied.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct Shade(pub f32);
 
-/// Whether grey words and thin lines stand out more.
+/// Whether grey text and thin lines stand out more.
 #[derive(Resource, Clone, Copy, Default, PartialEq)]
 pub struct Contrast(pub bool);
 
-/// Greys go most of the way to the end they are closer to. Colours that say something keep their hue.
+/// Greys move most of the way to black or white, whichever is closer. Colours with a meaning keep their hue.
 fn stronger(color: Color) -> Color {
     let Srgba { red, green, blue, alpha } = color.to_srgba();
     let alpha = if alpha > 0.0 { alpha.powf(0.45) } else { 0.0 };
@@ -144,7 +144,7 @@ fn paint(
             shadow.0.iter_mut().for_each(|style| style.color = Color::BLACK.with_alpha(dark * seen));
         }
         let Some(color) = line.map(|line| clear(line.0)) else { continue };
-        // Every node has a border colour, so the outline has to be asked first.
+        // Every node has a border colour, so the outline has to be checked first.
         if let Some(mut outline) = outline {
             if outline.color != shown(color) {
                 outline.color = shown(color);

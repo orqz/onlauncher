@@ -1,19 +1,19 @@
-//! A trailer as large as the window. Like a screenshot in `viewer.rs`, it grows out of the first one on the page and
+//! A trailer that fills the window. Like a screenshot in `viewer.rs`, it grows out of the first one on the page and
 //! goes back there.
 use super::{
     Motion, Nodes,
     place::mix,
-    shots::{EMPTY, RADIUS, SHAPE, live, pixels},
+    shots::{RADIUS, SHAPE, live, pixels},
     size,
     viewer::{ARROW, WINDOW, whole},
 };
 use crate::{
     backdrop::INSET,
     input::Click,
-    motion::{Feel, Spring, Still},
+    motion::{Feel, Spring, Still, passed},
     parts::{
-        Fade, Fit, Flow, Icon, Paint, Picture, Pose, Press, at, crop, dark_pill, filling, icon, label, main_button,
-        picture, pill,
+        Fade, Fit, Flow, Icon, Paint, Picture, Pose, at, centered, close_button, crop, dark_pill, filling, icon, label,
+        main_button, picture, pill,
     },
     state::{Action, App, Stage},
     theme::{self, approach},
@@ -23,9 +23,9 @@ use bevy::{prelude::*, ui::LayoutConfig, window::CursorMoved};
 
 /// Seconds after a press or a move of the mouse until the controls fade out.
 const AWAKE: f32 = 2.5;
-/// Waiting shorter than this is not worth showing.
+/// A shorter wait is not shown.
 const PATIENCE: f32 = 0.4;
-/// How much of the picture is left behind the words when it can't be played.
+/// Brightness of the picture behind the text when it can't be played.
 const DIM: f32 = 0.22;
 const LINE: f32 = 5.0;
 /// Distance of the line from the edges of the picture.
@@ -40,7 +40,7 @@ struct Parts {
     poster: Entity,
     screen: Entity,
     controls: Entity,
-    /// How much was seen, and the part of it that is filled.
+    /// The progress line, and its filled part.
     line: Entity,
     done: Entity,
     paused: Entity,
@@ -53,13 +53,13 @@ pub struct Memory {
     parts: Option<Parts>,
     /// 0 is the place on the page, 1 the whole window.
     open: Spring,
-    /// How visible the trailer, the controls, the sign for a pause and the dots are.
+    /// Opacity of the trailer, the controls, the pause sign and the dots.
     seen: f32,
     controls: f32,
     paused: f32,
     dots: f32,
     poster: f32,
-    /// Seconds since something was pressed or moved, and since it began to wait.
+    /// Seconds since the last press or movement, and since it began to wait.
     calm: f32,
     waited: f32,
     presses: u32,
@@ -85,7 +85,7 @@ pub fn update(
 ) {
     let memory = &mut *memory;
     let moved = pointer.read().count() > 0;
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let trailer = app.trailer.as_ref().filter(|_| motion.open);
     if let Some(trailer) = trailer
         && memory.parts.is_none()
@@ -117,7 +117,7 @@ pub fn update(
         sorry(&mut commands, parts.center);
     }
 
-    // On the way back it turns into the screenshot that is on the page.
+    // On the way back it turns into the screenshot on the page.
     let ready = player.picture.is_some() && !failed;
     memory.seen = match trailer {
         Some(_) => approach(memory.seen, ready as u8 as f32, 9.0, dt),
@@ -181,7 +181,7 @@ pub fn update(
             fade.set_if_neq(Fade(seen));
         }
     }
-    // The line is stretched, as a change of its size would lay out the screen again in every frame.
+    // The line is scaled, as a new size would need a new layout of the screen in every frame.
     let full = whole(window, shape);
     let wide = full.width() - 2.0 * SIDE;
     if let Ok((mut node, _, mut fade)) = places.get_mut(parts.line) {
@@ -215,7 +215,7 @@ fn spawn(commands: &mut Commands, viewer: Entity, motion: &Motion, first: Option
         let pose = Pose::at(place.min.x + INSET, place.min.y + INSET);
         (pose, LayoutConfig { use_rounding: false }, Pickable::IGNORE, ChildOf(root))
     };
-    let card = commands.spawn((node(), BackgroundColor(Color::NONE), Paint(EMPTY), Fade(1.0), rest())).id();
+    let card = commands.spawn((node(), BackgroundColor(Color::NONE), Paint(theme::CARD), Fade(1.0), rest())).id();
     let (pose, layout, _, parent) = rest();
     let poster = picture(first, (super::place::SMALL.x * motion.unit).ceil() as u32, Fit::Cover(SHAPE), node());
     let poster = commands.spawn((poster, pose, layout, Fade(1.0), parent)).id();
@@ -227,25 +227,13 @@ fn spawn(commands: &mut Commands, viewer: Entity, motion: &Motion, first: Option
     let line =
         commands.spawn((pill(line, theme::DARK.with_alpha(0.6)), Fade(0.0), Pickable::IGNORE, ChildOf(controls))).id();
     let done = commands.spawn((pill(filling(), theme::WHITE), Fade(1.0), Pickable::IGNORE, ChildOf(line))).id();
-    let round = |large: f32| Node {
-        width: px(large),
-        height: px(large),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..default()
-    };
-    let corner =
-        Node { position_type: PositionType::Absolute, right: px(INSET + 28.0), top: px(INSET + 28.0), ..round(ARROW) };
-    commands.spawn((dark_pill(corner), Press::default(), Click(Action::Back), ChildOf(controls))).with_child(icon(
-        Icon::Close,
-        34.0,
-        theme::WHITE,
-    ));
+    let round = Node { width: px(112), height: px(112), ..centered(default()) };
+    commands.spawn((close_button(INSET + 28.0, INSET + 28.0, ARROW), ChildOf(controls)));
 
-    let middle = Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..filling() };
+    let middle = centered(filling());
     let center = commands.spawn((middle.clone(), Pickable::IGNORE, ChildOf(root))).id();
     let paused = commands
-        .spawn((dark_pill(round(112.0)), Fade(0.0), Pickable::IGNORE, ChildOf(center)))
+        .spawn((dark_pill(round), Fade(0.0), Pickable::IGNORE, ChildOf(center)))
         .with_child(icon(Icon::Pause, 50.0, theme::WHITE))
         .id();
     let row = commands.spawn((Node { column_gap: px(DOT), ..middle }, Pickable::IGNORE, ChildOf(root))).id();
@@ -256,7 +244,7 @@ fn spawn(commands: &mut Commands, viewer: Entity, motion: &Motion, first: Option
     Parts { root, shade, card, poster, screen, controls, line, done, paused, dots, center }
 }
 
-/// Says that it does not work, and offers the way that always does.
+/// The message when it can't be played, with a button to watch it elsewhere.
 fn sorry(commands: &mut Commands, center: Entity) {
     let column = Node {
         position_type: PositionType::Absolute,

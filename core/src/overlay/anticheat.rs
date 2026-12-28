@@ -1,7 +1,7 @@
-//! Spots games with anti-cheat, so the overlay never loads into one.
+//! Detects games with anti-cheat, so the overlay never loads into one.
 //!
-//! No single source knows them all, so three have to agree that there is none:
-//! the names in the game's folder, Steam's own data, and a list kept by players.
+//! No single source knows them all, so three have to agree that there is none: the names in the game's folder, Steam's
+//! own data, and a list kept by players.
 use crate::library::mentions_anticheat;
 use crate::meta;
 use crate::model::*;
@@ -13,7 +13,7 @@ use std::path::Path;
 pub enum Verdict {
     Clear,
     Protected(String),
-    /// Not everything could be looked at, which counts as protected.
+    /// Not everything could be checked, which counts as protected.
     Unknown,
 }
 
@@ -48,18 +48,18 @@ const TRACES: &[(&str, &str)] = &[
     ("anti_cheat", "anti-cheat"),
 ];
 
-/// Far more files than anti-cheats hide behind, but few enough to look through in a moment.
+/// Anti-cheats are found long before this many files, and it still takes only a moment.
 const LIMIT: usize = 100_000;
 
 pub fn check(game: &Game) -> Verdict {
     match game.source {
         Source::Roblox => return Verdict::Protected("Hyperion".into()),
-        // Its games keep theirs out of sight.
+        // Its games do not show theirs in the folder.
         Source::BattleNet => return Verdict::Unknown,
         _ => {}
     }
     let folder = match &game.launch {
-        // Emulated games never had one that still runs.
+        // Emulated games have no anti-cheat that still runs.
         LaunchTarget::Rom { .. } => return Verdict::Clear,
         LaunchTarget::Exe { path, .. } => game.install_dir.as_deref().or(path.parent()),
         LaunchTarget::Uri(_) => game.install_dir.as_deref(),

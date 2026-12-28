@@ -1,6 +1,5 @@
-//! Programs the user added by hand.
-use super::Added;
 use super::roms::{self, Kind};
+use super::{Added, own_look};
 use crate::emulators::host::{Host, Os, extension, is_binary, name_of};
 use crate::emulators::programs;
 use crate::model::*;
@@ -17,11 +16,21 @@ pub(super) fn game(path: &Path, host: &Host) -> Option<Game> {
         (shortcut.name, LaunchTarget::Exe { path: shortcut.program, args: shortcut.args }, shortcut.dir)
     } else if path.is_file() || host.is_program(path) {
         let launch = LaunchTarget::Exe { path: path.to_owned(), args: Vec::new() };
-        (title(path), launch, path.parent().map(Path::to_owned))
+        (own_look::name(path).unwrap_or_else(|| title(path)), launch, path.parent().map(Path::to_owned))
     } else {
         return None;
     };
-    Some(Game { install_dir, ..Game::new(format!("local:{}", path.to_string_lossy()), title, Source::Local, launch) })
+    let OwnArt { cover, hero, logo } = own_look::beside(path);
+    let game = Game::new(format!("local:{}", path.to_string_lossy()), title, Source::Local, launch);
+    Some(Game { install_dir, cover, hero, logo, ..game })
+}
+
+/// A folder of unrelated files, such as the downloads.
+pub(super) fn is_shared(dir: &Path) -> bool {
+    let home = Host::current().home;
+    let known = ["applications", "bin", "desktop", "downloads", "games", "programs"];
+    let name = dir.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    dir == home || dir.parent().is_none() || known.contains(&&*name)
 }
 
 /// Adds whatever the user picked: a folder of ROMs, a ROM, an emulator or a shortcut. Programs
@@ -36,7 +45,7 @@ pub(super) fn add_path_on(host: &Host, path: &Path, config: &mut Config) -> Resu
     if !path.exists() {
         return Err(format!("{name} is no longer there."));
     }
-    // The settings file holds plain text, so one such path would stop it from being saved.
+    // Such a path can't be saved in the settings.
     if path.to_str().is_none() {
         return Err(format!("{name} has unreadable characters in its path, so rename it first."));
     }
@@ -99,14 +108,13 @@ pub(super) fn add_path_on(host: &Host, path: &Path, config: &mut Config) -> Resu
     Ok(Added::Game)
 }
 
-/// Adds a program the user says is a game.
 pub fn add_game(path: &Path, config: &mut Config) {
     if !config.local_games.iter().any(|known| same(known, path)) {
         config.local_games.push(path.to_owned());
     }
 }
 
-/// Takes back what the user added. The files themselves stay. False when it was not added by itself.
+/// Removes what the user added. The files stay. False when it was not added by itself.
 pub fn forget(path: &Path, config: &mut Config) -> bool {
     let count = |config: &Config| config.rom_dirs.len() + config.local_games.len() + config.emulators.len();
     let before = count(config);
@@ -153,10 +161,28 @@ fn title(path: &Path) -> String {
 }
 
 /// "HollowCake-Win64-Shipping" becomes "Hollow Cake".
-fn clean(name: &str) -> String {
+pub(super) fn clean(name: &str) -> String {
     const NOISE: &[&str] = &[
-        "x64", "x86", "win64", "win32", "win", "windows", "linux", "amd64", "aarch64", "arm64", "64bit", "32bit", "64",
-        "shipping", "release", "appimage", "setup", "portable",
+        "x64",
+        "x86",
+        "win64",
+        "win32",
+        "win",
+        "windows",
+        "linux",
+        "amd64",
+        "aarch64",
+        "arm64",
+        "64bit",
+        "32bit",
+        "64",
+        "shipping",
+        "release",
+        "appimage",
+        "setup",
+        "portable",
+        "launcher",
+        "installer",
     ];
     let name = name.replace("x86_64", "x64");
     let mut words: Vec<String> = name.split([' ', '_', '-']).filter(|w| !w.is_empty()).map(str::to_owned).collect();
@@ -171,10 +197,20 @@ fn clean(name: &str) -> String {
         }
         words.pop();
     }
-    if let [single] = words.as_slice() {
-        return split_words(single);
-    }
-    words.join(" ")
+    let name = match words.as_slice() {
+        [single] => split_words(single),
+        _ => words.join(" "),
+    };
+    if name.chars().any(char::is_uppercase) { name } else { capitals(&name) }
+}
+
+/// "night bus" becomes "Night Bus".
+fn capitals(name: &str) -> String {
+    let large = |word: &str| {
+        let mut letters = word.chars();
+        letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect::<String>()
+    };
+    name.split(' ').map(large).collect::<Vec<_>>().join(" ")
 }
 
 /// Puts spaces into names written as one word: "HollowCake2" becomes "Hollow Cake 2".
@@ -205,13 +241,11 @@ pub(super) fn desktop_value(text: &str, key: &str) -> Option<String> {
         .map(|(_, value)| value.trim().to_owned())
 }
 
-/// The parts of a Linux `.desktop` file that matter for starting it.
 #[derive(Debug, PartialEq)]
 pub(super) struct Shortcut {
     pub name: String,
     pub program: PathBuf,
     pub args: Vec<String>,
-    /// The folder to start in.
     pub dir: Option<PathBuf>,
 }
 
@@ -293,6 +327,8 @@ mod tests {
             ("/g/CakeQuest2.exe", "Cake Quest 2"),
             ("/g/Linux Tycoon", "Linux Tycoon"),
             ("/g/FTL", "FTL"),
+            ("/g/night-bus-launcher.sh", "Night Bus"),
+            ("/g/osu_x64.exe", "Osu"),
         ] {
             assert_eq!(title(Path::new(path)), wanted);
         }

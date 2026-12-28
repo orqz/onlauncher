@@ -1,7 +1,7 @@
-// The rounded window with the game's art, and the glass cards that float on it.
+// The rounded window with the game's art, and the glass cards on it.
 //
-// Both use this one shader with the same values, so the glass always shows the part of the art that is behind it,
-// also while new art spreads out.
+// Both use this one shader with the same values, so the glass always shows the part of the art that is behind it, even
+// while new art spreads out.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
 struct Scene {
@@ -20,6 +20,7 @@ struct Scene {
     ring: vec4<f32>,     // middle of a wave through the art, how far it got, how strong it is
     portal: vec4<f32>,   // middle and half the size of a game that opens
     glimpse: vec4<f32>,  // its corners, how much of the cover is seen, how much of all of it, whether this draws it
+    door: vec4<f32>,     // where the window opens from compared to the middle, and the size of it there
 }
 
 @group(1) @binding(0) var<uniform> scene: Scene;
@@ -33,11 +34,13 @@ struct Scene {
 // Layout units.
 const INSET: f32 = 18.0;
 const RADIUS: f32 = 44.0;
-const CIRCLE: f32 = 84.0;
+
+// Colours of the button that opens.
+const LIGHT: vec3<f32> = vec3<f32>(1.0, 0.922, 0.823);
 
 const GROUND: vec3<f32> = vec3<f32>(0.00303, 0.00303, 0.00368);
 const INK: vec3<f32> = vec3<f32>(0.00368, 0.00368, 0.00478);
-// These two are mixed the way a design tool does it, so they are not linear.
+// These two are mixed like in design tools, so they are not linear.
 const SHADE: vec3<f32> = vec3<f32>(0.0275, 0.0275, 0.0392);
 const GLASS: vec3<f32> = vec3<f32>(0.0627, 0.0627, 0.0784);
 
@@ -56,7 +59,7 @@ struct Place {
 fn place(uv: vec2<f32>, window: vec2<f32>, art: vec2<f32>, zoom: f32, shift: vec2<f32>) -> Place {
     let scale = max(window.x / art.x, window.y / art.y) * zoom;
     let usual = window / (art * scale);
-    // Coming closer to swing around goes to the middle, so that there is the same room on all sides.
+    // The zoom for the camera movement is centred, so that there is the same room on all sides.
     let seen = usual / (1.0 + scene.look.z);
     let spare = 1.0 - seen;
     let anchor = (1.0 - usual) * vec2<f32>(0.5, mix(0.25, 0.6, scene.has.w)) + (usual - seen) * 0.5;
@@ -64,8 +67,8 @@ fn place(uv: vec2<f32>, window: vec2<f32>, art: vec2<f32>, zoom: f32, shift: vec
     return Place(start + uv * seen, scale);
 }
 
-// Catmull-Rom filtering in five reads: the corners add next to nothing and are left out.
-// Enlarged art stays crisp where plain filtering turns soft.
+// Catmull-Rom filtering in five reads: the corners add almost nothing and are left out. Enlarged art stays sharper than
+// with plain filtering.
 fn sharp(art: texture_2d<f32>, uv: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(art));
     let position = uv * size;
@@ -106,7 +109,7 @@ fn picture(art: texture_2d<f32>, soft: texture_2d<f32>, at: Place, glass: bool) 
 }
 
 fn crisp(art: texture_2d<f32>, at: Place) -> vec3<f32> {
-    // Art with enough pixels is sharp by itself, and behind a dark screen nobody can tell.
+    // Art with enough pixels is sharp already, and behind a dark screen the difference is invisible.
     if (at.enlarged > 1.08 && scene.moves.w < 0.7 && scene.rest.z < 0.5) { return sharp(art, at.uv); }
     return textureSampleLevel(art, smooth_sampler, at.uv, 0.0).rgb;
 }
@@ -116,14 +119,14 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let unit = scene.screen.z;
     let time = scene.screen.w;
     let still = scene.wave.w;
-    // Better art for the same game fades in where it is.
+    // Better art for the same game fades in without spreading.
     let calm = max(still, scene.has.z);
     let glass = in.border_radius_x.x > 0.0;
     let from_middle = in.position.xy - scene.screen.xy * 0.5;
     let window = scene.screen.xy - 2.0 * INSET * unit;
     let uv = from_middle / window + 0.5;
 
-    // A game that opens is a window of its own, which grows out of its cover until it is this one.
+    // The page of a game opens as a window of its own, which grows from its cover to the full size.
     let opens = scene.glimpse.w > 0.5;
     var frame = window;
     var inside = uv;
@@ -135,19 +138,19 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
             let reach = 46.0 * unit;
             if (edge_of_it > reach) { discard; }
             if (edge_of_it > 0.5) {
-                // It lies on top of everything, so there is a shadow around it.
+                // It is on top of everything, so there is a shadow around it.
                 let depth = 1.0 - edge_of_it / reach;
                 return vec4<f32>(0.0, 0.0, 0.0, 0.42 * depth * depth * scene.glimpse.z);
             }
             frame = 2.0 * scene.portal.zw;
             inside = from_it / frame + 0.5;
         } else if (!glass && scene.row.y < 0.5 && scene.glimpse.z >= 1.0 && edge_of_it < -2.0) {
-            // Nobody sees what is below it.
+            // Nothing below it is visible.
             return vec4<f32>(INK, 1.0);
         }
     }
 
-    // New art spreads from the selected card with a soft edge that bends what is behind it.
+    // New art spreads from the selected card with a soft edge that distorts the old art.
     let spread = scene.wave.z;
     var lit = 1.0;
     var bend = vec2<f32>(0.0);
@@ -160,7 +163,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         let front = spread * (length(vec2<f32>(window.x / window.y, 1.0)) + edge);
         lit = mix(1.0 - smoothstep(front - edge, front, away), spread, calm);
         let crest = front - edge * 0.45 - away;
-        // The water behind it is not calm at once.
+        // Ripples behind the edge calm down slowly.
         let calming = (1.0 - spread) * min(spread * 7.0, 1.0) * (1.0 - calm);
         let swell = sin(crest * 15.0) * exp(-6.0 * abs(crest)) * calming;
         bend = aside / max(length(aside), 0.001) * swell * -0.075;
@@ -175,7 +178,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         glint += ripple * 0.75;
     }
 
-    // A slow drift keeps the art alive.
+    // A slow drift, so that the art is never completely still.
     let breath = (1.0 - still) * vec3<f32>(0.006 * sin(time * 0.11), 0.003 * sin(time * 0.083), 0.008 * sin(time * 0.071));
     let zoom = 1.045 + breath.z + 0.07 * scene.moves.z;
     let travel = scene.moves.xy * (1.0 - calm);
@@ -211,7 +214,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     }
     color *= 1.0 + 0.1 * rim + glint;
 
-    // Words on the left and at the bottom stay readable on bright art.
+    // Darker behind the text on the left and at the bottom, so that it stays readable on bright art.
     var left = mix(0.722, 0.349, clamp(uv.x / 0.24, 0.0, 1.0));
     left *= 1.0 - clamp((uv.x - 0.24) / 0.22, 0.0, 1.0);
     let below = 0.659 * clamp(1.0 - (1.0 - uv.y) / 0.36, 0.0, 1.0);
@@ -223,7 +226,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     seen = mix(seen, SHADE, max(left * scene.shape.z, deep * scene.row.x));
     seen = mix(seen, SHADE, max(below * scene.shape.z, deep_below * scene.row.x));
     seen = mix(seen, SHADE, 0.8 * clamp(1.0 - (1.0 - uv.x) / 0.6, 0.0, 1.0) * scene.list.w);
-    // Blurring takes colour away, so some of it is given back.
+    // Blurring reduces the colour, so some of it is added back.
     seen = max(mix(vec3<f32>(dot(seen, vec3<f32>(0.213, 0.715, 0.072))), seen, 1.0 + 0.35 * scene.has.w), vec3<f32>(0.0));
     seen = mix(seen, SHADE, mix(scene.row.z, scene.row.w, clamp(uv.x / 0.6, 0.0, 1.0)));
     if (glass) { seen = mix(seen, GLASS, 0.65); }
@@ -232,7 +235,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     color = pow(max(seen + noise * 0.004, vec3<f32>(0.0)), vec3<f32>(2.2));
     color = mix(color, INK, scene.moves.w);
     if (scene.card.w > 0.0) {
-        // The light goes out from the edges to the middle.
+        // The window gets dark from the edges to the centre.
         let far = length(from_middle + vec2<f32>(0.0, 36.0 * unit)) / window.y;
         let light = (1.0 - scene.card.w) * 2.0;
         color = mix(GROUND, color, 1.0 - smoothstep(light - 0.7, light, far));
@@ -249,12 +252,14 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     // Draws the art once more over the cards that leave the row, so that they fade out towards the menu.
     if (scene.row.y > 0.5) { return vec4<f32>(color, 1.0 - smoothstep(0.62, 1.0, in.uv.x)); }
 
-    // The white circle of the logo opens up into the window.
+    // A round button opens into the window.
     let open = scene.shape.x;
-    let half_size = mix(vec2<f32>(CIRCLE * unit), window * 0.5, clamp(open, 0.0, 1.0)) + (scene.look.w * INSET + scene.rest.x * (INSET + RADIUS)) * unit;
-    let round = mix(CIRCLE, RADIUS, clamp(open * 1.6 - 0.6, 0.0, 1.0)) * unit * (1.0 - scene.look.w);
-    let outside = box_distance(from_middle, half_size, min(round, min(half_size.x, half_size.y)));
-    color = mix(color, vec3<f32>(1.0), scene.shape.y);
+    let half_size = mix(vec2<f32>(scene.door.z), window * 0.5, clamp(open, 0.0, 1.0)) + (scene.look.w * INSET + scene.rest.x * (INSET + RADIUS)) * unit;
+    let least = min(half_size.x, half_size.y);
+    let round = mix(least, RADIUS * unit * (1.0 - scene.look.w), smoothstep(0.1, 0.9, open));
+    let from_door = from_middle - scene.door.xy * (1.0 - clamp(open, 0.0, 1.0));
+    let outside = box_distance(from_door, half_size, min(round, least));
+    color = mix(color, LIGHT, scene.shape.y);
     let shown = clamp(0.5 - outside, 0.0, 1.0) * step(0.0001, open);
     return vec4<f32>(mix(GROUND, color, shown), 1.0 - scene.rest.y);
 }

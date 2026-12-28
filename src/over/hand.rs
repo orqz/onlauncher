@@ -1,12 +1,7 @@
-//! A keyboard that exists only while the user types with a controller. Every key comes from a press of theirs;
-//! nothing here decides to send anything.
-use super::surface::Heard;
-use std::{
-    fs::File,
-    io::Write,
-    os::fd::{AsFd, FromRawFd},
-    time::Instant,
-};
+//! A virtual keyboard that exists only while the user types with a controller. Every key comes from a button press;
+//! nothing here sends anything by itself.
+use super::surface::{Heard, shared};
+use std::{os::fd::AsFd, time::Instant};
 use wayland_client::{Connection, QueueHandle, delegate_noop, globals::GlobalList, protocol::wl_seat::WlSeat};
 
 #[allow(clippy::all, non_camel_case_types, non_upper_case_globals, unused)]
@@ -28,14 +23,14 @@ use protocol::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     Letter(char),
-    /// Takes back what is before the cursor.
+    /// Deletes the letter before the cursor.
     Delete,
     Enter,
     Left,
     Right,
 }
 
-/// These are where every keyboard has them, as some programs go by the place of a key and not by its name.
+/// At their usual places, as some programs go by the place of a key and not by its name.
 const NAMED: [(Press, u32, &str); 5] = [
     (Press::Delete, 14, "BackSpace"),
     (Press::Enter, 28, "Return"),
@@ -44,7 +39,7 @@ const NAMED: [(Press, u32, &str); 5] = [
     (Press::Letter(' '), 57, "space"),
 ];
 
-/// Keys that have a letter or a sign on most keyboards. Here they get whichever is needed.
+/// Keys that have a letter or sign on most keyboards. Here they get the letters that are needed.
 fn free() -> impl Iterator<Item = u32> {
     (2..=13).chain(16..=27).chain(30..=41).chain(43..=53)
 }
@@ -52,13 +47,13 @@ fn free() -> impl Iterator<Item = u32> {
 pub struct Hand {
     connection: Connection,
     device: ZwpVirtualKeyboardV1,
-    /// What is on the free keys, in their order.
+    /// The letters on the free keys, in order.
     letters: Vec<char>,
     begun: Instant,
 }
 
 impl Hand {
-    /// None where the desktop does not allow it.
+    /// None if the desktop does not allow it.
     pub fn new(connection: &Connection, globals: &GlobalList, handle: &QueueHandle<Heard>) -> Option<Self> {
         let seat: WlSeat = globals.bind(handle, 1..=1, ()).ok()?;
         let keyboards: ZwpVirtualKeyboardManagerV1 = globals.bind(handle, 1..=1, ()).ok()?;
@@ -97,21 +92,12 @@ impl Hand {
         free().nth(at)
     }
 
-    /// Tells everyone what is on the keys.
+    /// Sends the new layout to the desktop.
     fn label(&self) -> bool {
         const XKB: u32 = 1;
         let mut text = keymap(&self.letters);
         text.push('\0');
-        // SAFETY: the name is a valid string, and a descriptor that was just made belongs to nobody else.
-        let mut file = unsafe {
-            match libc::memfd_create(c"onlauncher-keys".as_ptr(), libc::MFD_CLOEXEC) {
-                file if file < 0 => return false,
-                file => File::from_raw_fd(file),
-            }
-        };
-        if file.write_all(text.as_bytes()).is_err() {
-            return false;
-        }
+        let Some(file) = shared(c"onlauncher-keys", text.as_bytes()) else { return false };
         self.device.keymap(XKB, file.as_fd(), text.len() as u32);
         self.device.modifiers(0, 0, 0, 0);
         true
@@ -130,7 +116,7 @@ fn keymap(letters: &[char]) -> String {
     let written = free().zip(letters).map(|(key, letter)| (key, format!("U{:04X}", u32::from(*letter))));
     let (mut codes, mut symbols) = (String::new(), String::new());
     for (key, name) in named.chain(written) {
-        // The numbers of keys are 8 higher in here.
+        // Key numbers are 8 higher in this format.
         codes += &format!("<K{key}> = {};\n", key + 8);
         symbols += &format!("key <K{key}> {{ [ {name} ] }};\n");
     }

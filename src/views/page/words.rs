@@ -1,11 +1,11 @@
-//! Turns facts into the short wording shown on the page.
+//! Turns facts into the short texts on the page.
 
 /// Halves only matter for short games.
 pub fn hours(hours: f32) -> String {
     if hours < 10.0 { ((hours * 2.0).round() / 2.0).max(0.5).to_string() } else { hours.round().to_string() }
 }
 
-/// Cuts at a word, so long text never runs out of its space.
+/// Cuts between words, so long text never needs more than its space.
 pub fn shorten(text: &str, max: usize) -> String {
     let Some((cut, _)) = text.char_indices().nth(max) else { return text.into() };
     let kept = text[..cut].rfind(' ').map_or(&text[..cut], |space| &text[..space]);

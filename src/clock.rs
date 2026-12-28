@@ -1,12 +1,12 @@
-//! The time of day where the user is.
+//! The local time of day.
 
 use onlauncher_core::Clock;
 use std::sync::LazyLock;
 
-/// Whether the system counts to twelve. It is told when a program starts.
+/// Whether the system uses a 12-hour clock. Read once, at the start of the program.
 static TWELVE: LazyLock<bool> = LazyLock::new(|| counts_to_twelve(&format()));
 
-/// Such as "18:20", or "6:20 PM" for those who are used to it.
+/// Such as "18:20" or "6:20 PM".
 pub fn now(clock: Clock) -> String {
     let (hour, minute) = local();
     clock.text(hour as u32, minute as u32, *TWELVE)
@@ -22,7 +22,7 @@ pub fn hour() -> u32 {
     local().0 as u32
 }
 
-/// Reads a way to write the time, such as `%H:%M:%S`, or `h:mm:ss tt` on Windows.
+/// Reads a time format, such as `%H:%M:%S`, or `h:mm:ss tt` on Windows.
 fn counts_to_twelve(format: &str) -> bool {
     if format.contains('%') {
         return ["%r", "%p", "%P", "%I", "%l"].iter().any(|part| format.contains(part));
@@ -30,7 +30,7 @@ fn counts_to_twelve(format: &str) -> bool {
     format.contains('h')
 }
 
-/// What `LC_ALL`, `LC_TIME` and `LANG` ask for, in this order.
+/// The locale from `LC_ALL`, `LC_TIME` or `LANG`, in this order.
 #[cfg(unix)]
 fn format() -> String {
     // SAFETY: the locale is freed only after its text was copied, and nothing else knows it. An empty name is the

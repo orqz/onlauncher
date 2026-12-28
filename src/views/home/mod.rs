@@ -2,23 +2,25 @@
 mod friends;
 mod left;
 mod list;
-pub mod words;
 
 pub(super) use left::{Facts, Stat, stats};
-pub(super) use words::{fit, wrapped};
 
 use super::{Draw, Screen, Slide, launch::Launch, unit};
-use crate::words::name;
 use crate::{
-    backdrop::{Boot, INSET, Stage},
+    backdrop::{INSET, Stage},
     friends::Friends,
-    parts::{Pose, Press},
+    parts::Press,
     state::{App, Zone},
+    views::{
+        drawn,
+        list::{GAP, OUT},
+    },
+    words::name,
 };
 use bevy::prelude::*;
 use onlauncher_core::Game;
 
-/// Distance of what floats from the edges of the screen.
+/// Distance of floating parts from the edges of the screen.
 pub(super) const EDGE: f32 = INSET + 46.0;
 
 /// The systems of the home screen. The page of a game moves some of its parts afterwards.
@@ -41,11 +43,11 @@ pub fn plugin(app: &mut bevy::app::App) {
             .in_set(Draw)
             .in_set(Home)
             .after(super::switch)
-            .run_if(ready),
+            .run_if(drawn(Screen::Front)),
     );
 }
 
-/// What a press in this part of the screen is for.
+/// The part of the screen that a click belongs to.
 #[derive(Component)]
 struct Target(Zone);
 
@@ -56,25 +58,19 @@ fn tap(mut app: ResMut<App>, mut targets: Query<(&Target, &mut Press)>) {
     }
 }
 
-/// Also while the screen is on its way out. Nothing is built before the window has opened.
-fn ready(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>) -> bool {
-    let leaving = screens.iter().any(|(screen, slide)| *screen == Screen::Front && slide.seen() > 0.0);
-    boot.ready() && (leaving || matches!(Screen::of(&app), Screen::Library | Screen::Page | Screen::Options))
-}
-
-/// Building everything takes longer than a frame lasts, so these parts begin some frames after the first.
+/// Building everything takes longer than a frame, so these parts start some frames after the first.
 fn later<const FRAMES: u8>(mut passed: Local<u8>) -> bool {
     *passed = passed.saturating_add(1);
     *passed > FRAMES
 }
 
-/// What stands at the right edge.
+/// The content of the right edge.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 enum Side {
-    /// Too narrow, and nobody to show.
+    /// Too narrow, or nobody to show.
     #[default]
     Nothing,
-    /// A line and a button to connect friends with.
+    /// A line and a button to connect friends.
     Invite,
     /// Only the faces of friends.
     Faces,
@@ -91,14 +87,14 @@ impl Side {
     }
 }
 
-/// Where the parts go on a screen of this size, in layout units.
+/// The positions of all parts for the screen size, in layout units.
 #[derive(Resource, Clone, Copy, PartialEq, Debug, Default)]
 struct Layout {
     screen: Vec2,
     /// Pixels per unit.
     unit: f32,
     side: Side,
-    /// The list, without the way the selected game stands out.
+    /// Left edge of the list, without the part of the selected game that stands out.
     left: f32,
     top: f32,
     width: f32,
@@ -114,7 +110,7 @@ impl Layout {
         };
         let width = if screen.x < 1700.0 { 340.0 } else { 410.0 };
         let right = EDGE + side.width() + if side == Side::Nothing { 0.0 } else { 46.0 };
-        // Below the profile, unless the list stands beside it.
+        // Below the profile, unless the list is beside it.
         let least = if side.width() < 300.0 { 158.0 } else { 90.0 };
         Self {
             screen,
@@ -126,13 +122,13 @@ impl Layout {
         }
     }
 
-    /// Room for words on the left, up to where the selected game stands out.
+    /// Width for text on the left, up to where the selected game stands out.
     fn words(&self) -> f32 {
-        (self.left - list::OUT - 40.0 - left::EDGE).clamp(300.0, 880.0)
+        (self.left - OUT - 40.0 - left::EDGE).clamp(300.0, 880.0)
     }
 
-    /// How much is seen of the words and buttons on the left while the panel of friends is this far open. They make way
-    /// where it would cover them.
+    /// Opacity of the text and buttons on the left while the friends panel is this far open. They fade where it would
+    /// cover them.
     fn beside(&self, friends: f32) -> f32 {
         let free = self.screen.x - EDGE - friends::WIDTH - left::EDGE;
         if self.words().max(left::BUTTONS) <= free { 1.0 } else { (1.0 - friends * 2.0).max(0.0) }
@@ -157,14 +153,14 @@ fn measure(
     if friends.is_changed() || *was_connected != connected {
         *was_connected = connected;
         app.friends.sync(&friends, connected);
-        // What was in focus may be gone.
+        // The part in focus may no longer exist.
         if app.zone == Zone::Friends && !app.friends.open && !can_connect {
             app.zone = Zone::List;
         }
     }
 }
 
-/// Tells the art how much of this screen is here.
+/// Tells the background how visible this screen is.
 fn stage(screens: Query<(&Screen, &Slide)>, launch: Res<Launch>, layout: Res<Layout>, mut stage: ResMut<Stage>) {
     let Some((_, slide)) = screens.iter().find(|(screen, _)| **screen == Screen::Library) else { return };
     stage.home = slide.seen() * launch.stays();
@@ -173,10 +169,10 @@ fn stage(screens: Query<(&Screen, &Slide)>, launch: Res<Launch>, layout: Res<Lay
     }
     let top = layout.top + slide.place().y;
     stage.list = Vec2::new(top, top + list::ROWS);
-    stage.fade = list::GAP + 10.0;
+    stage.fade = GAP + 10.0;
 }
 
-/// What the tag of a game says. A friend in it is worth more than anything else.
+/// The tag of a game. A friend who plays it comes before everything else.
 pub(super) fn reason(app: &App, friends: &Friends, game: &Game) -> Option<String> {
     let mut there = friends.online().filter(|friend| {
         friend.playing.as_ref().is_some_and(|playing| playing.title.eq_ignore_ascii_case(game.original_title()))
@@ -185,19 +181,6 @@ pub(super) fn reason(app: &App, friends: &Friends, game: &Game) -> Option<String
         (Some(friend), 0) => Some(format!("{} is playing", name(&friend.name.chars().take(16).collect::<String>()))),
         (Some(_), others) => Some(format!("{} friends playing", others + 1)),
         (None, _) => app.tag(game),
-    }
-}
-
-/// Moves a part, also one that was spawned in this frame and can't be found yet.
-pub(super) fn put(commands: &mut Commands, poses: &mut Query<&mut Pose>, part: Entity, at: Vec2, scale: Vec2) {
-    match poses.get_mut(part) {
-        Ok(mut pose) => {
-            let wanted = Pose { at, scale, ..*pose };
-            pose.set_if_neq(wanted);
-        }
-        Err(_) => {
-            commands.entity(part).insert(Pose { at, scale, ..default() });
-        }
     }
 }
 
@@ -210,7 +193,7 @@ mod tests {
         for screen in [(2580.0, 1080.0), (1920.0, 1080.0), (1500.0, 1080.0), (1500.0, 1200.0), (3840.0, 1080.0)] {
             for connected in [false, true] {
                 let layout = Layout::new(Vec2::from(screen), 1.0, connected);
-                assert!(left::EDGE + layout.words() <= layout.left - list::OUT, "{layout:?}");
+                assert!(left::EDGE + layout.words() <= layout.left - OUT, "{layout:?}");
                 assert!(layout.left + layout.width + layout.side.width() <= layout.screen.x - EDGE, "{layout:?}");
                 assert!(layout.top + list::HEIGHT <= layout.screen.y - INSET, "{layout:?}");
             }

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 /// The most accounts one request may ask about.
 const PER_REQUEST: usize = 100;
 const PAUSE: Duration = Duration::from_secs(60);
-/// Friends come and go far less often than they play.
+/// Lists of friends change far less often than what they play.
 const LIST_AGE: Duration = Duration::from_secs(30 * 60);
 
 const PRIVATE: &str =
@@ -61,7 +61,7 @@ pub(super) fn check(config: &Config) -> Check {
     match steam.list_friends() {
         Ok(()) => Check::Works,
         Err(Trouble::Passing(problem)) => Check::Unsure(problem),
-        // The user is looking at the settings already.
+        // The problem is shown in the settings, so it need not name them.
         Err(Trouble::Lasting(problem)) => Check::Refused(problem.replace(" Check it in the settings.", "")),
     }
 }

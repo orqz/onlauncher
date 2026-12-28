@@ -1,30 +1,30 @@
-//! Sound that comes in piece by piece while it plays, such as that of a trailer.
+//! Sound that arrives in pieces while it plays, such as that of a trailer.
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
     mpsc,
 };
 
-/// Frames per second of what comes in.
+/// Frames per second of the input.
 pub const RATE: u32 = onlauncher_core::meta::trailer::SOUND_RATE;
-/// How many frames one piece should have.
+/// Frames per piece.
 pub const PIECE: usize = 1024;
 /// About half a second.
 const PIECES: usize = 24;
-/// Seconds to get loud or silent in, so that stopping never clicks.
+/// Seconds of the fades, so that stopping never clicks.
 const RAMP: f32 = 0.03;
-/// Seconds it may be behind the picture before the rest is skipped.
+/// Seconds it may be behind the picture before the difference is skipped.
 const BEHIND: f64 = 0.25;
 
 pub type Piece = Vec<[f32; 2]>;
 
-/// Shared by the picture, which leads, and the mixer, which follows and says how far it got.
+/// Shared by the picture, which leads, and the mixer, which follows and reports its position.
 pub struct Track {
     pieces: Mutex<mpsc::Receiver<Piece>>,
     playing: AtomicBool,
     over: AtomicBool,
     gain: AtomicU32,
-    /// Frame that belongs to the picture on screen.
+    /// The frame for the current picture.
     wanted: AtomicU64,
     heard: AtomicU64,
 }
@@ -43,7 +43,7 @@ impl Track {
         (track, sender)
     }
 
-    /// Says where the picture is, in seconds, and whether it moves.
+    /// Sets the position of the picture in seconds, and whether it plays.
     pub fn lead(&self, playing: bool, at: f64) {
         self.wanted.store((at.max(0.0) * f64::from(RATE)) as u64, Relaxed);
         self.playing.store(playing, Relaxed);
@@ -53,7 +53,7 @@ impl Track {
         self.gain.store(gain.to_bits(), Relaxed);
     }
 
-    /// Seconds that were handed to the audio device.
+    /// Seconds that were sent to the audio device.
     pub fn heard(&self) -> f64 {
         self.heard.load(Relaxed) as f64 / f64::from(RATE)
     }
@@ -64,10 +64,10 @@ impl Track {
 }
 
 /// The mixer's side of a track.
-pub struct Tape {
+pub struct TrackReader {
     track: std::sync::Arc<Track>,
     piece: Piece,
-    /// The next frame in the piece, and the part of the way to the one after it.
+    /// The next frame in the piece, and the progress to the one after it.
     at: usize,
     part: f32,
     now: [f32; 2],
@@ -76,12 +76,12 @@ pub struct Tape {
     level: f32,
 }
 
-impl Tape {
+impl TrackReader {
     pub fn new(track: std::sync::Arc<Track>) -> Self {
         Self { track, piece: vec![], at: 0, part: 1.0, now: [0.0; 2], next: [0.0; 2], taken: 0, level: 0.0 }
     }
 
-    /// It ended and went silent.
+    /// It ended and is silent.
     pub fn is_over(&self) -> bool {
         self.track.over.load(Relaxed) && self.level == 0.0
     }
@@ -98,7 +98,7 @@ impl Tape {
         true
     }
 
-    /// Skips what should have been heard already. Call it now and then.
+    /// Skips sound that is too late. Call it regularly.
     pub fn catch_up(&mut self) {
         let wanted = self.track.wanted.load(Relaxed);
         if wanted > self.taken + (BEHIND * f64::from(RATE)) as u64 {
@@ -118,7 +118,7 @@ impl Tape {
         self.part += RATE as f32 / rate;
         while self.part >= 1.0 {
             if !self.pull() {
-                // Nothing came in time. It goes on from here once there is more.
+                // Nothing arrived in time. It continues once there is more.
                 self.part = 1.0;
                 self.level = 0.0;
                 return [0.0; 2];
@@ -135,58 +135,58 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    fn tape(seconds: f64) -> (Tape, Arc<Track>) {
+    fn reader(seconds: f64) -> (TrackReader, Arc<Track>) {
         let (track, sender) = Track::new();
         let count = (seconds * f64::from(RATE)) as usize;
-        // Every frame says when it belongs.
+        // Every frame contains its own time.
         let frames: Piece = (0..count).map(|at| [at as f32 / RATE as f32; 2]).collect();
         sender.try_send(frames).unwrap();
         track.set_gain(1.0);
         let track = Arc::new(track);
-        (Tape::new(track.clone()), track)
+        (TrackReader::new(track.clone()), track)
     }
 
     #[test]
     fn plays_at_its_own_speed_on_any_device() {
         for rate in [44_100.0, 48_000.0, 96_000.0] {
-            let (mut tape, track) = tape(2.0);
+            let (mut reader, track) = reader(2.0);
             track.lead(true, 0.0);
-            let last = (0..rate as usize).map(|_| tape.next(rate)).last().unwrap();
-            tape.catch_up();
+            let last = (0..rate as usize).map(|_| reader.next(rate)).last().unwrap();
+            reader.catch_up();
             assert!((track.heard() - 1.0).abs() < 0.001 && (last[0] - 1.0).abs() < 0.001, "{rate} {last:?}");
         }
     }
 
     #[test]
     fn pausing_goes_silent_and_keeps_the_place() {
-        let (mut tape, track) = tape(2.0);
+        let (mut reader, track) = reader(2.0);
         track.lead(false, 0.0);
-        assert_eq!(tape.next(48_000.0), [0.0; 2]);
-        assert_eq!(tape.taken, 0);
+        assert_eq!(reader.next(48_000.0), [0.0; 2]);
+        assert_eq!(reader.taken, 0);
         track.lead(true, 0.0);
-        (0..24_000).for_each(|_| _ = tape.next(48_000.0));
+        (0..24_000).for_each(|_| _ = reader.next(48_000.0));
         track.lead(false, 0.5);
-        (0..4_800).for_each(|_| _ = tape.next(48_000.0));
-        let taken = tape.taken;
-        assert_eq!(tape.next(48_000.0), [0.0; 2]);
-        assert!(tape.taken == taken && taken < 26_000, "{taken}");
+        (0..4_800).for_each(|_| _ = reader.next(48_000.0));
+        let taken = reader.taken;
+        assert_eq!(reader.next(48_000.0), [0.0; 2]);
+        assert!(reader.taken == taken && taken < 26_000, "{taken}");
         track.end();
-        assert!(tape.is_over());
+        assert!(reader.is_over());
     }
 
     #[test]
     fn late_sound_catches_up_with_the_picture() {
-        let (mut tape, track) = tape(2.0);
+        let (mut reader, track) = reader(2.0);
         track.lead(true, 0.1);
-        tape.catch_up();
-        assert_eq!(tape.taken, 0);
+        reader.catch_up();
+        assert_eq!(reader.taken, 0);
         track.lead(true, 1.0);
-        tape.catch_up();
-        assert_eq!((tape.taken, track.heard()), (48_000, 1.0));
-        // There is no more than this.
+        reader.catch_up();
+        assert_eq!((reader.taken, track.heard()), (48_000, 1.0));
+        // Beyond the end.
         track.lead(true, 9.0);
-        tape.catch_up();
-        assert_eq!(tape.next(48_000.0), [0.0; 2]);
+        reader.catch_up();
+        assert_eq!(reader.next(48_000.0), [0.0; 2]);
         assert_eq!(track.heard(), 2.0);
     }
 }

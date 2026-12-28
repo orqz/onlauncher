@@ -1,36 +1,37 @@
-//! The covers, and the white plate that travels between them.
+//! The covers, and the white plate that moves between them.
 //!
-//! Every cover knows how far it is from where it belongs, and that way shrinks to nothing. So sorting, filtering,
-//! another size of the grid and the flight from the home screen are all the same movement.
+//! Every cover has an offset from its target place, which shrinks to zero. So sorting, filtering, another size of the
+//! grid and the flight from the home screen are all the same animation.
 use super::{Flight, GAP, Kind, Layout, TWO_LINES, WORDS};
 use crate::{
     backdrop::{INSET, Stage},
     friends::Friends,
     grid::Part,
     input::{Click, Scroll},
-    motion::{Feel, ScrollView, Spring, Still, snap, stretch},
-    parts::{Covered, Fade, Fit, Icon, Line, Paint, Picture, Pose, Press, at, icon, label, picture, plate, tag},
+    motion::{Feel, ScrollView, Spring, snap, stretch},
+    parts::{
+        Covered, Fade, Fit, Icon, Line, Paint, Picture, Press, at, centered, fit, icon, label, picture, plate, tag,
+    },
     state::{Action, App, Tab},
     theme,
-    views::{Portal, Screen, Slide, home, portal::Slot},
+    views::{Portal, Screen, Slide, home, kit::Kit, portal::Slot},
 };
 use bevy::{prelude::*, text::LineHeight};
 use onlauncher_core::Game;
 
-/// Behind covers, and what games without one show.
-const CARD: Color = Color::srgb(0.086, 0.086, 0.106);
+/// Corner radius of covers.
 const RADIUS: f32 = 26.0;
-/// How far the plate reaches beyond the cover.
+/// How far the plate extends beyond the cover.
 const EDGE: f32 = 12.0;
-/// Size of a cover that comes or goes.
+/// Scale of a cover that comes or goes.
 const SMALL: f32 = 0.9;
-/// How much is seen of the cover of a game that is not installed.
+/// Opacity of the cover of a game that is not installed.
 const QUIET: f32 = 0.42;
-/// New covers in one frame. The rest follow in the next ones, so that none of them takes long.
+/// New covers per frame. The rest follow in the next ones, so that no frame takes long.
 const AT_ONCE: usize = 5;
-/// Seconds after a change in which new covers grow into place. Later ones come from scrolling and are just there.
+/// Seconds after a change in which new covers grow into place. Later ones come from scrolling and appear at once.
 const FRESH: f32 = 0.3;
-/// Room below the last row for the words that lead to the settings.
+/// Space below the last row for the line that leads to the settings.
 const BELOW: f32 = 130.0;
 
 struct Card {
@@ -39,65 +40,63 @@ struct Card {
     installs: bool,
     root: Entity,
     cover: Entity,
-    /// The sign for installing, on games that are not.
+    /// The download icon on games that are not installed.
     sign: Option<Entity>,
-    /// The circle that says whether it is chosen, while games are being chosen.
+    /// The circle that shows whether a game is selected, while the user selects several.
     check: Option<(Entity, bool)>,
     words: Option<Words>,
-    /// Way left to its place, and its size compared to what it should be.
+    /// Offset from its place, and its scale.
     way: [Spring; 2],
     size: [Spring; 2],
     seen: Spring,
     bright: Spring,
     wait: f32,
     leaving: bool,
-    /// Where its middle was drawn last, and how large.
+    /// The rectangle where it was drawn last.
     drawn: Rect,
 }
 
-/// The tag and the title below a cover. They show only where the plate is.
+/// The tag and the title below a cover. Only visible on the plate.
 struct Words {
     root: Entity,
     column: Entity,
     tag: Option<String>,
 }
 
-/// Where the last row ends on the screen.
+/// The bottom of the last row on the screen.
 #[derive(Resource, Default)]
 pub struct Bottom(pub f32);
 
 #[derive(Default)]
 pub struct Memory {
     layout: Option<Layout>,
-    /// Everything, the plate, and the covers above it.
+    /// The root, the plate, and the layer of the covers.
     parts: Option<[Entity; 3]>,
     cards: Vec<Card>,
-    /// What was shown last.
+    /// The games that were shown last.
     shown: Vec<usize>,
     game: Option<String>,
     selected: usize,
     view: ScrollView,
-    /// The plate, in units from the left and in rows from the top.
+    /// Position of the plate, in units from the left and in rows from the top.
     x: Spring,
     row: Spring,
-    /// Way left for the plate to be where it belongs, and its size.
+    /// Offset of the plate from its place, and its scale.
     way: [Spring; 2],
     size: [Spring; 2],
-    /// How much the plate is there.
+    /// Visibility of the plate.
     here: Spring,
-    /// Height of the words below the selected cover.
+    /// Height of the text below the selected cover.
     words: Spring,
     fresh: f32,
 }
 
-/// What the row in the middle of `view` would be if a wheel turned that far.
+/// The row that would be in the middle of `view` at this scroll position.
 fn row_at(layout: &Layout, scroll: f32) -> f32 {
     scroll / layout.pitch.y + if scroll > 0.0 { layout.lead as f32 } else { 0.0 }
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     layout: Res<Layout>,
     scroll: Res<Scroll>,
     friends: Res<Friends>,
@@ -107,37 +106,35 @@ pub fn update(
     (mut flight, mut portal): (ResMut<Flight>, ResMut<Portal>),
     mut stage: ResMut<Stage>,
     mut bottom: ResMut<Bottom>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
     mut pictures: Query<&mut Picture>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let find = |wanted| screens.iter().find(|(_, screen, _)| **screen == wanted);
     let Some((screen, _, slide)) = find(Screen::Search) else { return };
     let open = Screen::of(&app) == Screen::Search;
-    // The covers go back to the list while the home screen comes in.
+    // The covers fly back to the list while the home screen appears.
     let landing = !open && app.tab == Tab::Library;
     let mut from_home = false;
     if std::mem::replace(&mut flight.closed, false) || memory.parts.is_none() {
-        from_home = find(Screen::Library).is_some_and(|(.., slide)| slide.seen() > 0.5) && !still.0;
+        from_home = find(Screen::Library).is_some_and(|(.., slide)| slide.seen() > 0.5) && !kit.still.0;
         if let Some([root, ..]) = memory.parts.take() {
-            commands.entity(root).despawn();
+            kit.commands.entity(root).despawn();
         }
         *memory = default();
-        memory.parts = Some(spawn(&mut commands, screen, &layout));
+        memory.parts = Some(spawn(&mut kit.commands, screen, &layout));
     }
     let Some([_, plate, top]) = memory.parts else { return };
     let first = memory.layout.is_none();
 
-    // What changed since the last frame. On the way out nothing does.
+    // The changes since the last frame. There are none while the screen closes.
     let resized = open && memory.layout != Some(*layout);
     let old = memory.layout.unwrap_or(*layout);
     if resized {
         memory.layout = Some(*layout);
-        resize(&mut commands, plate, &layout);
+        resize(&mut kit.commands, plate, &layout);
     }
     let layout = memory.layout.unwrap_or(*layout);
     let sorted = open && memory.shown != app.grid.shown;
@@ -149,14 +146,14 @@ pub fn update(
     let game = app.grid.shown.get(app.grid.selected).map(|&at| app.games[at].id.clone());
     let same = memory.game == game;
 
-    // The wheel moves the view freely, and the selection comes along when it would get lost.
+    // The wheel scrolls freely, and the selection follows when it would leave the screen.
     let hinted = app.grid_hint().is_some() && layout.kind == Kind::Grid;
     let end = layout.rest(rows.saturating_sub(1) as f32);
     let words_end = layout.top + rows as f32 * layout.pitch.y + BELOW - (layout.screen.y - INSET);
     let furthest = if hinted { end.max(words_end) } else { end };
     let mut wheeled = false;
     if open && layout.kind == Kind::Grid && scroll.delta.y != 0.0 && !app.menu && app.choices.is_none() && count > 0 {
-        // The words of the selected game push the last row down, and with it what comes below.
+        // The text of the selected game moves the line below the last row down.
         let lower = if hinted { memory.words.at * memory.here.at.clamp(0.0, 1.0) } else { 0.0 };
         memory.view.scroll(scroll.delta.y, if hinted { end.max(words_end + lower) } else { end });
         let near = row_at(&layout, memory.view.at());
@@ -171,7 +168,7 @@ pub fn update(
     let selected = app.grid.selected.min(count.saturating_sub(1));
     let game = if wheeled { app.grid.shown.get(selected).map(|&at| app.games[at].id.clone()) } else { game };
 
-    // Where the plate goes. A held direction already leans towards the next game.
+    // The target of the plate. A held direction already moves it towards the next game.
     let playing = open && app.grid.part == Part::Games && count > 0;
     let lean = if playing && !wheeled { app.lean } else { Vec2::ZERO };
     let columns = layout.columns.min(count.max(1));
@@ -196,7 +193,7 @@ pub fn update(
         memory.game.clone_from(&game);
     }
 
-    // After sorting everything is where it belongs at once, and only the way there is left to go.
+    // After sorting every cover has its new place at once, and only its offset is animated.
     let base = Vec2::new(layout.card.x + 2.0 * EDGE, layout.card.y + EDGE + WORDS);
     let spot = |x: f32, row: f32, words: f32, view: f32| {
         let top = layout.top + row * layout.pitch.y - view - EDGE;
@@ -211,7 +208,7 @@ pub fn update(
             memory.size = [Spring::rest(1.0); 2];
             memory.here = Spring::rest((playing && !from_home) as u8 as f32);
             if from_home && playing {
-                // The plate of the list comes along.
+                // The plate of the home screen flies along.
                 let way = flight.plate.center() - spot(x, row, WORDS, place);
                 memory.way = [Spring::rest(way.x), Spring::rest(way.y)];
                 memory.size =
@@ -228,13 +225,13 @@ pub fn update(
     } else {
         let near = 3.0;
         memory.row.at = memory.row.at.clamp(row - near, row + near);
-        memory.row.follow(row, still.feel(Feel::QUICK), dt);
-        memory.x.follow(x, still.feel(Feel::QUICK), dt);
+        memory.row.follow(row, kit.still.feel(Feel::QUICK), dt);
+        memory.x.follow(x, kit.still.feel(Feel::QUICK), dt);
         if wheeled {
             memory.view.stay(place);
         }
         if open {
-            memory.view.follow(place, still.feel(Feel::from(17.0)), dt);
+            memory.view.follow(place, kit.still.feel(Feel::from(17.0)), dt);
         }
     }
     let view = memory.view.at();
@@ -245,14 +242,14 @@ pub fn update(
         memory.here = Spring::rest(1.0);
     }
 
-    // The row below makes room for the words, as far as the plate is there.
+    // The row below makes room for the text, as far as the plate is visible.
     memory.here.follow((playing || landing && memory.here.at > 0.5) as u8 as f32, Feel::QUICK, dt);
     let here = memory.here.at.clamp(0.0, 1.0);
     let height = memory.cards.iter().find(|card| card.index == selected && !card.leaving).and_then(|card| {
         let words = sizes.get(card.words.as_ref()?.column).ok()?.size.y / layout.unit;
         (words > 0.0).then_some((words + 39.0).clamp(WORDS - 34.0, TWO_LINES))
     });
-    memory.words.follow(height.unwrap_or(memory.words.at), still.feel(Feel::NORMAL), dt);
+    memory.words.follow(height.unwrap_or(memory.words.at), kit.still.feel(Feel::NORMAL), dt);
     let push = memory.words.at * here;
     let plate_row = memory.row.at;
     let target = |index: usize| {
@@ -261,7 +258,7 @@ pub fn update(
         Vec2::new(place.x, snap(place.y - view, layout.unit) + push * below)
     };
 
-    // The rows that can be seen, and one more at each end so that pictures are there in time.
+    // The visible rows, and one more at each end so that pictures are loaded in time.
     let above = ((view - layout.top - layout.card.y) / layout.pitch.y).floor().max(0.0) as usize;
     let below = ((view + layout.screen.y - layout.top) / layout.pitch.y).ceil().max(0.0) as usize + 1;
     let wanted = (above * layout.columns).min(count)..(below * layout.columns).min(count);
@@ -277,14 +274,14 @@ pub fn update(
         card.leaving = false;
         if index != card.index {
             card.index = index;
-            commands.entity(card.root).insert(Click(Action::Pick(index)));
+            kit.commands.entity(card.root).insert(Click(Action::Pick(index)));
         }
         if resized {
             let size = [layout.card.x / old.card.x, layout.card.y / old.card.y];
             card.size.iter_mut().zip(size).for_each(|(spring, by)| spring.at /= by);
-            commands.entity(card.root).insert(frame(&layout));
+            kit.commands.entity(card.root).insert(frame(&layout));
             if let Some(words) = card.words.take() {
-                commands.entity(words.root).despawn();
+                kit.commands.entity(words.root).despawn();
             }
         }
         if jumped || sorted || resized {
@@ -305,9 +302,9 @@ pub fn update(
                     continue;
                 }
                 // It was installed in the meantime.
-                commands.entity(memory.cards.swap_remove(place).root).despawn();
+                kit.commands.entity(memory.cards.swap_remove(place).root).despawn();
             }
-            let fanned = flight.fan.remove(&game.id).filter(|_| memory.fresh > 0.0 && !still.0);
+            let fanned = flight.fan.remove(&game.id).filter(|_| memory.fresh > 0.0 && !kit.still.0);
             let from = flight.spots.get(&game.id).copied().filter(|_| from_home).or(fanned);
             if from.is_none() {
                 if made == AT_ONCE {
@@ -315,7 +312,7 @@ pub fn update(
                 }
                 made += 1;
             }
-            let mut card = card(&mut commands, top, &layout, game, installs, index, app.cover(game).is_some());
+            let mut card = card(&mut kit.commands, top, &layout, game, installs, index, app.cover(game).is_some());
             match from {
                 Some(from) => {
                     let way = from.center() - target(index);
@@ -343,22 +340,22 @@ pub fn update(
     }
     flight.carried.clear();
     let settled = 1.0 - (Vec2::new(memory.way[0].at, memory.way[1].at).length() / 80.0).min(1.0);
-    let glide = still.feel(if landing { Feel::from(15.0) } else { Feel::NORMAL });
+    let glide = kit.still.feel(if landing { Feel::from(15.0) } else { Feel::NORMAL });
     memory.cards.retain_mut(|card| {
         card.wait -= dt;
         let index = card.index;
         let near = layout.row(index).abs_diff(layout.row(selected)) <= 1
             && layout.column(index).abs_diff(layout.column(selected)) <= 1;
-        let home = flight.spots.get(&card.id).copied().filter(|_| landing && !still.0 && card.seen.at > 0.5);
+        let home = flight.spots.get(&card.id).copied().filter(|_| landing && !kit.still.0 && card.seen.at > 0.5);
         let place = if card.leaving { card.drawn.center() } else { target(index) };
         let (way, size, seen) = match home {
             Some(spot) => (spot.center() - place, spot.size() / layout.card, 1.0),
             None if card.leaving || landing => (Vec2::ZERO, Vec2::splat(SMALL), 0.0),
             None => (Vec2::ZERO, Vec2::ONE, 1.0),
         };
-        // It goes on in the fan of its collection.
+        // It continues in the fan of its collection.
         if card.leaving && app.grid.in_tiles() && flight.cards.contains_key(&card.id) {
-            commands.entity(card.root).despawn();
+            kit.commands.entity(card.root).despawn();
             return false;
         }
         if card.wait <= 0.0 {
@@ -366,8 +363,8 @@ pub fn update(
                 card.way[0].follow(way.x, glide, dt);
                 card.way[1].follow(way.y, glide, dt);
             }
-            card.size[0].follow(size.x, if still.0 { Feel::from(f32::INFINITY) } else { glide }, dt);
-            card.size[1].follow(size.y, if still.0 { Feel::from(f32::INFINITY) } else { glide }, dt);
+            card.size[0].follow(size.x, if kit.still.0 { Feel::from(f32::INFINITY) } else { glide }, dt);
+            card.size[1].follow(size.y, if kit.still.0 { Feel::from(f32::INFINITY) } else { glide }, dt);
             card.seen.follow(seen, if seen > 0.0 { Feel::NORMAL } else { Feel::QUICK }, dt);
         }
         let middle = if card.leaving { place } else { place + Vec2::new(card.way[0].at, card.way[1].at) };
@@ -377,7 +374,7 @@ pub fn update(
         let outside = card.drawn.max.y < INSET || card.drawn.min.y > layout.screen.y;
         let gone = if card.leaving { card.seen.at < 0.02 || outside } else { !wanted.contains(&index) && outside };
         if gone && !landing {
-            commands.entity(card.root).despawn();
+            kit.commands.entity(card.root).despawn();
             return false;
         }
         if home.is_some() || from_home || open && flight.spots.contains_key(&card.id) && slide.seen() > 0.0 {
@@ -385,21 +382,21 @@ pub fn update(
         }
 
         let corner = card.drawn.center() - layout.card / 2.0 - INSET;
-        // A game that opens makes room for itself.
+        // A game that opens pushes the others away.
         let side = IVec2::new(layout.column(index) as i32, layout.row(index) as i32) - chosen;
         let aside = portal.push(Screen::Search, side);
-        home::put(&mut commands, &mut poses, card.root, corner + aside, size);
-        // Covers go before they get below the filters.
+        kit.put(card.root, corner + aside, size);
+        // Covers fade out before they get below the filters.
         let hidden = match card.leaving || home.is_some() {
             true => 0.0,
             false => (layout.top - 4.0 - (place.y - layout.card.y / 2.0)) / (layout.card.y * 0.8),
         };
         let seen = card.seen.at.clamp(0.0, 1.0) * (1.0 - hidden.clamp(0.0, 1.0));
-        fade(&mut commands, &mut fades, card.root, seen);
+        kit.fade(card.root, seen);
 
         let game = (!card.leaving).then(|| app.grid.shown.get(index).map(|&at| &app.games[at])).flatten();
         let Some(game) = game else { return true };
-        check(&mut commands, card, app.grid.marks.as_ref().map(|marks| marks.games.contains(&game.id)));
+        check(&mut kit.commands, card, app.grid.marks.as_ref().map(|marks| marks.games.contains(&game.id)));
         if let Ok(mut picture) = pictures.get_mut(card.cover) {
             let path = app.cover(game);
             if picture.path() != path.as_ref() {
@@ -409,25 +406,25 @@ pub fn update(
         if let Some(sign) = card.sign {
             let chosen = (playing && index == selected) as u8 as f32;
             card.bright.follow(chosen, Feel::QUICK, dt);
-            fade(&mut commands, &mut fades, card.cover, QUIET + (1.0 - QUIET) * card.bright.at.clamp(0.0, 1.0));
-            fade(&mut commands, &mut fades, sign, 1.0 - 0.15 * card.bright.at);
+            kit.fade(card.cover, QUIET + (1.0 - QUIET) * card.bright.at);
+            kit.fade(sign, 1.0 - 0.15 * card.bright.at);
         }
-        // Only the covers the plate can reach next need words.
+        // Only the covers that the plate can reach next need text.
         if near {
             let tag = if card.installs { Some("Not installed".into()) } else { home::reason(&app, &friends, game) };
             if card.words.as_ref().is_none_or(|words| words.tag != tag) {
                 if let Some(old) = card.words.take() {
-                    commands.entity(old.root).despawn();
+                    kit.commands.entity(old.root).despawn();
                 }
-                card.words = Some(words(&mut commands, card.root, plate, &layout, game, tag));
+                card.words = Some(words(&mut kit.commands, card.root, plate, &layout, game, tag));
             }
             if let Some(words) = &card.words {
-                // On its way the plate is behind several covers, and only the words of its own belong on it.
+                // While it moves, the plate is behind several covers, and should only show the text of its own.
                 let own = if card.index == selected { 1.0 } else { settled };
-                fade(&mut commands, &mut fades, words.root, here * slide.seen() * own);
+                kit.fade(words.root, here * slide.seen() * own);
             }
         } else if let Some(old) = card.words.take() {
-            commands.entity(old.root).despawn();
+            kit.commands.entity(old.root).despawn();
         }
         true
     });
@@ -439,7 +436,7 @@ pub fn update(
         flight.cards.extend(first.map(|card| (card.id.clone(), card.drawn)));
     }
 
-    let aim = match landing && !still.0 && memory.here.at > 0.5 {
+    let aim = match landing && !kit.still.0 && memory.here.at > 0.5 {
         true => {
             let way = flight.plate.center() - spot(memory.x.at, memory.row.at, memory.words.at, view);
             [way.x, way.y, flight.plate.width() / base.x, flight.plate.height() / base.y]
@@ -455,11 +452,11 @@ pub fn update(
     let speed = Vec2::new(memory.x.speed(), memory.row.speed() * layout.pitch.y);
     let soft = if speed.x.abs() > speed.y.abs() { stretch(speed.x * 0.7).yx() } else { stretch(speed.y * 0.7) };
     let press = memory.cards.iter().find(|card| card.index == selected && !card.leaving);
-    let press = press.and_then(|card| poses.get(card.root).ok()).map_or(1.0, |pose| pose.press);
+    let press = press.and_then(|card| kit.poses.get(card.root).ok()).map_or(1.0, |pose| pose.press);
     let scale = grown * soft * press * (0.94 + 0.06 * here);
-    home::put(&mut commands, &mut poses, plate, middle - base / 2.0 - INSET, scale);
+    kit.put(plate, middle - base / 2.0 - INSET, scale);
     let shown = here * if landing { slide.seen() } else { 1.0 };
-    fade(&mut commands, &mut fades, plate, shown);
+    kit.fade(plate, shown);
     bottom.0 = layout.top + rows as f32 * layout.pitch.y - GAP - view + push;
     if open {
         stage.card = (base * scale / 2.0).extend(32.0);
@@ -467,18 +464,11 @@ pub fn update(
     }
 }
 
-/// The middle of the plate on the screen.
+/// The centre of the plate on the screen.
 fn spot_of(layout: &Layout, memory: &Memory) -> Vec2 {
     let top = layout.top + memory.row.at * layout.pitch.y - memory.view.at() - EDGE;
     let middle = Vec2::new(memory.x.at, top + (EDGE + layout.card.y + memory.words.at) / 2.0);
     middle + Vec2::new(memory.way[0].at, memory.way[1].at)
-}
-
-fn fade(commands: &mut Commands, fades: &mut Query<&mut Fade>, part: Entity, seen: f32) {
-    match fades.get_mut(part) {
-        Ok(mut fade) => _ = fade.set_if_neq(Fade(seen)),
-        Err(_) => _ = commands.entity(part).insert(Fade(seen)),
-    }
 }
 
 fn spawn(commands: &mut Commands, screen: Entity, layout: &Layout) -> [Entity; 3] {
@@ -512,14 +502,7 @@ fn check(commands: &mut Commands, card: &mut Card, chosen: Option<bool>) {
     }
     let before = card.check.take().map(|(old, _)| commands.entity(old).despawn()).is_some();
     let Some(on) = chosen else { return };
-    let node = Node {
-        border: px(2.5).all(),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        left: auto(),
-        right: px(EDGE),
-        ..at(0.0, EDGE, 46.0, 46.0)
-    };
+    let node = Node { border: px(2.5).all(), left: auto(), right: px(EDGE), ..centered(at(0.0, EDGE, 46.0, 46.0)) };
     let fill = if on { theme::WHITE } else { theme::PILL.with_alpha(0.6) };
     let circle = (
         crate::parts::pill(node, fill),
@@ -560,12 +543,12 @@ fn card(
         ..default()
     };
     let shape =
-        (frame(layout), BackgroundColor(Color::NONE), Paint(CARD), Press::default(), Click(Action::Pick(index)));
+        (frame(layout), BackgroundColor(Color::NONE), Paint(theme::CARD), Press::default(), Click(Action::Pick(index)));
     let root = commands.spawn((shape, Fade(0.0), ChildOf(top))).id();
     if !has_cover {
-        // Lies below the cover, in case one is found later.
+        // Below the cover, in case one is found later.
         let (words, size) =
-            home::fit(&crate::words::name(&game.title), layout.card.x - 48.0, &[(30.0, 3), (25.0, 4), (22.0, 5)]);
+            fit(&crate::words::name(&game.title), layout.card.x - 48.0, &[(30.0, 3), (25.0, 4), (22.0, 5)]);
         let node = Node { align_items: AlignItems::Center, padding: px(24).all(), ..fill() };
         commands.spawn((node, Pickable::IGNORE, ChildOf(root))).with_child((
             theme::text(words, size, 700, Color::NONE),
@@ -582,12 +565,10 @@ fn card(
         left: px(left),
         top: px(EDGE),
         height: px(height),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..default()
+        ..centered(default())
     };
     let sign = installs.then(|| {
-        // Logos stand at the top of most covers, so it keeps to the lower corner.
+        // Most covers have their logo at the top, so this is in the lower corner.
         let node =
             Node { width: px(42), left: auto(), top: auto(), right: px(EDGE), bottom: px(EDGE), ..small(0.0, 42.0) };
         let sign = (crate::parts::pill(node, theme::PILL), Fade(1.0), Pickable::IGNORE, ChildOf(root));
@@ -643,7 +624,7 @@ fn words(
     if let Some(reason) = &reason {
         commands.spawn((tag(reason.as_str(), 17.0, theme::DARK, theme::OUTLINE_DARK), ChildOf(column)));
     }
-    let (title, _) = home::fit(&crate::words::name(&game.title), width, &[(23.0, 2)]);
+    let (title, _) = fit(&crate::words::name(&game.title), width, &[(23.0, 2)]);
     let title = (theme::text(title, 23.0, 700, Color::NONE), LineHeight::RelativeToFont(1.22), Paint(theme::DARK));
     commands.spawn((title, ChildOf(column)));
     Words { root, column, tag: reason }

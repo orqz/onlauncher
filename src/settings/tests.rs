@@ -1,16 +1,12 @@
-//! Nothing here runs a job, so no file, service or start-up entry of this computer is touched.
+//! No jobs run here, so no file, service or autostart entry of this computer is touched.
 use super::*;
+use crate::{testing::go, worker::Msg};
 
 fn settings(section: Section) -> App {
-    // With a real keyboard, which types into the fields.
+    // With a keyboard, which types into the fields.
     let mut app = App { config: default(), tab: Tab::Settings, gamepad: false, ..default() };
     app.settings.section = section;
     app
-}
-
-fn go(app: &mut App, actions: &[Action]) {
-    let worker = Worker::default();
-    actions.iter().for_each(|action| app.act(*action, &worker));
 }
 
 fn fill(app: &mut App, values: [&str; 2]) {
@@ -60,17 +56,17 @@ fn starting_with_the_pc_waits_for_its_answer() {
     // Nothing is known yet, so nothing can be changed.
     go(&mut app, &[Action::Right, Action::Down, Action::Accept]);
     assert!(app.settings.jobs.is_empty());
-    app.hear(News::Autostart(status(autostart::State::Off, None), None));
+    app.receive_settings(News::Autostart(status(autostart::State::Off, None), None));
     go(&mut app, &[Action::Accept, Action::Accept]);
     assert_eq!(app.settings.jobs, [Job::Autostart(Some(true))]);
     assert_eq!(app.settings.control(&app.config, Item::Autostart), Control::Switch(true));
 
-    let note = "Hyprland does not start it. Add this: 'x'";
-    app.hear(News::Autostart(status(autostart::State::On, Some(note)), None));
+    let note = "Hyprland does not start it";
+    app.receive_settings(News::Autostart(status(autostart::State::On, Some(note)), None));
     assert_eq!(app.settings.words(&app.config, Item::Autostart).0, "Hyprland does not start it");
     assert!(app.settings.items().contains(&Item::Command));
 
-    app.hear(News::Autostart(status(autostart::State::Off, None), Some("no".into())));
+    app.receive_settings(News::Autostart(status(autostart::State::Off, None), Some("no".into())));
     assert_eq!(app.settings.control(&app.config, Item::Autostart), Control::Switch(false));
     assert!(app.toast.is_some() && !app.settings.items().contains(&Item::Command));
 }
@@ -83,7 +79,7 @@ fn numbers_are_in_two_lines() {
     go(&mut app, &[Action::Accept]);
     assert!(!app.config.overlay.video_memory);
     go(&mut app, &[Action::Up, Action::Accept, Action::Right]);
-    // The frame time goes with the frame rate, and brings it back.
+    // Turning off the frame rate also turns off the frame time, and turning that on brings both back.
     let Control::Numbers(on) = app.settings.control(&app.config, Item::Numbers) else { panic!() };
     assert_eq!(on[..2], [false, false]);
     go(&mut app, &[Action::Accept]);
@@ -135,7 +131,7 @@ fn a_controller_gets_the_keyboard_on_screen() {
     app.gamepad = true;
     go(&mut app, &[Action::Right, Action::Accept, Action::Accept]);
     assert!(app.writing.as_ref().is_some_and(|writing| writing.keys && writing.typist.secret));
-    // Starts on the h.
+    // The keyboard starts on the h.
     go(&mut app, &[Action::Accept, Action::Play]);
     let field = app.settings.field.as_ref().unwrap();
     assert_eq!((field.text.as_str(), field.stop), ("h", Stop::Done));
@@ -156,9 +152,9 @@ fn an_answer_about_an_older_key_is_ignored() {
     assert_eq!(app.settings.control(&app.config, BEAT), Control::Link(Link::Checking));
     go(&mut app, &[Action::Accept, Action::Accept]);
     fill(&mut app, ["second", "secret"]);
-    app.hear(News::Checked(Service::Beat, old, Check::Refused("no".into())));
+    app.receive_settings(News::Checked(Service::Beat, old, Check::Refused("no".into())));
     assert_eq!(app.settings.control(&app.config, BEAT), Control::Link(Link::Checking));
-    app.hear(News::Checked(Service::Beat, old + 1, Check::Works));
+    app.receive_settings(News::Checked(Service::Beat, old + 1, Check::Works));
     assert_eq!(app.settings.control(&app.config, BEAT), Control::Link(Link::Works));
     assert_eq!(app.settings.control(&app.config, STEAM), Control::Link(Link::Missing));
 }
@@ -170,7 +166,7 @@ fn a_key_can_be_removed() {
     app.config.steam_profile = Some("someone".into());
     go(&mut app, &[Action::Right, Action::Accept, Action::Back, Action::Accept, Action::Right, Action::Accept]);
     assert!(app.config.steam_api_key.is_none() && app.config.steam_profile.is_none());
-    // Without a key, the games it told of have to go.
+    // Without a key, its games have to be removed.
     assert_eq!(app.settings.jobs, [Job::Rescan]);
     assert!(app.settings.inside);
 }
@@ -187,7 +183,7 @@ fn another_country_forgets_the_prices() {
     assert_eq!(app.config.country, first);
     go(&mut app, &[Action::Left, Action::Left]);
     assert_eq!((app.config.country.as_deref(), app.settings.inside), (None, true));
-    // What was asked for the country before comes too late.
+    // An answer for the previous country is dropped.
     for (number, kept) in [(app.countries - 1, false), (app.countries, true)] {
         app.receive(Msg::Priced(Msg::Deals(Ok(vec![])).into(), number));
         app.receive(Msg::Priced(Msg::Offers("cake".into(), Ok(vec![])).into(), number));
@@ -212,7 +208,7 @@ fn comfort_changes_at_once() {
     assert!(app.config.comfort.swap && !app.config.comfort.rumble);
     let mut app = settings(Section::Comfort);
     go(&mut app, &[Action::Set(Spot::Row(Item::Clock)), Action::Left]);
-    // A click goes on and left goes back again.
+    // A click moves forward and left goes back.
     assert_eq!(app.config.comfort.clock, Clock::Automatic);
     go(&mut app, &[Action::Left, Action::Left]);
     assert_eq!(app.config.comfort.clock, Clock::Hours24);
@@ -230,7 +226,7 @@ fn with_discord() -> App {
 }
 
 #[test]
-fn nobody_hears_of_discord_without_an_application() {
+fn without_an_application_discord_is_not_mentioned() {
     let mut app = settings(Section::Connections);
     app.look_at_discord();
     if !friends::discord_ready(&app.config) {
@@ -251,7 +247,7 @@ fn what_friends_see_can_be_changed() {
     go(&mut app, &[Action::Down, Action::Left, Action::Down, Action::Right, Action::Down, Action::Accept]);
     let discord = &app.config.discord;
     assert_eq!((discord.emulated, discord.private, discord.browsing), (Showing::Nothing, Private::Neutral, true));
-    // Without the switch the rest does not matter.
+    // Without the switch the other rows have no effect.
     go(&mut app, &[Action::Set(Spot::Row(Item::Discord))]);
     assert!(!app.config.discord.on && app.settings.items() == [STEAM, BEAT, Item::Discord, Item::Reports]);
     go(&mut app, &[Action::Accept]);
@@ -276,15 +272,10 @@ fn an_answer_about_older_settings_is_ignored() {
     let mut app = with_discord();
     app.settings.asking = Some(("steam:1".into(), app.config.discord.clone(), default()));
     app.settings.questions = 2;
-    app.hear(News::Seen(1, Some(friends::Shown::browsing())));
+    app.receive_settings(News::Seen(1, Some(friends::Shown::browsing())));
     assert_eq!(app.settings.seen("steam:1"), None);
-    app.hear(News::Seen(2, None));
+    app.receive_settings(News::Seen(2, None));
     assert_eq!((app.settings.seen("steam:1"), app.settings.seen("steam:2")), (Some(&None), None));
-}
-
-#[test]
-fn long_titles_get_short() {
-    assert_eq!((short("Crab", 4).as_str(), short("Crab Cakes", 6).as_str()), ("Crab", "Crab…"));
 }
 
 #[test]
@@ -297,10 +288,10 @@ fn a_key_for_prices_is_one_value() {
     assert!(app.settings.field.is_none());
     assert_eq!(app.config.gg_deals_key.as_ref().map(Secret::reveal), Some("abc-1"));
     assert_eq!(app.settings.jobs, [Job::Check(Service::KeySites)]);
-    // It can be taken away again, and says so when it is wrong.
+    // It can be removed again, and shows when it is wrong.
     let item = Item::Service(Service::KeySites);
     let round = app.settings.round[Service::KeySites as usize];
-    app.hear(News::Checked(Service::KeySites, round, Check::Refused("no".into())));
+    app.receive_settings(News::Checked(Service::KeySites, round, Check::Refused("no".into())));
     assert_eq!(app.settings.words(&app.config, item), ("no".into(), true));
     go(&mut app, &[Action::Set(Spot::Part(item, 1))]);
     assert!(app.config.gg_deals_key.is_none());

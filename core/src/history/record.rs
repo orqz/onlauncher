@@ -8,14 +8,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The most that a crash or a power cut can cost.
+/// The most that a crash can cost.
 const SAVE: Duration = Duration::from_secs(60);
-/// A longer time between two looks means that the computer slept or its clock was changed.
+/// A longer gap between two looks means that the computer slept or its clock was changed.
 const GAP: Duration = Duration::from_secs(90);
-/// The start of 2020. A computer without a battery for its clock wakes up long before that.
+/// The start of 2020. A clock without a battery starts long before that.
 const SANE: u64 = 1_577_836_800;
 
-/// Writes down one game from its start to its end. Dropping it ends the session.
 pub struct Recorder {
     journal: Arc<Journal>,
     id: String,
@@ -47,15 +46,14 @@ impl Recorder {
         })
     }
 
-    /// Takes in what [`Session::look`](crate::play::Session::look) said, right after it did. Everything
-    /// is on disk once this returns from the last one.
+    /// Takes in what [`Session::look`](crate::play::Session::look) said. After the last one, everything is on disk.
     pub fn see(&mut self, stage: Stage) {
         self.see_at(stage, self.begun.elapsed(), now());
     }
 
     fn see_at(&mut self, stage: Stage, at: Duration, wall: u64) {
         match stage {
-            Stage::Starting | Stage::Slow | Stage::Asking => {}
+            Stage::Starting | Stage::Slow | Stage::Waiting(_) | Stage::Opening => {}
             Stage::Running => {
                 self.meter.tick(at, wall);
                 let due = self.saved.is_none_or(|saved| at.saturating_sub(saved) >= SAVE);
@@ -65,7 +63,7 @@ impl Recorder {
                 }
             }
             Stage::Ended(ran) => {
-                // Waiting for a game to come back is no time played.
+                // Waiting for a game to come back does not count as played.
                 self.meter.trim(ran);
                 self.finish();
             }
@@ -73,7 +71,6 @@ impl Recorder {
         }
     }
 
-    /// None as long as it is too short to count.
     fn session(&self) -> Option<PlaySession> {
         let parts = self.meter.parts.iter().map(|(start, time)| Part { start: *start, seconds: time.as_secs() });
         (self.meter.total() >= TOO_SHORT).then(|| PlaySession {
@@ -96,10 +93,10 @@ impl Drop for Recorder {
     }
 }
 
-/// Counts with a clock that nobody can change, and only takes the starts from the one on the wall.
+/// Measures with a clock that nobody can change. Only the starts come from the system's clock.
 #[derive(Debug, Default)]
 struct Meter {
-    /// When each stretch without a break began, and how long it is.
+    /// When each stretch without a break began, and its length.
     parts: Vec<(u64, Duration)>,
     last: Option<Duration>,
 }
@@ -118,10 +115,10 @@ impl Meter {
         }
         let expected = *start + time.as_secs();
         if wall > expected + GAP.as_secs() && *start >= SANE {
-            // It slept. The clock used here stands still meanwhile on some systems and not on others.
+            // It slept. This clock stops meanwhile on some systems and not on others.
             self.parts.push((wall, Duration::ZERO));
         } else if wall.abs_diff(expected) > GAP.as_secs() {
-            // The clock was wrong until now.
+            // The system's clock was wrong until now.
             *start = wall.saturating_sub(time.as_secs()).max(before);
         }
     }
@@ -140,7 +137,7 @@ impl Meter {
     }
 }
 
-/// The two files that sessions are kept in.
+/// The two files of the history.
 struct Journal {
     dir: PathBuf,
     state: Mutex<State>,
@@ -148,7 +145,7 @@ struct Journal {
 
 #[derive(Default)]
 struct State {
-    /// Games that run, with their sessions once those are long enough.
+    /// Running games, with their sessions once those are long enough.
     live: BTreeMap<String, Option<PlaySession>>,
     /// Ended, but not in the history yet.
     over: Vec<PlaySession>,
@@ -189,7 +186,7 @@ impl Journal {
         }
     }
 
-    /// What cannot be written now, such as on a full disk, is tried again the next time.
+    /// What can't be written now, such as on a full disk, is tried again the next time.
     fn write(&self, state: &mut State) {
         if fs::create_dir_all(&self.dir).is_ok() && append(&self.dir.join(super::HISTORY), &state.over).is_ok() {
             state.over.clear();
@@ -239,7 +236,6 @@ mod tests {
 
     #[test]
     fn a_changed_clock_changes_no_length() {
-        // It woke up in 1970 and is set right a little later.
         let mut meter = Meter::default();
         (0..=100).for_each(|second| meter.tick(at(second), 50 + second));
         (101..=200).for_each(|second| meter.tick(at(second), NOON + second));
@@ -250,7 +246,7 @@ mod tests {
         (101..=200).for_each(|second| meter.tick(at(second), NOON + second));
         assert_eq!(parts(&meter), [(NOON, 200)]);
 
-        // A year ahead for a moment. What was before that keeps its place.
+        // A year ahead for a moment. The time before keeps its place.
         let mut meter = Meter::default();
         (0..=100).for_each(|second| meter.tick(at(second), NOON + second));
         (101..=110).for_each(|second| meter.tick(at(second), NOON + 31_536_000 + second));
@@ -268,7 +264,7 @@ mod tests {
         recorder.see_at(Stage::Starting, at(0), NOON - 9);
         play(&mut recorder, 0, 603);
         recorder.see_at(Stage::Ended(at(600)), at(603), NOON + 603);
-        // On disk before anybody is told that the game is over.
+        // On disk before the end of the game is reported.
         let history = History::load_from(&dir.0);
         assert_eq!(history.sessions("rom:cake").len(), 1);
         assert_eq!(history.sessions("rom:cake")[0].parts, [Part { start: NOON, seconds: 600 }]);
@@ -317,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn two_games_at_once_keep_out_of_each_others_way() {
+    fn two_games_at_once_do_not_affect_each_other() {
         let dir = TempDir::new("record-two");
         let journal = Arc::new(Journal::open(dir.0.clone()));
         let mut one = Recorder::new(journal.clone(), &game("a")).unwrap();

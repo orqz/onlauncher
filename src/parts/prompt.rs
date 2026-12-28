@@ -1,10 +1,10 @@
-//! The sign of a button, as it is printed on the controller in the user's hands, or the key when they use a keyboard.
+//! The symbol of a button as printed on the user's controller, or the key when they use a keyboard.
 use super::{Icon, icon, label};
-use crate::state::App;
+use crate::{input::key, state::App};
 use bevy::prelude::*;
 use onlauncher_core::pad::{self, Buttons, Place, Sign};
 
-/// What to show for the button that does the job of `place`. See `CONTROLS.md`.
+/// What to show for the button that does the job of `place`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Prompt {
     Sign(Sign),
@@ -19,30 +19,14 @@ impl App {
         self.sign(place)
     }
 
-    /// The same, also while the mouse is in use.
+    /// The same, but also while the mouse is in use.
     pub fn sign(&self, place: Place) -> Prompt {
         let comfort = &self.config.comfort;
         Prompt::Sign(pad::sign(Buttons::new(self.brand, comfort.swap, &comfort.buttons).button(place), self.brand))
     }
 }
 
-/// The first of the keys in `input` that do this.
-fn key(place: Place) -> &'static str {
-    match place {
-        Place::Bottom => "Enter",
-        Place::Right => "Esc",
-        Place::Left => "X",
-        Place::Top => "Y",
-        Place::LeftShoulder => "Q",
-        Place::RightShoulder => "E",
-        Place::LeftTrigger => "[",
-        Place::RightTrigger => "]",
-        Place::SmallLeft => "M",
-        Place::SmallRight => "Space",
-    }
-}
-
-/// A round sign for one letter or picture, and a pill for more. `size` is its height.
+/// A round symbol for one letter or picture, and a pill for longer text. `size` is its height.
 pub fn prompt(prompt: Prompt, size: f32, ink: Color) -> impl Bundle {
     let node = Node {
         height: px(size),
@@ -55,10 +39,8 @@ pub fn prompt(prompt: Prompt, size: f32, ink: Color) -> impl Bundle {
         .horizontal(),
         border: px(2).all(),
         border_radius: BorderRadius::all(px(size / 2.0)),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
         flex_shrink: 0.0,
-        ..default()
+        ..super::centered(default())
     };
     let inside = move |parent: &mut ChildSpawner| {
         let picture = match prompt {

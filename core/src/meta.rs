@@ -22,6 +22,7 @@ mod links;
 mod listing;
 mod net;
 mod news;
+pub mod pictures;
 mod polite;
 mod price;
 mod sharp;
@@ -56,7 +57,7 @@ const JSON_LIMIT: u64 = 8 << 20;
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// The games known to use anti-cheat, as kept by the AreWeAntiCheatYet community.
+/// The games known to use anti-cheat, from the AreWeAntiCheatYet community.
 pub(crate) fn anticheat_list() -> Result<Value, String> {
     const URL: &str = "https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/master/games.json";
     // An answer that is far too short must not pass for "no anti-cheat anywhere".

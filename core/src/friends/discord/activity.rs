@@ -5,8 +5,8 @@ use crate::meta::Listing;
 use crate::model::{Discord, Game, LaunchTarget, Private, Showing, Source};
 use serde_json::{Value, json};
 
-/// The name of the logo among the art assets of onlauncher's application on Discord's developer page, such as
-/// "logo". While this is None, the small picture is left out.
+/// The name of the logo among the art of onlauncher's application on Discord's developer page, such as "logo". None
+/// leaves out the small picture.
 const LOGO: Option<&str> = None;
 /// Discord does not take longer texts, counted the way JavaScript does.
 const LONGEST: usize = 128;
@@ -15,18 +15,15 @@ const LONGEST_ADDRESS: usize = 256;
 /// The servers that the pictures of Steam's store are on.
 const PICTURES: &str = "https://shared.steamstatic.com/";
 
-/// What friends see on the profile.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     /// After the word "Playing".
     pub title: String,
-    /// The console or the store.
     pub line: Option<String>,
-    /// Web address of the game's cover.
     pub picture: Option<String>,
     /// Words and address of the button that others get to see.
     pub button: Option<(&'static str, String)>,
-    /// Whether it says for how long.
+    /// Whether it shows for how long.
     pub timed: bool,
 }
 
@@ -35,14 +32,14 @@ impl Shown {
         Self { title: title.into(), timed: true, ..Self::default() }
     }
 
-    /// While no game runs, for those who want that.
+    /// Shown while no game runs, if the user wants that.
     pub fn browsing() -> Self {
         Self { line: Some("Browsing games".into()), timed: false, ..Self::plain("onlauncher") }
     }
 }
 
-/// Programs that nobody else has to know about. Lutris is full of names that people typed themselves, so
-/// those count unless a store knows the game too.
+/// Own programs are private. Titles in Lutris are typed by the user, so those count as private too unless a store knows
+/// the game.
 fn is_own(game: &Game, listing: Option<&Listing>) -> bool {
     match game.source {
         Source::Local => true,
@@ -75,7 +72,7 @@ pub fn describe(settings: &Discord, game: &Game, listing: Option<&Listing>) -> O
     let chosen = settings.games.contains_key(&game.id);
     let doubtful = match listing {
         Some(listing) => listing.adult,
-        // Steam also keeps silent about games for adults, depending on the country.
+        // Steam also says nothing about games for adults in some countries.
         None => game.steam_appid.is_some(),
     };
     if doubtful && !chosen {
@@ -156,7 +153,7 @@ fn pictures(cover: Option<&str>, logo: Option<&str>, title: &str) -> Option<Valu
     })
 }
 
-/// Whether Discord took over the title as the name. If not, the title would be nowhere to be seen.
+/// Whether Discord took over the title as the name. If not, the title has to go somewhere else.
 pub fn took_name(asked: &Value, answer: &Value) -> bool {
     let name = |value: &Value| value["name"].as_str().map(|name| name.trim().to_owned());
     asked["name"].is_null() || name(asked) == name(answer)
@@ -250,7 +247,7 @@ pub mod tests {
         for own in [shortcut, game(Source::Local, "secret.exe"), game(Source::Lutris, "Secret thing")] {
             assert_eq!(describe(&Discord::default(), &own, None), None);
             assert_eq!(describe(&neutral, &own, None), Some(Shown::plain("a game")));
-            // Not even when somebody edits the settings by hand.
+            // Not even when the settings were edited by hand.
             let games = [("one".to_owned(), Showing::Everything)].into();
             assert_eq!(describe(&Discord { games, ..Discord::default() }, &own, None), None);
         }
@@ -267,7 +264,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_known_rom_goes_by_its_real_name() {
+    fn a_known_rom_gets_its_real_name() {
         let shown =
             describe(&Discord::default(), &game(Source::Emulated, "crab (USA)"), Some(&listing("Crab"))).unwrap();
         assert_eq!((shown.title.as_str(), shown.line.as_deref()), ("Crab", Some("PlayStation 2")));
@@ -279,7 +276,7 @@ pub mod tests {
         let steam = game(Source::Steam, "x");
         let adult = Listing { adult: true, ..listing("x") };
         assert_eq!(describe(&Discord::default(), &steam, Some(&adult)), None);
-        // Nobody could say what kind of game it is.
+        // The kind of game is not known.
         assert_eq!(describe(&Discord::default(), &steam, None), None);
         let with = |showing| Discord { games: [("one".to_owned(), showing)].into(), ..Discord::default() };
         assert!(describe(&with(Showing::Everything), &steam, Some(&adult)).is_some());

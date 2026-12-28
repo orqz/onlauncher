@@ -1,4 +1,4 @@
-//! What the buttons do on the page of one game.
+//! The controls on the page of a game.
 use super::{Action, App, Zone, more::More, own::Own, yours::Yours};
 use crate::{sound::Cue, worker::Worker};
 use onlauncher_core::{Deal, Game, Requirement, Source};
@@ -12,40 +12,40 @@ pub enum Button {
     Trailer,
     /// For a game without prices on its page.
     Prices,
-    /// How this game starts, its picture and its saves.
+    /// The start options of this game, its picture and its saves.
     Options,
 }
 
-/// The rows of things to choose from, from top to bottom. The buttons are the first part of the page.
+/// The rows of the page, from top to bottom. The buttons are the first part of the page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Strip {
     Buttons,
     Screenshots,
     Offers,
-    /// The third part. `yours.rs` knows where the focus is in there.
+    /// The third part. Its focus is in `yours.rs`.
     Yours,
-    /// The user's own pictures, and the button for their folder. `own.rs` has them.
+    /// The user's own screenshots, and the button for their folder. See `own.rs`.
     Pictures,
-    /// The last part: news, how well it runs and add-ons. `more.rs` knows what each place in it is.
+    /// The last part: news, how well it runs and add-ons. See `more.rs`.
     More,
 }
 
 /// The cards below the screenshots.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Below {
-    /// How long the game takes. Opens a page that says more.
+    /// The length of the game. Opens a page with details.
     Beat,
     Offer(usize),
 }
 
 pub struct Page {
-    /// How many offers there is room for.
+    /// The number of visible offers.
     pub offers: usize,
-    /// The screenshot to go back to from the cards below.
+    /// The screenshot to return to from the cards below.
     shot: usize,
     /// Goes up when the user tries to play and something is missing.
     pub nudge: u32,
-    /// What is in focus was pressed without a pointer.
+    /// The item in focus was pressed without a pointer.
     pub tap: bool,
     pub yours: Yours,
     pub own: Own,
@@ -73,7 +73,7 @@ impl App {
         buttons.extend(trailer.then_some(Button::Trailer));
         let priceless = |game: &Game| {
             game.source != Source::Emulated
-                // The trailer comes first in the row, so whether there is one has to be known.
+                // The trailer comes first in the row, so it has to be known whether there is one.
                 && matches!(self.details.get(&game.id), Some(Some(_)))
                 && self.offers(game).is_empty()
                 && matches!(self.offers.get(&game.id), Some(Some(_)))
@@ -85,7 +85,7 @@ impl App {
         buttons
     }
 
-    /// Changes something that can bring or take away buttons. The focus stays on the one it is on.
+    /// Makes a change that can add or remove buttons. The focus stays on its button.
     pub(super) fn keep_button(&mut self, change: impl FnOnce(&mut App)) {
         let on = (self.strip == Strip::Buttons).then(|| self.buttons().get(self.focus).copied()).flatten();
         change(self);
@@ -117,12 +117,12 @@ impl App {
         self.needs.get(&game.id).map_or(&[], |needs| needs)
     }
 
-    /// Something is surely not there, so the game would not start.
+    /// Something is surely missing, so the game would not start.
     pub fn missing(&self, game: &Game) -> bool {
         !self.installs() && self.needs(game).iter().any(|need| need.ready == Some(false))
     }
 
-    /// How many items each strip has, leaving out empty strips.
+    /// The number of items in each strip, without empty strips.
     fn strips(&self) -> Vec<(Strip, usize)> {
         let Some(game) = self.game() else { return vec![] };
         let strips = [
@@ -145,7 +145,7 @@ impl App {
         self.page.own.ask_again();
         self.page.own.at = 0;
         self.go(Strip::Buttons, 0);
-        // Being offline earlier shouldn't leave the page empty for good.
+        // A failed request is tried again when the page opens.
         if let Some(id) = self.game().map(|g| g.id.clone()) {
             if matches!(self.details.get(&id), Some(Some(Err(_)))) {
                 self.details.remove(&id);
@@ -167,15 +167,12 @@ impl App {
     }
 
     pub(super) fn act_page(&mut self, action: Action, worker: &Worker) {
-        if self.trailer.is_some() {
-            return self.act_trailer(action, worker);
-        }
         if self.is_reading() {
             return self.act_reading(action);
         }
         let strips = self.strips();
         let Some(at) = strips.iter().position(|(strip, _)| *strip == self.strip) else {
-            // A rescan can take away what was in focus.
+            // A rescan can remove what was in focus.
             self.viewing = false;
             self.go(Strip::Buttons, 0);
             self.page_open &= action != Action::Back;
@@ -184,7 +181,7 @@ impl App {
         let count = strips[at].1;
         self.focus = self.focus.min(count - 1);
         if self.viewing {
-            // The folder of the user's pictures is none itself.
+            // The button for the folder is not a picture.
             let count = if self.strip == Strip::Pictures { count - 1 } else { count };
             match action {
                 Action::Left => self.focus = self.focus.saturating_sub(1),
@@ -261,7 +258,7 @@ impl App {
         }
     }
 
-    /// Does what the item in focus is for.
+    /// Runs the action of the item in focus.
     fn choose(&mut self, worker: &Worker) {
         match self.strip {
             Strip::Screenshots => self.viewing = true,
@@ -282,7 +279,7 @@ impl App {
                             self.open_url(&link);
                         }
                     }
-                    // All shops stand there, this one too.
+                    // That page lists all shops, including this one.
                     Some(Below::Offer(_)) => self.open_own_prices(worker),
                     None => {}
                 }
@@ -304,8 +301,8 @@ impl App {
     }
 }
 
-/// The next screenshot in a direction, or None when there is none. The first one is large, and the others stand
-/// next to it in pairs: 1 above 2, 3 above 4, and so on.
+/// The next screenshot in a direction, or None if there is none. The first one is large, and the others are next to it
+/// in pairs: 1 above 2, 3 above 4, and so on.
 pub(super) fn step(at: usize, count: usize, action: Action) -> Option<usize> {
     let above = at % 2 == 1;
     let next = match action {
@@ -325,25 +322,14 @@ pub(super) fn step(at: usize, count: usize, action: Action) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::{Beat, Msg};
-    use onlauncher_core::{Config, Details, LaunchTarget};
+    use crate::{
+        testing,
+        worker::{Beat, Msg},
+    };
+    use onlauncher_core::{Config, Details};
 
     fn page(shots: usize, offers: usize) -> App {
-        let game = Game {
-            id: "cake".into(),
-            title: "Cake".into(),
-            source: Source::Emulated,
-            platform: "PlayStation 2".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        };
+        let game = Game { platform: "PlayStation 2".into(), ..testing::game("cake", "Cake", Source::Emulated) };
         let mut app = App { config: Config::default(), ..Default::default() };
         app.receive(Msg::Library(vec![game]));
         let details = Details { screenshots: vec!["a.jpg".into(); shots], ..Default::default() };

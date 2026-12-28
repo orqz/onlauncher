@@ -1,17 +1,17 @@
-//! A short list over everything else: the shelves and collections of a game, and what can be done with a collection.
+//! A short list on top of everything else: the shelves and collections of a game, and the actions for a collection.
 //! Drawn by `views::choices`.
 use crate::words::name;
 use crate::{
-    grid::{Filter, Into, Part},
+    grid::{Filter, Part, Target},
     parts::Icon,
     sound::Cue,
     state::{Action, App, Tab},
-    stock::now,
     worker::Worker,
     writing::Blank,
 };
 use onlauncher_core::{
-    Collection, Game, Shelf, Sort,
+    Collection, Game, Shelf, Sort, Source,
+    history::now,
     library::{
         care::{self, Broken},
         own_art,
@@ -24,7 +24,7 @@ pub enum Mark {
     Nothing,
     Off,
     On,
-    /// Holds for some of the games.
+    /// True for some of the games.
     Some,
 }
 
@@ -33,13 +33,13 @@ pub enum Job {
     Shelf(Shelf),
     Collection(u32),
     NewCollection,
-    /// Starts choosing games.
+    /// Starts selecting several games.
     Several,
     Hide(bool),
-    /// Another list, about the game itself.
+    /// Opens another list, about the game itself.
     More,
     Rename,
-    /// Plays this copy from now on.
+    /// Uses this copy for Play from now on.
     Start(String),
     SplitUp,
     ShowFolder,
@@ -48,8 +48,12 @@ pub enum Job {
     /// Pictures to choose from for a game.
     Pictures(String, own_art::Slot),
     Picture(own_art::Slot, PathBuf),
+    /// Searches Steam for pictures.
+    LookForPictures,
+    /// Confirms that it is this game on Steam.
+    Same(u32),
     Letters,
-    /// Goes to a place in the grid.
+    /// Jumps to a place in the grid.
     Letter(usize),
     // For `crate::upkeep`.
     Coverless,
@@ -76,7 +80,7 @@ pub enum Job {
     Updates,
     /// Goes to the page of a game.
     Page(String),
-    /// Asks a program to close, once the user is sure.
+    /// Asks a program to close, after a confirmation.
     Close(String, bool),
 }
 
@@ -84,8 +88,10 @@ pub enum Job {
 pub struct Entry {
     pub words: String,
     pub icon: Icon,
+    /// Shown in place of the icon.
+    pub picture: Option<PathBuf>,
     pub mark: Mark,
-    /// The first of its kind, so there is a line above it.
+    /// The first of its kind, so it has a line above it.
     pub apart: bool,
     pub job: Job,
 }
@@ -99,16 +105,18 @@ pub struct Choices {
     pub games: Vec<String>,
 }
 
-/// A collection that was deleted, and the seconds in which it can come back.
+/// A deleted collection, and the seconds left to undo that.
 pub struct Removed {
     pub collection: (usize, Collection),
     pub left: f32,
 }
 
 const UNDO: f32 = 5.0;
+/// Longer lists are of no use.
+pub const MOST: usize = 60;
 
-pub fn entry(words: impl std::convert::Into<String>, icon: Icon, job: Job) -> Entry {
-    Entry { words: words.into(), icon, mark: Mark::Nothing, apart: false, job }
+pub fn entry(words: impl Into<String>, icon: Icon, job: Job) -> Entry {
+    Entry { words: words.into(), icon, picture: None, mark: Mark::Nothing, apart: false, job }
 }
 
 /// The first of a group.
@@ -131,7 +139,7 @@ impl App {
         self.cue = Some(Cue::Open);
     }
 
-    /// The copy of the saves that the user wants before each start could not be made.
+    /// Asks what to do when the backup before a start failed.
     pub fn ask_to_play(&mut self, game: Game, reason: String) {
         let entries = vec![
             entry("Play anyway", Icon::Play, Job::PlayAnyway(Box::new(game))),
@@ -141,7 +149,7 @@ impl App {
         self.fail(reason);
     }
 
-    /// The shelves and collections for the game in focus, or for all that are chosen.
+    /// The shelves and collections for the game in focus, or for all selected ones.
     pub fn offer_lists(&mut self) {
         let marked = self.grid.marks.as_ref().filter(|_| self.tab == Tab::Search && !self.page_open);
         let several = marked.is_some();
@@ -238,6 +246,9 @@ impl App {
                 entries.push(entry(words, Icon::Again, Job::OwnPicture(slot)));
             }
         }
+        if installed && started.source != Source::Steam {
+            entries.push(entry("Find pictures on Steam", Icon::Search, Job::LookForPictures));
+        }
         if installed && !matches!(care::removal(started), care::Removal::ByHand(_)) {
             entries.push(apart(entry(format!("Uninstall with {}", started.source.label()), Icon::Out, Job::Remove)));
         }
@@ -303,6 +314,8 @@ impl App {
         let Some(choices) = self.choices.take() else { return };
         let Some(chosen) = choices.entries.get(choices.at).cloned() else { return };
         let games = || choices.games.iter().map(String::as_str);
+        // Every list about one game has it.
+        let first = choices.games.first().cloned().unwrap_or_default();
         self.cue = Some(Cue::Shelf);
         let library = &mut self.config.library;
         match chosen.job {
@@ -339,36 +352,20 @@ impl App {
                 }
             }
             Job::Several => self.choose_games(None),
-            Job::More => {
-                if let Some(id) = choices.games.first() {
-                    self.offer_more(id);
-                }
-            }
-            Job::Rename => {
-                if let Some(id) = choices.games.first() {
-                    self.rename_game(id.clone());
-                }
-            }
+            Job::More => self.offer_more(&first),
+            Job::Rename => self.rename_game(first),
             Job::Start(copy) => {
-                if let Some(id) = choices.games.first() {
-                    library.starts.insert(id.clone(), copy);
-                    self.save();
-                    self.refill();
-                }
+                library.starts.insert(first, copy);
+                self.save();
+                self.refill();
             }
             Job::SplitUp => {
-                if let Some(id) = choices.games.first() {
-                    let copies = self.stock.entries.copies(id).to_vec();
-                    self.config.split_up(id, &copies);
-                    self.save();
-                    self.refill();
-                }
+                let copies = self.stock.entries.copies(&first).to_vec();
+                self.config.split_up(&first, &copies);
+                self.save();
+                self.refill();
             }
-            Job::OwnPicture(slot) => {
-                if let Some(id) = choices.games.first() {
-                    self.use_picture(id, slot, None);
-                }
-            }
+            Job::OwnPicture(slot) => self.use_picture(&first, slot, None),
             job @ (Job::ShowFolder | Job::Remove) => {
                 if self.asks_code() {
                     return;
@@ -384,11 +381,9 @@ impl App {
                 }
             }
             Job::Pictures(id, slot) => self.offer_pictures(&id, slot),
-            Job::Picture(slot, path) => {
-                if let Some(id) = choices.games.first() {
-                    self.use_picture(id, slot, Some(&path));
-                }
-            }
+            Job::Picture(slot, path) => self.use_picture(&first, slot, Some(&path)),
+            Job::LookForPictures => self.look_for_pictures(first, worker),
+            Job::Same(appid) => self.is_same(&first, appid, worker),
             Job::Letters => self.offer_letters(),
             Job::Letter(place) => {
                 self.grid.selected = place.min(self.grid.shown.len().saturating_sub(1));
@@ -405,17 +400,17 @@ impl App {
             Job::Tables => self.offer_tables(),
             Job::Ratings(path, replace) => self.take_ratings(path, replace),
             Job::Nothing => {}
-            Job::PlayAnyway(game) => self.begin(*game, true, worker),
+            Job::PlayAnyway(game) => self.start_game(*game, true, worker),
             Job::Updates => self.offer_updates(),
             Job::Page(id) => {
                 if let Some(at) = self.games.iter().position(|game| game.id == id) {
                     self.open_tab(Tab::Library, worker);
-                    self.bring(at);
+                    self.select_at_home(at);
                     self.open_page();
                 }
             }
             Job::Close(program, sure) => self.close_program(program, sure, worker),
-            Job::ChooseGames(id) => self.choose_games(Some(id.map_or(Into::New, Into::Known))),
+            Job::ChooseGames(id) => self.choose_games(Some(id.map_or(Target::New, Target::Known))),
             Job::FillsItself => {
                 self.set_filter(Filter::All);
                 self.open_sift();
@@ -423,7 +418,7 @@ impl App {
             Job::RenameCollection(id) => self.name_collection(id),
             Job::ChangeRule(id) => self.change_collection(id),
             Job::MoveCollection(id, step) => {
-                // Past the next one that is shown, not past one that is hidden.
+                // Past the next visible one, not past a hidden one.
                 let tiles = &self.grid.tiles;
                 let next =
                     tiles.iter().position(|tile| tile.id == id).and_then(|at| tiles.get(at.checked_add_signed(step)?));
@@ -443,9 +438,9 @@ impl App {
         self.touch();
     }
 
-    /// Shows the same list again with what changed, so that a game can go to several places at once.
+    /// Shows the same list again with the changes, so that a game can go to several places at once.
     fn done_with(&mut self, choices: &Choices, again: impl FnOnce(&mut Self)) {
-        // An open page keeps its game. In a grid it may leave the shelf that is shown.
+        // An open page keeps its game. In the grid it may leave the visible shelf.
         self.sort_grid();
         let about = self.game().is_some_and(|game| choices.games == [game.id.clone()]) || self.grid.marks.is_some();
         if !about {
@@ -469,9 +464,7 @@ impl App {
         true
     }
 
-    // ---- Names ----
-
-    /// Leaving keeps the name it has.
+    /// Leaving keeps the current name.
     pub fn name_collection(&mut self, id: u32) {
         let Some(text) = self.config.library.collection(id).map(|collection| collection.name.clone()) else { return };
         let blank = Blank { text, longest: 40, ..Blank::new("Name of the collection") };
@@ -488,7 +481,7 @@ impl App {
         });
     }
 
-    /// An empty name brings the one from the store back.
+    /// An empty name restores the one from the store.
     fn rename_game(&mut self, id: String) {
         let Some(text) = self.games.iter().find(|game| game.id == id).map(|game| game.title.clone()) else { return };
         let blank = Blank { text: text.clone(), longest: 80, ..Blank::new("Name of the game") };
@@ -507,6 +500,7 @@ mod tests {
     use super::*;
     use crate::{
         state::tests::game,
+        testing::go,
         worker::{Msg, Worker},
     };
     use onlauncher_core::pad::Place;
@@ -518,10 +512,6 @@ mod tests {
         app.act(Action::AllGames, &Worker::default());
         app.grid.columns = 3;
         app
-    }
-
-    fn go(app: &mut App, actions: &[Action]) {
-        actions.iter().for_each(|&action| app.act(action, &Worker::default()));
     }
 
     fn press(app: &mut App, job: impl Fn(&Job) -> bool) {
@@ -624,7 +614,7 @@ mod tests {
         ]));
         assert_eq!(app.games.len(), 2);
         let at = app.games.iter().position(|game| game.title == "Hades").unwrap();
-        app.bring(at);
+        app.select_at_home(at);
         let id = app.games[at].id.clone();
         go(&mut app, &[Action::PutOn]);
         press(&mut app, |job| *job == Job::More);

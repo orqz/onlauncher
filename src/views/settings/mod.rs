@@ -1,7 +1,7 @@
-//! The settings: three cards, a panel with the rows of the chosen one, and a preview of the overlay.
+//! The settings: cards, a panel with the rows of the chosen one, and a preview of the overlay.
 //!
-//! From back to front: the cards and the panel with light words, the white plate, and dark copies of the words that
-//! show only on the plate. There is one plate, which goes from the cards to the rows and to the keys being typed.
+//! From back to front: the cards and the panel with light text, the white plate, and dark copies of the text that are
+//! only visible on the plate. The same plate moves between the cards, the rows and the keys being typed.
 mod field;
 mod friends_see;
 mod place;
@@ -13,74 +13,45 @@ use crate::{
     backdrop::{Boot, INSET},
     friends::Friends,
     input::Click,
-    motion::{Feel, Spring, Still, stretch},
-    parts::{Covered, Fade, Flow, Icon, Line, Paint, Pose, Press, at, filling, icon, label, panel, plate},
+    motion::{Feel, Spring, Still, passed},
+    parts::{Fade, Flow, Icon, Line, Paint, Pose, Press, at, filling},
     settings::{Control, Item, Section, Service, Spot, Stop},
     state::{Action, App},
     theme,
-    worker::Worker,
+    views::{
+        cards,
+        control::drag,
+        drawn,
+        kit::{Kit, moved},
+    },
 };
 use bevy::{
     asset::RenderAssetUsages,
-    picking::{
-        events::{PointerDrag, PointerPress},
-        pointer::PointerButton,
-    },
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use place::{CARD, Layout, PAD};
-use row::{Slide as Slider, centered};
-
-const CARD_FILL: Color = Color::srgba(0.063, 0.063, 0.078, 0.90);
-/// Fainter than around the panel, as the cards lie on the darkest part of the screen.
-const EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.01);
+use place::Layout;
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.add_systems(PostStartup, setup)
-        .add_systems(
-            Update,
-            (
-                shade,
-                (measure, update, turn, row::animate, field::update, preview::update, friends_see::update)
-                    .chain()
-                    .run_if(ready),
-            )
-                .in_set(Draw)
-                .after(super::switch),
+    app.add_systems(PostStartup, setup).add_systems(
+        Update,
+        (
+            shade,
+            (measure, update, turn, row::animate, field::update, preview::update, friends_see::update)
+                .chain()
+                .run_if(drawn(Screen::Settings)),
         )
-        .add_observer(|event: On<PointerPress>, sliders: Sliders, app: ResMut<App>, worker: Res<Worker>| {
-            slide(event.entity, event.button, event.pointer.position.x, sliders, app, worker);
-        })
-        .add_observer(|event: On<PointerDrag>, sliders: Sliders, app: ResMut<App>, worker: Res<Worker>| {
-            slide(event.entity, event.button, event.pointer.position.x, sliders, app, worker);
-        });
+            .in_set(Draw)
+            .after(super::switch),
+    );
+    drag(app, |app, slider: &row::Slide, part, worker| {
+        app.gamepad = false;
+        app.menu = false;
+        app.act(Action::Set(Spot::Slide(slider.0, part)), worker);
+    });
 }
 
-type Sliders<'w, 's> = (
-    Query<'w, 's, (&'static Slider, &'static ComputedNode, &'static UiGlobalTransform)>,
-    Single<'w, 's, &'static Window>,
-);
-
-fn slide(
-    entity: Entity,
-    button: PointerButton,
-    pointer: f32,
-    (sliders, window): Sliders,
-    mut app: ResMut<App>,
-    worker: Res<Worker>,
-) {
-    let Ok((slider, node, place)) = sliders.get(entity) else { return };
-    if button != PointerButton::Primary {
-        return;
-    }
-    let part = row::along(node, place, pointer * window.scale_factor());
-    app.gamepad = false;
-    app.menu = false;
-    app.act(Action::Set(Spot::Slide(slider.0, (part * 100.0).round() as u32)), &worker);
-}
-
-/// Darkens the art behind the cards and at the bottom, while this screen is here.
+/// Darkens the art behind the cards and at the bottom of this screen.
 #[derive(Component)]
 struct Shade;
 
@@ -99,7 +70,7 @@ fn setup(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
     commands.spawn((Shade, node, picture, Paint(theme::WHITE), Fade(0.0), Pickable::IGNORE, GlobalZIndex(-9)));
 }
 
-/// The same shade as on the home screen. The interface mixes light and not numbers, which needs a stronger one for
+/// The same shade as on the home screen. The interface mixes colours in linear light, which needs a stronger one for
 /// the same look.
 fn shadow() -> Image {
     let size = UVec2::new(1024, 256);
@@ -109,7 +80,7 @@ fn shadow() -> Image {
         let left = (0.722 - 0.373 * ramp(0.0, 0.24, x)) * (1.0 - ramp(0.24, 0.46, x));
         let below = 0.659 * ramp(0.64, 1.0, y);
         let through = (1.0 - left) * (1.0 - below);
-        // A little noise, or the steps between shades would show.
+        // A little noise, or the steps between shades would be visible.
         let noise = (i.wrapping_mul(2_654_435_761) >> 24) as f32 / 255.0 - 0.5;
         let alpha = (1.0 - through.powf(2.2)) * 255.0 + noise;
         [9, 9, 13, alpha.round().clamp(0.0, 255.0) as u8]
@@ -128,12 +99,6 @@ fn shade(boot: Res<Boot>, screens: Query<(&Screen, &Slide)>, mut shades: Query<&
     for mut fade in &mut shades {
         fade.set_if_neq(Fade(if boot.ready() { seen } else { 0.0 }));
     }
-}
-
-/// Also while the screen is on its way out.
-fn ready(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>) -> bool {
-    let leaving = screens.iter().any(|(screen, slide)| *screen == Screen::Settings && slide.seen() > 0.0);
-    boot.ready() && (leaving || Screen::of(&app) == Screen::Settings)
 }
 
 #[derive(Resource)]
@@ -155,7 +120,7 @@ fn measure(
     }
 }
 
-/// What the panel shows.
+/// The content of the panel.
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Rows(Section),
@@ -163,7 +128,7 @@ enum Page {
 }
 
 impl Page {
-    /// Later ones come in from below, and deeper ones from the right.
+    /// Later ones come from below, and deeper ones from the right.
     fn way(self, next: Page) -> Vec2 {
         match (self, next) {
             (Page::Rows(old), Page::Rows(new)) => Vec2::new(0.0, if new.index() > old.index() { 46.0 } else { -46.0 }),
@@ -181,30 +146,21 @@ enum Spots {
     Stop(Stop),
 }
 
-/// Something that can have the focus, in light and in dark.
+/// An element that can have the focus, in light and in dark.
 struct Twin {
     at: Spots,
     light: Entity,
     dark: Entity,
-    /// Where a row is, as others can come in above it.
+    /// The position of a row, as others can appear above it.
     top: Option<Spring>,
     /// What it was built from.
     looks: Option<((String, bool), Control)>,
 }
 
-struct Parts {
-    panel: Entity,
-    dark_panel: Entity,
-    plate: Entity,
-    cards: Vec<Twin>,
-    /// The card, its icon tile, its icon and its edge, whose colours change with the chosen section.
-    fills: [[Entity; 4]; Section::ALL.len()],
-}
-
-/// How much later a new page comes in than the old one starts to leave, counted in parts that arrive.
+/// How much later a new page appears after the old one starts to leave, counted in parts.
 pub const LATER: usize = 3;
 
-/// A page that is on its way out.
+/// A page that is leaving.
 #[derive(Component)]
 struct Turned {
     to: Vec2,
@@ -217,7 +173,7 @@ fn turn(
     mut sheets: Query<(Entity, &mut Turned, &mut Pose, &mut Fade)>,
     mut commands: Commands,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     for (sheet, mut turned, mut pose, mut fade) in &mut sheets {
         turned.gone.follow(1.0, Feel::from(42.0), dt);
         let gone = turned.gone.at;
@@ -233,35 +189,28 @@ fn turn(
 #[derive(Default)]
 struct Memory {
     layout: Option<Layout>,
-    parts: Option<Parts>,
+    parts: Option<cards::Parts>,
     page: Option<Page>,
-    /// Where the page came from, compared to its place.
+    /// The direction that the page came from.
     way: Vec2,
     twins: Vec<Twin>,
-    /// What the page is on, for light and dark words.
+    /// The parents of the page, for light and dark text.
     sheets: Option<[Entity; 2]>,
     /// Top and height of the panel.
     panel: [Spring; 2],
     plate: [Spring; 4],
-    current: [Spring; Section::ALL.len()],
 }
 
 fn update(
-    time: Res<Time>,
     mut app: ResMut<App>,
-    still: Res<Still>,
     layout: Res<Measured>,
     screens: Query<(Entity, &Screen)>,
     mut nodes: Query<&mut Node>,
-    mut poses: Query<&mut Pose>,
-    mut paints: Query<&mut Paint>,
     mut lines: Query<&mut Line>,
-    mut presses: Query<&mut Press>,
-    mut flows: Query<&mut Flow>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let layout = layout.0;
     let memory = &mut *memory;
     let tapped = std::mem::take(&mut app.bypass_change_detection().settings.tap);
@@ -269,21 +218,21 @@ fn update(
     let Some((screen, _)) = screens.iter().find(|(_, s)| **s == Screen::Settings) else { return };
     let panel = layout.panel(settings);
     let (in_panel, focus) = layout.focus(settings);
-    // Other letters change the rows, but build nothing new.
+    // Another text size changes the rows, but nothing is built again.
     let fresh = memory.layout.is_none_or(|old| Layout { text: layout.text, ..old } != layout);
     if !fresh {
         memory.layout = Some(layout);
     }
     if fresh {
-        commands.entity(screen).despawn_related::<Children>();
+        kit.commands.entity(screen).despawn_related::<Children>();
         *memory = Memory { layout: Some(layout), ..default() };
-        memory.parts = Some(spawn(&mut commands, screen, &layout));
+        let looks = Section::ALL.map(|section| (layout.card(section), look(section)));
+        let mut parts = cards::spawn(&mut kit.commands, screen, &looks, layout.panel);
+        parts.begin(settings.section.index());
+        memory.parts = Some(parts);
         memory.panel = [Spring::rest(panel.min.y), Spring::rest(panel.height())];
-        for (index, spring) in memory.current.iter_mut().enumerate() {
-            *spring = Spring::rest((settings.section.index() == index) as u8 as f32);
-        }
     }
-    let Some(parts) = &memory.parts else { return };
+    let Some(parts) = &mut memory.parts else { return };
 
     // The rows, or the key being typed.
     let page = match &settings.field {
@@ -294,45 +243,35 @@ fn update(
         let way = memory.page.map_or(Vec2::ZERO, |old| old.way(page));
         memory.way = way;
         memory.twins.clear();
-        // The old page is gone before the new one can be read, so that words never lie on words.
+        // The old page is gone before the new one is readable, so that texts never overlap.
         for sheet in memory.sheets.take().into_iter().flatten() {
-            commands.entity(sheet).insert(Turned { to: -way * 0.4, gone: Spring::rest(0.0) });
+            kit.commands.entity(sheet).insert(Turned { to: -way * 0.4, gone: Spring::rest(0.0) });
         }
         let node = || Node { overflow: Overflow::clip(), ..filling() };
-        let sheets = [parts.panel, parts.dark_panel]
-            .map(|panel| commands.spawn((node(), Pose::default(), Fade(1.0), Pickable::IGNORE, ChildOf(panel))).id());
+        let sheets = [parts.panel, parts.dark_panel].map(|panel| {
+            kit.commands.spawn((node(), Pose::default(), Fade(1.0), Pickable::IGNORE, ChildOf(panel))).id()
+        });
         memory.sheets = Some(sheets);
         if let Some(field) = &settings.field {
-            field::head(&mut commands, sheets[0], &layout, field, way);
-            field::problem(&mut commands, sheets[0], way);
+            field::head(&mut kit.commands, sheets[0], &layout, field, way);
+            field::problem(&mut kit.commands, sheets[0], way);
             for stop in [Stop::Text, Stop::Page, Stop::Paste, Stop::Done] {
                 let [light, dark] = [(sheets[0], false), (sheets[1], true)]
-                    .map(|(parent, dark)| field::stop(&mut commands, parent, &layout, field, stop, dark, way));
+                    .map(|(parent, dark)| field::stop(&mut kit.commands, parent, &layout, field, stop, dark, way));
                 memory.twins.push(Twin { at: Spots::Stop(stop), light, dark, top: None, looks: None });
             }
         }
         memory.page = Some(page);
     }
     if let (None, Some(sheets)) = (&settings.field, memory.sheets) {
-        // Most rows wait for their turn to come in, so there is time to build them one by one.
+        // Most rows wait for their turn to appear, so they can be built one by one.
         let most = if fresh { usize::MAX } else { 1 };
-        rows(&mut commands, &mut flows, sheets, &layout, &app, &mut memory.twins, memory.way, most);
+        rows(&mut kit, sheets, &layout, &app, &mut memory.twins, memory.way, most);
     }
 
-    // The panel is as high as what is in it.
-    for (spring, goal) in memory.panel.iter_mut().zip([panel.min.y, panel.height()]) {
-        spring.follow(goal, still.feel(Feel::NORMAL), dt);
-    }
-    let [top, height] = memory.panel.map(|spring| px(spring.at));
-    for entity in [parts.panel, parts.dark_panel] {
-        if let Ok(mut node) = nodes.get_mut(entity)
-            && (node.top != top || node.height != height)
-        {
-            (node.top, node.height) = (top, height);
-        }
-    }
+    parts.stretch(&kit, &mut nodes, &mut memory.panel, panel);
 
-    // The way a held direction already is towards the next row or card.
+    // A held direction already leans towards the next row or card.
     let mut goal = focus;
     if app.lean.y != 0.0 && !app.menu && settings.field.is_none() && settings.item() != Item::Numbers {
         let step = if app.lean.y > 0.0 { 1 } else { -1 };
@@ -352,97 +291,44 @@ fn update(
     if in_panel {
         // The plate stays on its row while the panel moves.
         let corner = Vec2::new(panel.min.x, memory.panel[0].at);
-        goal = Rect { min: goal.min + corner, max: goal.max + corner };
+        goal = moved(goal, corner);
     }
-    let goals = [goal.min.x, goal.min.y, goal.width(), goal.height()];
-    if fresh {
-        memory.plate = goals.map(Spring::rest);
-    }
-    for (spring, goal) in memory.plate.iter_mut().zip(goals) {
-        spring.follow(goal, still.feel(Feel::QUICK), dt);
-    }
-
-    // What is pressed gives way in all its copies, together with the plate.
+    // A pressed part shrinks in all its copies, together with the plate.
     let at = match &settings.field {
         _ if !settings.inside => Spots::Card(settings.section),
         Some(field) => Spots::Stop(field.stop),
         None => Spots::Row(settings.item()),
     };
     let mut give = 1.0;
-    for twin in parts.cards.iter().chain(&memory.twins) {
-        if tapped
-            && twin.at == at
-            && let Ok(mut press) = presses.get_mut(twin.light)
-        {
-            press.tap();
-        }
-        let press = poses.get(twin.light).map_or(1.0, |pose| pose.press);
-        if twin.at == at {
+    let cards = parts.cards.iter().zip(Section::ALL);
+    let cards = cards.map(|(card, section)| (Spots::Card(section), card.light, card.dark));
+    for (spot, light, dark) in cards.chain(memory.twins.iter().map(|twin| (twin.at, twin.light, twin.dark))) {
+        let press = cards::press(&mut kit, [light, dark], tapped && spot == at);
+        if spot == at {
             give = press;
         }
-        if let Ok(mut pose) = poses.get_mut(twin.dark)
-            && pose.press != press
-        {
-            pose.press = press;
-        }
     }
-    let [x, y, width, height] = memory.plate.map(|spring| spring.at);
-    if let Ok(mut node) = nodes.get_mut(parts.plate)
-        && (node.width != px(width) || node.height != px(height))
-    {
-        (node.width, node.height) = (px(width), px(height));
-    }
-    if let Ok(mut pose) = poses.get_mut(parts.plate) {
-        // Rows are wide, so a stretch of the same share would be too much for them.
-        let soft = stretch(memory.plate[1].speed()) * give;
-        let rest = memory.plate.iter().all(|spring| spring.speed() == 0.0);
-        let at = Vec2::new(x, y);
-        let at = if rest { (at * layout.unit).round() / layout.unit } else { at };
-        pose.set_if_neq(Pose { at, scale: soft, ..default() });
-    }
+    parts.follow(&mut kit, &mut nodes, &mut memory.plate, goal, layout.unit, give);
+    parts.choose(&mut kit, &mut lines, settings.section.index());
 
-    // Every row goes to its place.
     for twin in &mut memory.twins {
         let (Spots::Row(item), Some(top)) = (twin.at, &mut twin.top) else { continue };
         let place = layout.row(settings, item);
-        top.follow(place.min.y, still.feel(Feel::NORMAL), dt);
+        top.follow(place.min.y, kit.still.feel(Feel::NORMAL), dt);
         for part in [twin.light, twin.dark] {
             if let Ok(mut node) = nodes.get_mut(part)
                 && node.height != px(place.height())
             {
                 node.height = px(place.height());
             }
-            let at = Vec2::new(place::RIM, top.at);
-            match poses.get_mut(part) {
-                Ok(mut pose) if pose.at != at => pose.at = at,
-                Ok(_) => {}
-                Err(_) => _ = commands.entity(part).insert(Pose { at, ..default() }),
-            }
-        }
-    }
-
-    for (index, [fill, tile, sign, edge]) in parts.fills.into_iter().enumerate() {
-        let spring = &mut memory.current[index];
-        spring.follow((settings.section.index() == index) as u8 as f32, Feel::QUICK, dt);
-        let here = spring.at.clamp(0.0, 1.0);
-        let mut set = |part: Entity, color: Color| {
-            if let Ok(mut paint) = paints.get_mut(part) {
-                paint.set_if_neq(Paint(color));
-            }
-        };
-        set(fill, CARD_FILL.mix(&Color::srgba(0.27, 0.27, 0.34, 0.72), here));
-        set(tile, theme::WHITE.with_alpha(0.02 + 0.98 * here));
-        set(sign, theme::WHITE.mix(&theme::DARK, here));
-        if let Ok(mut line) = lines.get_mut(edge) {
-            line.set_if_neq(Line(EDGE.mix(&theme::WHITE, here)));
+            kit.put(part, Vec2::new(place::RIM, top.at), Vec2::ONE);
         }
     }
 }
 
-/// Brings the rows of a section in line with what they say now. At most so many new ones are filled at once.
+/// Updates the rows of a section. At most `most` new ones are built at once.
 fn rows(
-    commands: &mut Commands,
-    flows: &mut Query<&mut Flow>,
+    kit: &mut Kit,
     sheets: [Entity; 2],
     layout: &Layout,
     app: &App,
@@ -457,10 +343,7 @@ fn rows(
         let stays = matches!(twin.at, Spots::Row(item) if items.contains(&item));
         if !stays {
             for part in [twin.light, twin.dark] {
-                match flows.get_mut(part) {
-                    Ok(mut flow) => flow.leave(0, Vec2::ZERO),
-                    Err(_) => commands.entity(part).despawn(),
-                }
+                kit.send_away(part, Vec2::ZERO);
             }
         }
         stays
@@ -476,8 +359,9 @@ fn rows(
             let flow = |order| Flow::arrive(order, from);
             let order = if first { LATER * (way != Vec2::ZERO) as usize + order } else { 2 };
             let click = Click(Action::Set(Spot::Row(item)));
-            let light = commands.spawn((node(), start, flow(order), Press::default(), click, ChildOf(sheets[0]))).id();
-            let dark = commands.spawn((node(), start, flow(order), Pickable::IGNORE, ChildOf(sheets[1]))).id();
+            let light =
+                kit.commands.spawn((node(), start, flow(order), Press::default(), click, ChildOf(sheets[0]))).id();
+            let dark = kit.commands.spawn((node(), start, flow(order), Pickable::IGNORE, ChildOf(sheets[1]))).id();
             twins.push(Twin { at: Spots::Row(item), light, dark, top: Some(Spring::rest(place.min.y)), looks: None });
             twins.len() - 1
         });
@@ -490,7 +374,7 @@ fn rows(
         }
         if twin.looks.as_ref() != Some(&looks) {
             for (part, dark) in [(twin.light, false), (twin.dark, true)] {
-                commands
+                kit.commands
                     .entity(part)
                     .despawn_related::<Children>()
                     .with_children(|parent| row::fill(parent, layout, item, &looks.0, &looks.1, dark));
@@ -500,54 +384,7 @@ fn rows(
     }
 }
 
-fn spawn(commands: &mut Commands, screen: Entity, layout: &Layout) -> Parts {
-    let mut fills = [[Entity::PLACEHOLDER; 4]; Section::ALL.len()];
-    let mut lights = [Entity::PLACEHOLDER; Section::ALL.len()];
-    for section in Section::ALL {
-        let place = layout.card(section);
-        let node =
-            Node { border_radius: BorderRadius::all(px(26)), ..at(place.min.x, place.min.y, place.width(), CARD) };
-        let light = commands
-            .spawn((
-                node,
-                BackgroundColor(Color::NONE),
-                Paint(CARD_FILL),
-                Press::default(),
-                Click(Action::Set(Spot::Section(section))),
-                ChildOf(screen),
-            ))
-            .id();
-        let [tile, sign] = card(commands, light, layout, section, false);
-        let edge = Node { border: px(2).all(), border_radius: BorderRadius::all(px(26)), ..filling() };
-        let edge = (edge, BorderColor::all(Color::NONE), Line(EDGE), Pickable::IGNORE, ChildOf(light));
-        let edge = commands.spawn(edge).id();
-        (fills[section.index()], lights[section.index()]) = ([light, tile, sign, edge], light);
-    }
-    let node = || Node { overflow: Overflow::clip(), ..at(layout.panel.x, 0.0, layout.panel.y, 0.0) };
-    let round = Node { border_radius: BorderRadius::all(px(40)), ..node() };
-    let light_panel = commands.spawn((panel(round), ChildOf(screen))).id();
-    let plate = commands.spawn((plate(at(0.0, 0.0, 0.0, 0.0), 32.0), ChildOf(screen))).id();
-    let dark = Node { overflow: Overflow::clip(), ..filling() };
-    let dark = commands.spawn((dark, Covered(plate), Pickable::IGNORE, ChildOf(screen))).id();
-    let cards = Section::ALL.map(|section| {
-        let place = layout.card(section);
-        let copy = commands
-            .spawn((
-                at(place.min.x, place.min.y, place.width(), CARD),
-                Pose::default(),
-                Pickable::IGNORE,
-                ChildOf(dark),
-            ))
-            .id();
-        card(commands, copy, layout, section, true);
-        Twin { at: Spots::Card(section), light: lights[section.index()], dark: copy, top: None, looks: None }
-    });
-    let dark_panel = commands.spawn((node(), Pickable::IGNORE, ChildOf(dark))).id();
-    Parts { panel: light_panel, dark_panel, plate, cards: cards.into(), fills }
-}
-
-/// Returns the tile and the icon on it.
-fn card(commands: &mut Commands, parent: Entity, layout: &Layout, section: Section, dark: bool) -> [Entity; 2] {
+fn look(section: Section) -> cards::Look {
     let (words, picture) = match section {
         Section::General => ("General", Icon::Power),
         Section::Comfort => ("Comfort", Icon::Moon),
@@ -557,22 +394,5 @@ fn card(commands: &mut Commands, parent: Entity, layout: &Layout, section: Secti
         Section::Connections => ("Connections", Icon::Link),
         Section::Prices => ("Prices", Icon::Deals),
     };
-    let ink = if dark { theme::DARK } else { theme::WHITE };
-    let tile = Node { border_radius: BorderRadius::all(px(16)), ..centered(at(12.0, 12.0, 76.0, 92.0)) };
-    let tile = commands
-        .spawn((
-            tile,
-            BackgroundColor(Color::NONE),
-            Paint(ink.with_alpha(if dark { 0.2 } else { 0.02 })),
-            Pickable::IGNORE,
-            ChildOf(parent),
-        ))
-        .id();
-    let sign = commands.spawn((icon(picture, 36.0, ink), ChildOf(tile))).id();
-    let room = layout.card - 108.0 - PAD / 2.0;
-    let column = Node { justify_content: JustifyContent::FlexStart, ..centered(at(108.0, 0.0, room, CARD)) };
-    commands
-        .spawn((column, Pickable::IGNORE, ChildOf(parent)))
-        .with_child((label(words, 25.0, if dark { 700 } else { 600 }, ink), theme::Within(room)));
-    [tile, sign]
+    (words, picture, Action::Set(Spot::Section(section)))
 }

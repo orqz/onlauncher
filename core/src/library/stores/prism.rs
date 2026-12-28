@@ -88,7 +88,7 @@ fn newest_picture(dir: &Path) -> Option<PathBuf> {
     files.filter(|path| path.extension().is_some_and(|ending| ending == "png")).max()
 }
 
-/// A value from the first part of a file as Qt writes it.
+/// A value from the first section of a file written by Qt.
 fn general(text: &str, key: &str) -> Option<String> {
     let lines =
         text.lines().map(str::trim).skip_while(|line| *line == "[General]").take_while(|line| !line.starts_with('['));
@@ -103,7 +103,7 @@ fn general(text: &str, key: &str) -> Option<String> {
 /// <https://doc.qt.io/qt-6/qsettings.html#Format-enum>
 fn unescape(text: &str) -> String {
     let mut plain = String::new();
-    // Letters outside the basic ones can come as two numbers.
+    // Letters beyond the basic ones can come as two numbers.
     let mut units: Vec<u16> = vec![];
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

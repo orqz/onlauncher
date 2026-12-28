@@ -1,4 +1,4 @@
-//! The All games screen: which games it shows, and what is in focus. Drawn by `views::games`.
+//! The All games screen: its games and its focus. Drawn by `views::games`.
 use crate::{
     sift::{self, Sift},
     state::{Action, App, PICKS, Tab, picks},
@@ -10,35 +10,35 @@ use onlauncher_core::{
 };
 use std::collections::BTreeSet;
 
-/// The most games that stand in one large row instead of a grid.
+/// Up to this many games are shown in one large row instead of a grid.
 pub const ROW: usize = PICKS;
-/// The letters to choose from while searching, then a space, then taking one back.
+/// The letters while searching, then the space, then delete.
 pub const KEYS: usize = 28;
 const LETTERS: usize = 26;
 const LONGEST: usize = 24;
 /// Letters of earlier searches that fit in a line.
 const PAST: usize = 62;
-/// Covers that stand for a collection.
+/// Covers on the tile of a collection.
 const FAN: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Part {
     Filters,
-    /// The button behind the filters.
+    /// The button after the filters.
     Search,
-    /// The one after that, which opens the panel.
+    /// The one after that, which opens the filter panel.
     Sifter,
-    /// The panel itself.
+    /// The filter panel.
     Panel,
-    /// The letters, while searching.
+    /// The letters while searching.
     Keys,
-    /// What was searched for before, until something is typed.
+    /// Earlier searches, until something is typed.
     Past,
     #[default]
     Games,
-    /// The collections, in the place of the games.
+    /// The collections, in place of the games.
     Tiles,
-    /// The words below the games that lead to the settings.
+    /// The line below the games that leads to the settings.
     Hint,
 }
 
@@ -65,7 +65,7 @@ impl Filter {
         }
     }
 
-    /// Filters of one kind stand together, with a thin line between the kinds.
+    /// Filters of one kind are next to each other, with a thin line between the kinds.
     pub fn kind(self) -> u8 {
         match self {
             Filter::All | Filter::Shelf(_) => 0,
@@ -85,18 +85,18 @@ pub struct Tile {
     pub fan: Vec<usize>,
 }
 
-/// Several games are being chosen.
+/// The user is selecting several games.
 #[derive(Default)]
 pub struct Marks {
     /// Game ids.
     pub games: BTreeSet<String>,
-    /// For this collection. None to do something with all of them.
-    pub into: Option<Into>,
+    /// The collection they are for. None to do something else with all of them.
+    pub into: Option<Target>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Into {
-    /// One that is made when the user is done.
+pub enum Target {
+    /// A collection that is made when the user is done.
     New,
     Known(u32),
 }
@@ -108,9 +108,9 @@ pub struct Grid {
     pub selected: usize,
     pub part: Part,
     pub filter: Filter,
-    /// The filters that have games, and how many.
+    /// The filters that have games, with their number.
     pub filters: Vec<(Filter, usize)>,
-    /// What the panel asks for on top of the filter.
+    /// The rule of the filter panel, on top of the filter.
     pub rule: Rule,
     /// Only the hidden games.
     pub hidden: bool,
@@ -121,18 +121,18 @@ pub struct Grid {
     pub tile: usize,
     /// How many of them stand side by side.
     pub across: usize,
-    /// The collection that is open.
+    /// The id of the open collection.
     pub open: Option<u32>,
     pub marks: Option<Marks>,
-    /// What is searched for, while the search is open.
+    /// The search text, while the search is open.
     pub search: Option<String>,
     pub key: usize,
     pub past: usize,
-    /// How many games stand side by side. The drawing knows.
+    /// Games per row. Set by the drawing.
     pub columns: usize,
 }
 
-/// What an action can change here, to tell which sound it gets.
+/// The state that an action can change here, to choose its sound.
 #[derive(PartialEq)]
 pub struct Spot {
     part: Part,
@@ -161,7 +161,7 @@ impl Grid {
         }
     }
 
-    /// Few enough games to show them large, with the art of the selected one.
+    /// So few games that they are shown large, with the art of the selected one.
     pub fn is_row(&self) -> bool {
         self.search.is_none()
             && self.sift.is_none()
@@ -175,7 +175,7 @@ impl Grid {
         self.filter == Filter::Collections && self.open.is_none() && self.search.is_none()
     }
 
-    /// How deep the user is, to tell going in from going out.
+    /// The depth of the current place, to tell going in from going out.
     pub fn depth(&self) -> usize {
         self.open.is_some() as usize
             + self.sift.is_some() as usize
@@ -203,7 +203,7 @@ impl App {
         }
     }
 
-    /// The one in use is always among them.
+    /// The current filter is always among them.
     fn count_filters(&mut self) {
         let mut filters = vec![Filter::All];
         filters.extend([Shelf::Playing, Shelf::Backlog, Shelf::Finished].map(Filter::Shelf));
@@ -226,7 +226,7 @@ impl App {
         self.grid.filters = counted.filter(kept).collect();
     }
 
-    /// Everything the games in the grid have to fit.
+    /// The rule that all games in the grid fit.
     pub fn whole_rule(&self) -> Rule {
         let mut rule = self.grid.rule.clone();
         match self.grid.filter {
@@ -266,7 +266,7 @@ impl App {
         fitting.into_iter().for_each(|at| fits[at] = true);
         order.retain(|&at| fits[at]);
         let library = &self.config.library;
-        // A collection opens with the covers that stood for it.
+        // A collection starts with the covers on its tile.
         let sort =
             if library.sort == Sort::Picks && self.grid.open.is_some() { Sort::LastPlayed } else { library.sort };
         shown.sort(&mut order, sort, library.reversed);
@@ -286,7 +286,7 @@ impl App {
         self.collections().map(tile).collect()
     }
 
-    /// Those to show. The ones everybody starts with stay away until a game fits.
+    /// Visible collections. The automatic ones are hidden until a game fits.
     fn collections(&self) -> impl Iterator<Item = &onlauncher_core::Collection> {
         let shown = self.all();
         self.config.library.collections.iter().filter(move |collection| {
@@ -295,7 +295,7 @@ impl App {
         })
     }
 
-    /// Decides which games are shown. The selection goes to `game` if it is among them.
+    /// Decides which games are shown. Selects `game` if it is among them.
     pub fn fill_grid(&mut self, game: Option<String>) {
         self.count_filters();
         if self.grid.open.is_some_and(|id| self.config.library.collection(id).is_none()) {
@@ -313,7 +313,7 @@ impl App {
         } else if !tiles && self.grid.part == Part::Tiles {
             self.grid.part = Part::Games;
         }
-        // An open page keeps its game, even when that fits the filter no more.
+        // An open page keeps its game, even when that no longer fits the filter.
         if self.tab == Tab::Search && self.page_open {
             let open = self.games.iter().position(|open| Some(&open.id) == game.as_ref());
             match open.filter(|at| !self.grid.shown.contains(at)) {
@@ -330,7 +330,7 @@ impl App {
         self.touch();
     }
 
-    /// What there is to say about a game when it matters for the order the games are in.
+    /// The value that the games are sorted by, as text for this game.
     pub fn sorted_by(&self, game: &Game) -> Option<String> {
         use onlauncher_core::library::suggest::{Reason, size};
         let facts = self.stock.facts.get(&game.id);
@@ -340,12 +340,12 @@ impl App {
             Sort::Length => facts?.hours.map(|hours| Reason::Short(hours).text()),
             Sort::Release => facts?.year().map(|year| year.to_string()),
             Sort::MostPlayed => game.playtime.filter(|time| *time >= 60).map(|time| format!("{} h played", time / 60)),
-            Sort::LastPlayed => {
-                game.last_played.map(|time| Reason::Paused(crate::stock::now().saturating_sub(time) / 86_400).text())
-            }
+            Sort::LastPlayed => game
+                .last_played
+                .map(|time| Reason::Paused(onlauncher_core::history::now().saturating_sub(time) / 86_400).text()),
             Sort::Added => {
                 let added = self.config.library.added.get(&game.id).filter(|time| **time > 0)?;
-                Some(Reason::New(crate::stock::now().saturating_sub(*added) / 86_400).text())
+                Some(Reason::New(onlauncher_core::history::now().saturating_sub(*added) / 86_400).text())
             }
             Sort::Picks | Sort::Name | Sort::Rating => None,
         }
@@ -378,7 +378,7 @@ impl App {
     }
 
     fn close_search(&mut self) {
-        // A game that was found stays selected, also when it is not on the shelf of before.
+        // A game that was found stays selected, even if it is not on the previous shelf.
         if self.grid.part == Part::Games
             && let Some(&at) = self.grid.shown.get(self.grid.selected)
         {
@@ -397,7 +397,7 @@ impl App {
         self.sort_grid();
     }
 
-    /// Letters are typed rather than doing something.
+    /// Letter keys are typed and trigger no actions.
     pub fn searching(&self) -> bool {
         self.tab == Tab::Search && self.grid.search.is_some() && !self.page_open && !self.menu
     }
@@ -424,7 +424,7 @@ impl App {
         }
     }
 
-    /// What was searched for lately, the last one first. As many as fit next to an empty search.
+    /// Recent searches, the latest first. As many as fit next to an empty search.
     pub fn past_searches(&self) -> impl Iterator<Item = &str> {
         let empty = self.grid.search.as_ref().is_some_and(String::is_empty);
         let mut room = PAST;
@@ -440,7 +440,7 @@ impl App {
         let Some(text) = self.past_searches().nth(at).map(str::to_lowercase) else { return };
         self.grid.search = Some(text);
         self.fill_grid(None);
-        // It may have led to a game that is gone.
+        // It may lead to a game that is gone.
         self.grid.part = if self.grid.shown.is_empty() { Part::Keys } else { Part::Games };
     }
 
@@ -456,7 +456,7 @@ impl App {
         let filters = &self.grid.filters;
         let at = filters.iter().position(|(filter, _)| *filter == self.grid.filter).unwrap_or(0);
         let next = filters[at.saturating_add_signed(step).min(filters.len() - 1)].0;
-        // Out of an open collection, back to all of them.
+        // From an open collection back to all of them.
         if self.grid.open.take().is_some() && next == self.grid.filter {
             return self.sort_grid();
         }
@@ -511,12 +511,10 @@ impl App {
         }
     }
 
-    // ---- Several at once ----
-
-    /// Starts choosing games. Those that are in the collection already are chosen from the start.
-    pub fn choose_games(&mut self, into: Option<Into>) {
+    /// Starts selecting games. Those already in the collection start selected.
+    pub fn choose_games(&mut self, into: Option<Target>) {
         let known = match into {
-            Some(Into::Known(id)) => self.config.library.collection(id).map(|collection| collection.games.clone()),
+            Some(Target::Known(id)) => self.config.library.collection(id).map(|collection| collection.games.clone()),
             _ => None,
         };
         let games = match into {
@@ -547,8 +545,8 @@ impl App {
         let Some(into) = marks.into else { return self.sort_grid() };
         let library = &mut self.config.library;
         let id = match into {
-            Into::Known(id) => Some(id),
-            Into::New => {
+            Target::Known(id) => Some(id),
+            Target::New => {
                 let name = library.spare_name("My collection");
                 library.collect(&name, None)
             }
@@ -559,12 +557,12 @@ impl App {
         library.sort_in(id, marks.games.iter().map(String::as_str), true);
         self.save();
         self.show_tile(id);
-        if into == Into::New {
+        if into == Target::New {
             self.name_collection(id);
         }
     }
 
-    /// Goes to a collection among the others.
+    /// Selects the tile of a collection.
     pub fn show_tile(&mut self, id: u32) {
         (self.grid.filter, self.grid.open, self.grid.part) = (Filter::Collections, None, Part::Tiles);
         self.close_sift();
@@ -574,7 +572,7 @@ impl App {
         self.cue = Some(crate::sound::Cue::Shelf);
     }
 
-    /// There is a line below the games that leads to the settings.
+    /// The line below the games that leads to the settings.
     pub fn grid_hint(&self) -> Option<&'static str> {
         let empty = self.grid.depth() > 0 || self.grid.search.is_some() || self.grid.shown.is_empty();
         self.steam_hint().filter(|_| !empty)
@@ -593,7 +591,7 @@ impl App {
                 self.grid.part = Part::Tiles;
                 self.open_tile(at);
             }
-            // The panel and what it found are next to each other.
+            // The panel and its results are next to each other.
             (Action::TabStep(step), _) if self.grid.sift.is_some() => {
                 self.grid.part = if step > 0 && before.is_some() { Part::Games } else { Part::Panel };
             }
@@ -663,7 +661,7 @@ impl App {
             (Action::Left, Part::Keys) => self.grid.key -= 1,
             (Action::Right, Part::Keys) => self.grid.key = (self.grid.key + 1).min(KEYS - 1),
             (Action::Down, Part::Keys) if before.is_some() => self.grid.part = Part::Games,
-            // Whoever types on a keyboard has no use for the letters on the screen.
+            // On a keyboard the letters on the screen are not needed.
             (Action::Accept, Part::Keys) if !self.gamepad => {
                 if before.is_some() {
                     self.grid.part = Part::Games;
@@ -717,7 +715,7 @@ impl App {
         }
     }
 
-    /// Whether a game has to say where it is played.
+    /// The console of a game, if its platform should be shown.
     pub fn console(game: &Game) -> Option<&str> {
         (game.source == Source::Emulated).then_some(&*game.platform)
     }
@@ -726,25 +724,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{state::Button, worker::Msg};
-    use onlauncher_core::{Config, LaunchTarget, library::owned::Owned};
+    use crate::{
+        state::Button,
+        testing::{self, go},
+        worker::Msg,
+    };
+    use onlauncher_core::{Config, library::owned::Owned};
 
     fn game(title: &str) -> Game {
-        Game {
-            id: title.into(),
-            title: title.into(),
-            source: Source::Steam,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        }
+        testing::game(title, title, Source::Steam)
     }
 
     fn owned(titles: &[&str]) -> Msg {
@@ -763,11 +751,6 @@ mod tests {
         app.act(Action::AllGames, &Worker::default());
         app.grid.columns = 3;
         app
-    }
-
-    fn go(app: &mut App, actions: &[Action]) {
-        let worker = Worker::default();
-        actions.iter().for_each(|&action| app.act(action, &worker));
     }
 
     fn titles(app: &App) -> Vec<&str> {
@@ -801,7 +784,7 @@ mod tests {
         assert_eq!((selected(&app), app.grid.selected), ("y", 4));
         app.receive(library(&["a", "b", "y"]));
         assert_eq!((selected(&app), app.installs(), app.games.len()), ("y", false, 5));
-        // The answer to an earlier question.
+        // The answer to an earlier request.
         app.stores.asked = 2;
         app.receive(owned(&[]));
         assert_eq!(app.games.len(), 5);
@@ -837,7 +820,7 @@ mod tests {
         assert_eq!(names(&app), ["All", "Playing", "Collections"]);
         go(&mut app, &[Action::PageStep(1)]);
         assert_eq!(titles(&app), ["c"]);
-        // An empty shelf stays until it is left.
+        // An empty shelf stays until the user leaves it.
         app.config.shelves.clear();
         app.sort_grid();
         assert!(app.grid.shown.is_empty() && names(&app).len() == 3);

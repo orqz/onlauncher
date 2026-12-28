@@ -1,7 +1,7 @@
 //! Opens onlauncher from anywhere: L1 + L2 + R1 + R2 and the PS or Xbox button, all held together.
 //!
-//! A small copy of this program without a window waits for it. The system starts that copy at login, and it ends by
-//! itself when the switch in the settings goes off.
+//! A second process of this program without a window waits for it. The system starts it at login, and it ends when the
+//! switch in the settings is turned off.
 use gilrs::Button;
 use onlauncher_core::{autostart::watcher, data_dir};
 use std::{
@@ -11,16 +11,16 @@ use std::{
 
 const BUTTONS: [Button; 5] =
     [Button::LeftTrigger, Button::LeftTrigger2, Button::RightTrigger, Button::RightTrigger2, Button::Mode];
-/// How long it takes to notice that it is no longer wanted.
+/// How often it checks whether it is still wanted.
 const LOOK: Duration = Duration::from_secs(5);
-/// Steam shows a copy of every controller, so one press can come twice.
+/// Steam adds a copy of every controller, so one press can come twice.
 const ONCE: Duration = Duration::from_secs(2);
 
 pub fn is_watcher() -> bool {
     std::env::args_os().any(|arg| arg == watcher::FLAG)
 }
 
-/// Says when all buttons are down. They have to come up again before it counts another time.
+/// Reports when all buttons are down. They have to be released before it counts again.
 #[derive(Default)]
 struct Combo {
     held: HashSet<gilrs::GamepadId>,
@@ -41,7 +41,7 @@ impl Combo {
     }
 }
 
-/// Runs until the switch is off, or until something else on this PC does the same.
+/// Runs until the switch is off, or until another process does the same.
 pub fn watch() {
     let lock =
         std::fs::create_dir_all(data_dir()).and_then(|()| std::fs::File::create(data_dir().join("watching.lock")));
@@ -64,7 +64,7 @@ pub fn watch() {
             }
         }
         let Some(event) = event else {
-            // It must not spin when reading fails for good.
+            // It must not use a full core when reading keeps failing.
             std::thread::sleep(Duration::from_millis(1));
             continue;
         };

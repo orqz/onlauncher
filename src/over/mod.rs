@@ -1,7 +1,7 @@
-//! The menu over a running game. A press of the PS or Xbox button opens it, and the game goes on behind it.
+//! The menu over a running game. A press of the PS or Xbox button opens it, while the game goes on behind it.
 //!
-//! onlauncher has no window of its own at that time. The menu is on a surface that exists only while it is open, so a
-//! closed menu costs nothing.
+//! onlauncher has no window at that time. The menu is on a surface that exists only while it is open, so a closed menu
+//! costs nothing.
 mod hand;
 mod menu;
 mod pads;
@@ -41,32 +41,32 @@ use typing::Typing;
 
 /// The renderer may use a surface this much longer than its window exists.
 const LATE: f32 = 0.5;
-/// How long a message stays.
+/// Seconds a message stays.
 const NOTE: f32 = 2.6;
-/// The same for one that nobody waits for.
+/// The same for a reminder, which the user does not expect.
 const REMINDER: f32 = 8.0;
-/// How long a row is held to end a game by force.
+/// Seconds to hold a row to end a game by force.
 const HOLD: f32 = 1.2;
-/// From holding a direction until it repeats, and from one repeat to the next.
+/// Seconds until a held direction repeats, and between two repeats.
 const REPEAT: [f32; 2] = [0.4, 0.12];
-/// How long the red dot stays. The recorder takes the whole screen, so it would be in all of the video.
+/// How long the red dot is visible. The recorder takes the whole screen, so it would be in all of the video.
 const DOT: Duration = Duration::from_secs(3);
 
 pub fn plugin(app: &mut bevy::app::App) {
     let (tell, said) = mpsc::channel();
     let waker = (**app.world().resource::<EventLoopProxyWrapper>()).clone();
     app.insert_resource(Over::new(Voice { tell, round: 0, waker }, said))
-        .add_systems(Update, (tend, menu::draw).chain().after(crate::views::Draw).before(crate::parts::Animate));
+        .add_systems(Update, (update, menu::draw).chain().after(crate::views::Draw).before(crate::parts::Animate));
 }
 
-/// What a job of its own found out.
+/// Results of work in the background.
 enum Said {
     Obs(Option<&'static str>),
-    /// Whether Discord is open, and whether the game shows numbers, if it can.
+    /// Whether Discord is open, and whether the overlay is visible, if the game has it.
     Around(bool, Option<bool>),
-    /// The window to type in is there.
+    /// The window to type in is ready.
     Visit(Result<Box<Visit>, String>),
-    /// The game was asked to close, or ended by force.
+    /// The result of asking the game to close, or of ending it.
     Closing(Result<usize, String>),
     Picture(Result<std::path::PathBuf, String>),
 }
@@ -74,18 +74,18 @@ enum Said {
 #[derive(Clone)]
 struct Voice {
     tell: mpsc::Sender<(u64, Said)>,
-    /// Goes up when a game is over. What was asked for that one is not for the next.
+    /// Goes up when a game is over, so that late results are not used for the next one.
     round: u64,
     waker: EventLoopProxy<WinitUserEvent>,
 }
 
-/// Answers to what an earlier game asked are dropped. A window that made room for one is put back by `typing::tidy`.
-fn heard(said: &mpsc::Receiver<(u64, Said)>, round: u64) -> Vec<Said> {
+/// Drops results that belong to an earlier game. A window that made room for one is restored by `typing::tidy`.
+fn results(said: &mpsc::Receiver<(u64, Said)>, round: u64) -> Vec<Said> {
     said.try_iter().filter(|(asked, _)| *asked == round).map(|(_, said)| said).collect()
 }
 
 impl Voice {
-    /// Does something slow without holding up the picture.
+    /// Runs slow work on a thread.
     fn run(&self, job: impl FnOnce() -> Said + Send + 'static) {
         let voice = self.clone();
         std::thread::spawn(move || {
@@ -99,32 +99,32 @@ impl Voice {
     }
 }
 
-/// Whether the keyboard on screen is drawn from here.
+/// Whether the on-screen keyboard is drawn here.
 pub fn is_typing(over: Res<Over>) -> bool {
     over.open.is_some()
 }
 
-/// The way to Discord, which takes a moment. There is never more than one.
+/// The switch to Discord, which takes a moment. There is never more than one.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 enum Asks {
     #[default]
     Nothing,
     Wanted,
-    /// The menu was closed before it was there.
+    /// The menu was closed before it was ready.
     Unwanted,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Arrival {
     Type,
-    /// Nobody waits for it any more.
+    /// It is no longer wanted.
     Back,
-    /// The keyboard is open already, and going back would leave it writing into the game.
+    /// The keyboard is open already. Going back would leave it typing into the game.
     Nothing,
 }
 
 impl Asks {
-    /// Whether to set off now.
+    /// Whether the switch should start now.
     fn ask(&mut self) -> bool {
         std::mem::replace(self, Asks::Wanted) == Asks::Nothing
     }
@@ -144,13 +144,13 @@ impl Asks {
     }
 }
 
-/// The surface and what is drawn on it.
+/// The surface and its content.
 struct Open {
     sheet: WindowWrapper<Sheet>,
     window: Entity,
     camera: Entity,
     root: Entity,
-    /// When the button was pressed, until the menu is known to be visible.
+    /// When the button was pressed, until the menu is visible.
     pressed: Option<Instant>,
 }
 
@@ -160,24 +160,24 @@ pub struct Over {
     shell: Option<Mutex<Shell>>,
     pads: Option<Mutex<Pads>>,
     open: Option<Open>,
-    /// Surfaces that are gone, and for how long they are still needed.
+    /// Closed surfaces, and how long they are still needed.
     old: Vec<(WindowWrapper<Sheet>, f32)>,
     menu: Option<Menu>,
     typing: Option<Typing>,
     asks: Asks,
-    /// What the keyboard on screen is drawn in.
+    /// The root of the on-screen keyboard.
     keyboard: Option<Entity>,
-    /// The numbers were shown or hidden for this game only.
+    /// The overlay was shown or hidden for this game only.
     changed: bool,
     /// A message, and how long it stays.
     note: Option<(String, f32)>,
-    /// Says how long it has been, when the user wants that for this game.
+    /// Shows the playtime, if the user wants that for this game.
     reminder: Option<Reminder>,
     recording: Option<(Mutex<Recording>, Option<Dot>)>,
-    /// The game that a picture is wanted of, once the menu is out of the way.
+    /// The game to take a screenshot of once the menu is closed.
     shooting: Option<String>,
     screen: Option<String>,
-    /// The monitor that the game is on. None leaves the choice to the desktop.
+    /// The monitor that the game is on. None lets the desktop choose.
     place: Option<String>,
     pressed: Option<Instant>,
     obs: Option<&'static str>,
@@ -193,7 +193,7 @@ pub struct Over {
 }
 
 impl Over {
-    /// Nothing is drawn, and nothing has to be.
+    /// Nothing is drawn or needs to be.
     fn is_idle(&self) -> bool {
         self.open.is_none() && self.old.is_empty() && self.shooting.is_none()
     }
@@ -211,6 +211,85 @@ impl Over {
         }
     }
 
+    /// Neither the menu nor the keyboard is open.
+    fn is_closed(&self) -> bool {
+        self.menu.is_none() && self.typing.is_none()
+    }
+
+    fn press(&mut self, news: News, game: &Running, app: &mut App, worker: &Worker) {
+        match news {
+            News::Guide(_) if self.typing.is_some() => self.stop_typing(app),
+            News::Guide(_) if self.menu.is_some() => self.close_menu(),
+            News::Guide(at) => self.open_menu(at, game),
+            News::Button(Button::Place(place), down, brand) => {
+                let comfort = &app.config.comfort;
+                let job = Buttons::new(brand, comfort.swap, &comfort.buttons).job(place);
+                if app.brand != brand {
+                    app.brand = brand;
+                }
+                if let Some(typing) = &mut self.typing {
+                    match (job, down) {
+                        (Place::Right, true) => self.stop_typing(app),
+                        (job, true) => typing.press(job, app),
+                        (job, false) => typing.let_go(job, app),
+                    }
+                    return;
+                }
+                match (job, down) {
+                    (Place::Bottom, true) => self.accept(game, app, worker),
+                    (Place::Bottom, false) => self.holding = None,
+                    (Place::Right, true) => self.back(app),
+                    _ => {}
+                }
+            }
+            News::Button(way, true, _) => self.go(way, app),
+            News::Button(way, false, _) => {
+                self.direction = self.direction.filter(|(held, _)| *held != way);
+            }
+            News::Stick(across, along, right)
+                if let Some(typing) = &mut self.typing
+                    && (right || typing.scrolls(app)) =>
+            {
+                typing.lean(Vec2::new(across, along), right);
+            }
+            News::Stick(across, along, false) => {
+                let way = match (across.abs() > along.abs(), across < 0.0, along < 0.0) {
+                    (true, true, _) => Button::Left,
+                    (true, false, _) => Button::Right,
+                    (false, _, true) => Button::Up,
+                    (false, _, false) => Button::Down,
+                };
+                let held = self.direction.is_some_and(|(held, _)| held == way);
+                let tilt = across.abs().max(along.abs());
+                if tilt > 0.6 && !held {
+                    self.go(way, app);
+                } else if tilt < 0.35 {
+                    self.direction = None;
+                }
+            }
+            News::Stick(..) => {}
+        }
+    }
+
+    fn take_answer(&mut self, said: Said, app: &mut App) {
+        match said {
+            Said::Obs(note) => self.obs = note,
+            Said::Around(discord, numbers) => self.around = (discord, numbers),
+            Said::Visit(visit) => match (self.asks.arrive(self.menu.is_some(), self.typing.is_some()), visit) {
+                (Arrival::Type, Ok(visit)) => self.type_into(*visit, app),
+                (Arrival::Type, Err(problem)) => {
+                    self.say(problem);
+                    self.close_menu();
+                }
+                (Arrival::Back, Ok(visit)) => visit.back(),
+                _ => {}
+            },
+            Said::Closing(Ok(_)) => {}
+            Said::Closing(Err(problem)) | Said::Picture(Err(problem)) => self.say(problem),
+            Said::Picture(Ok(_)) => self.say("Screenshot saved"),
+        }
+    }
+
     /// Goes back to the game, which gets the controller again.
     fn stop_typing(&mut self, app: &mut App) {
         let Some(typing) = self.typing.take() else { return };
@@ -223,7 +302,7 @@ impl Over {
     }
 }
 
-fn tend(
+fn update(
     time: Res<Time>,
     real: Res<Time<Real>>,
     trip: Res<Trip>,
@@ -244,7 +323,7 @@ fn tend(
     let game = aside.running(real.elapsed_secs());
     if game.is_none() {
         over.reminder = None;
-        // Ends the file as well.
+        // This also ends the file.
         if let Some((recording, _)) = &mut over.recording
             && let Ok(recording) = recording.get_mut()
         {
@@ -262,7 +341,7 @@ fn tend(
         (over.pads, over.note, over.shooting, over.asked) = (None, None, None, false);
         over.tear_down(&mut commands);
         over.look_after(dt, &mut app);
-        lend(false, &mut app);
+        share_quick(false, &mut app);
         over.loads = false;
         return;
     };
@@ -278,7 +357,7 @@ fn tend(
         let after = app.playing.as_ref().and_then(|id| app.config.start(id).remind);
         Reminder::new(after, after.is_some())
     });
-    // Another message goes first.
+    // Other messages go first.
     if over.note.is_none()
         && over.shooting.is_none()
         && let Some(words) = reminder.due(Duration::from_secs_f32(game.played.max(0.0)))
@@ -291,59 +370,10 @@ fn tend(
         _ => vec![],
     };
     for news in news {
-        match news {
-            News::Guide(_) if over.typing.is_some() => over.stop_typing(&mut app),
-            News::Guide(_) if over.menu.is_some() => over.close_menu(),
-            News::Guide(_) if over.shell.is_none() => return aside.call(),
-            News::Guide(at) => over.open_menu(at, &game),
-            News::Button(Button::Place(place), down, brand) => {
-                let comfort = &app.config.comfort;
-                let job = Buttons::new(brand, comfort.swap, &comfort.buttons).job(place);
-                if app.brand != brand {
-                    app.brand = brand;
-                }
-                if let Some(typing) = &mut over.typing {
-                    match (job, down) {
-                        (Place::Right, true) => over.stop_typing(&mut app),
-                        (job, true) => typing.press(job, &mut app),
-                        (job, false) => typing.let_go(job, &mut app),
-                    }
-                    continue;
-                }
-                match (job, down) {
-                    (Place::Bottom, true) => over.accept(&game, &mut app, &worker),
-                    (Place::Bottom, false) => over.holding = None,
-                    (Place::Right, true) => over.back(&mut app),
-                    _ => {}
-                }
-            }
-            News::Button(way, true, _) => over.go(way, &mut app),
-            News::Button(way, false, _) => {
-                over.direction = over.direction.filter(|(held, _)| *held != way);
-            }
-            News::Stick(across, along, right)
-                if let Some(typing) = &mut over.typing
-                    && (right || typing.scrolls(&app)) =>
-            {
-                typing.lean(Vec2::new(across, along), right);
-            }
-            News::Stick(across, along, false) => {
-                let way = match (across.abs() > along.abs(), across < 0.0, along < 0.0) {
-                    (true, true, _) => Button::Left,
-                    (true, false, _) => Button::Right,
-                    (false, _, true) => Button::Up,
-                    (false, _, false) => Button::Down,
-                };
-                let held = over.direction.is_some_and(|(held, _)| held == way);
-                let tilt = across.abs().max(along.abs());
-                if tilt > 0.6 && !held {
-                    over.go(way, &mut app);
-                } else if tilt < 0.35 {
-                    over.direction = None;
-                }
-            }
-            News::Stick(..) => {}
+        if matches!(news, News::Guide(_)) && over.is_closed() && over.shell.is_none() {
+            return aside.call();
         }
+        over.press(news, &game, &mut app, &worker);
     }
     if let Some((way, left)) = over.direction {
         over.direction = Some((way, left - dt));
@@ -361,27 +391,12 @@ fn tend(
         }
     }
 
-    let said: Vec<_> = over.said.get_mut().map(|said| heard(said, over.voice.round)).unwrap_or_default();
+    let said: Vec<_> = over.said.get_mut().map(|said| results(said, over.voice.round)).unwrap_or_default();
     for said in said {
-        match said {
-            Said::Obs(note) => over.obs = note,
-            Said::Around(discord, numbers) => over.around = (discord, numbers),
-            Said::Visit(visit) => match (over.asks.arrive(over.menu.is_some(), over.typing.is_some()), visit) {
-                (Arrival::Type, Ok(visit)) => over.type_into(*visit, &mut app),
-                (Arrival::Type, Err(problem)) => {
-                    over.say(problem);
-                    over.close_menu();
-                }
-                (Arrival::Back, Ok(visit)) => visit.back(),
-                _ => {}
-            },
-            Said::Closing(Ok(_)) => {}
-            Said::Closing(Err(problem)) | Said::Picture(Err(problem)) => over.say(problem),
-            Said::Picture(Ok(_)) => over.say("Screenshot saved"),
-        }
+        over.take_answer(said, &mut app);
     }
     if let Some(typing) = &mut over.typing {
-        typing.tend(dt, &mut app);
+        typing.update(dt, &mut app);
     }
     over.look_after(dt, &mut app);
     if let Some((_, left)) = &mut over.note {
@@ -390,7 +405,7 @@ fn tend(
             over.note = None;
         }
     }
-    // The picture is of the game alone.
+    // The picture shows only the game.
     if over.open.is_none()
         && over.old.is_empty()
         && let Some(title) = over.shooting.take()
@@ -424,8 +439,8 @@ fn tend(
         menu.facts =
             Facts { title: game.title, played: game.played, recording, asked, force, held, battery, discord, numbers };
     }
-    lend(over.menu.is_some(), &mut app);
-    // Everything was put away for the game. The menu has a few pictures as well.
+    share_quick(over.menu.is_some(), &mut app);
+    // All pictures were freed for the game, but the menu needs a few.
     let loads = over.open.is_some();
     if std::mem::replace(&mut over.loads, loads) != loads {
         if loads {
@@ -439,8 +454,8 @@ fn tend(
     }
 }
 
-/// The menu shows the music and the volume from the quick menu, which then keeps an eye on them.
-fn lend(lent: bool, app: &mut App) {
+/// The menu shows the music and the volume from the quick menu, which then keeps them up to date.
+fn share_quick(lent: bool, app: &mut App) {
     if app.quick.lent != lent {
         (app.quick.lent, app.quick.page) = (lent, quick::Page::Main);
     }
@@ -500,7 +515,7 @@ impl Over {
         });
     }
 
-    /// The controller stays with onlauncher until this is over.
+    /// Starts typing. onlauncher keeps the controller until that is over.
     fn type_into(&mut self, visit: Visit, app: &mut App) {
         let shell = self.shell.as_mut().and_then(|shell| shell.get_mut().ok());
         let Some((hand, mouse)) = shell.and_then(|shell| Some((shell.hand()?, shell.mouse()))) else {
@@ -579,14 +594,14 @@ impl Over {
                 self.asked = true;
                 let stopper = game.stopper.clone();
                 self.voice.run(move || Said::Closing(stopper.ask()));
-                // It may have a question of its own, such as whether to save.
+                // The game may ask something, such as whether to save.
                 self.close_menu();
             }
             Spot::Wait => {}
             Spot::Force => self.holding = Some(0.0),
             Spot::Quick(spot) => {
                 app.press_quick(spot, worker);
-                // Leads to the choice of outputs, or back from it.
+                // Opens or closes the choice of outputs.
                 match spot {
                     quick::Spot::SoundTo => {
                         let at = app.quick.facts.speakers.as_ref().map_or(0, |speakers| speakers.at);
@@ -634,7 +649,7 @@ impl Over {
         let sheet = shell.cover(self.place.as_deref());
         let ready = shell.wait(&sheet).and_then(|size| Some((size, surface::handle(&sheet)?)));
         let Some((size, handle)) = ready else {
-            // Better no menu than a controller that does nothing.
+            // Without a surface the controller must stay with the game.
             shell.forget(&sheet);
             self.note = None;
             return self.close_menu();
@@ -653,7 +668,7 @@ impl Over {
         let mut entity = commands.spawn_empty();
         entity.queue(move |mut entity: EntityWorldMut| {
             entity.insert((window, handle));
-            // Bevy opens a window of its own for everything that has these.
+            // Bevy opens a window of its own for entities with these.
             entity.remove::<CursorOptions>();
         });
         let window = entity.id();
@@ -684,7 +699,7 @@ impl Over {
         self.old.push((open.sheet, LATE));
     }
 
-    /// For what goes on whether or not the menu is there.
+    /// Work that goes on whether the menu is open or not.
     fn look_after(&mut self, dt: f32, app: &mut App) {
         let shell = self.shell.as_mut().and_then(|shell| shell.get_mut().ok());
         for (_, left) in &mut self.old {
@@ -748,20 +763,20 @@ mod tests {
         let (tell, said) = mpsc::channel();
         tell.send((1, Said::Visit(Ok(Box::new(Visit::stay()))))).unwrap();
         tell.send((2, Said::Around(true, None))).unwrap();
-        assert!(matches!(heard(&said, 2)[..], [Said::Around(true, None)]));
+        assert!(matches!(results(&said, 2)[..], [Said::Around(true, None)]));
     }
 
     #[test]
-    fn a_closed_menu_wants_nothing() {
+    fn a_closed_menu_requests_nothing() {
         let mut asks = Asks::default();
         asks.ask();
         asks.forget();
         assert_eq!(asks.arrive(false, false), Arrival::Back);
-        // Opened again at once, without asking.
+        // Opened again at once, without a new request.
         asks.ask();
         asks.forget();
         assert_eq!(asks.arrive(true, false), Arrival::Back);
-        // Asked again before the first answer.
+        // Requested again before the first answer.
         asks.ask();
         asks.forget();
         assert!(!asks.ask());

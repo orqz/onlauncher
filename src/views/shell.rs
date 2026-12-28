@@ -1,33 +1,30 @@
-//! What stays on every screen: the logo, the menu and the profile.
+//! The parts on every screen: the logo, the menu and the profile.
 use super::{Draw, differs, unit};
 use crate::{
     backdrop::{Boot, INSET},
     clock,
     friends::Friends,
     input::Click,
-    motion::{Feel, Spring, Still, snap, stretch},
+    motion::{Feel, Spring, Still, passed, snap, stretch},
     parts::{
-        self, Covered, Exit, Flow, Icon, Line, Paint, Pose, Press, at, avatar, dark_pill, filling, icon, label, plate,
+        Covered, Exit, Flow, Icon, Line, Paint, Pose, Press, at, avatar, centered, dark_pill, filling, icon, label,
+        plate,
     },
     state::{Action, App, Tab, Zone},
     theme,
 };
 use bevy::prelude::*;
 
-/// Distance of everything that floats from the edge of the screen.
+/// Distance of floating parts from the edge of the screen.
 pub const EDGE: f32 = INSET + 46.0;
 pub const TOP: f32 = INSET + 40.0;
-/// Size of the logo and the width of the menu.
-pub const LOGO: f32 = 76.0;
-/// Size of the circle the logo starts as. The shader opens the window from the same size.
-const CIRCLE: f32 = 168.0;
-/// Size of a menu button, and from one to the next.
+/// The width of the menu.
+pub const LOGO: f32 = crate::logo::SIZE;
+/// Size of a menu button, and the distance from one to the next.
 const BUTTON: f32 = 64.0;
 const PITCH: f32 = 74.0;
 const PADDING: f32 = 6.0;
 
-#[derive(Component)]
-struct Logo;
 #[derive(Component)]
 struct MenuPlate;
 #[derive(Component)]
@@ -36,51 +33,16 @@ struct MenuIcon;
 struct Clock;
 #[derive(Component)]
 struct Profile;
-/// The colours of something in the profile, also while the pill is white.
+/// The colours of a part of the profile, also while the pill is white.
 #[derive(Component)]
 struct Turns(Color, Color);
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.add_systems(Startup, setup)
-        .add_systems(Update, (logo, build.run_if(ready), menu, profile, light, tick).chain().in_set(Draw));
+    app.add_systems(Update, (build.run_if(ready), menu, profile, light, tick).chain().in_set(Draw));
 }
 
 fn ready(boot: Res<Boot>, mut done: Local<bool>) -> bool {
-    boot.ready() && !std::mem::replace(&mut *done, boot.ready())
-}
-
-fn setup(mut commands: Commands) {
-    let place = Node { position_type: PositionType::Absolute, left: px(EDGE), top: px(TOP), ..default() };
-    commands.spawn((
-        Logo,
-        parts::logo(place),
-        Press::default(),
-        Click(Action::Open(Tab::Library)),
-        Exit::towards(0, Vec2::new(0.0, -200.0)),
-        GlobalZIndex(20),
-    ));
-}
-
-/// The logo starts large in the middle and goes to its corner while the window opens.
-fn logo(
-    time: Res<Time>,
-    boot: Res<Boot>,
-    still: Res<Still>,
-    window: Single<&Window>,
-    scale: Res<UiScale>,
-    mut pose: Single<&mut Pose, With<Logo>>,
-    mut away: Local<Option<Spring>>,
-) {
-    let mut spring = away.unwrap_or(Spring::rest(1.0));
-    if boot.opening() {
-        spring.follow(0.0, still.feel(Feel::from(9.5)), time.delta_secs().min(0.033));
-    }
-    *away = Some(spring);
-    let middle = window.size() / scale.0 / 2.0;
-    let corner = Vec2::new(EDGE, TOP) + LOGO / 2.0;
-    let size = boot.circle.at.max(0.0) * (1.0 + (CIRCLE / LOGO - 1.0) * spring.at);
-    let wanted = Pose { at: (middle - corner) * spring.at, scale: Vec2::splat(size), ..**pose };
-    pose.set_if_neq(wanted);
+    boot.settled() && !std::mem::replace(&mut *done, boot.settled())
 }
 
 /// Spawns the rest once the window is open, each part coming from its own edge.
@@ -97,11 +59,7 @@ fn build(mut commands: Commands) {
         overflow: Overflow::clip(),
         ..default()
     };
-    let button = |index: usize| Node {
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..at(PADDING, PADDING + index as f32 * PITCH, BUTTON, BUTTON)
-    };
+    let button = |index: usize| centered(at(PADDING, PADDING + index as f32 * PITCH, BUTTON, BUTTON));
     let menu = (
         dark_pill(node),
         Flow::arrive(0, Vec2::new(-160.0, 0.0)),
@@ -143,7 +101,7 @@ fn build(mut commands: Commands) {
     ));
 }
 
-/// The white circle goes to the current screen.
+/// Moves the white circle to the current screen.
 fn menu(
     time: Res<Time>,
     app: Res<App>,
@@ -157,12 +115,11 @@ fn menu(
     mut gone: Local<Spring>,
 ) {
     let Some(mut plate) = plate else { return };
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let index = Tab::ALL.iter().position(|tab| *tab == app.tab).unwrap_or(0);
     place.follow(snap(index as f32 * PITCH, unit(&window, &scale)), still.feel(Feel::POP), dt);
     focus.follow(app.menu as u8 as f32, Feel::QUICK, dt);
-    // Stretches more than the plate of the list, since it is small and round.
-    // On You the profile is white in its place.
+    // Stretches more than the plate of the list, since it is small and round. On You the profile is white instead.
     gone.follow((app.tab == Tab::You && !app.menu) as u8 as f32, still.feel(Feel::QUICK), dt);
     let shape = stretch(place.speed() * 2.2) * (1.0 + 0.07 * focus.at) * (1.0 - gone.at);
     let wanted = Pose { at: Vec2::new(0.0, place.at), scale: shape, ..**plate };
@@ -193,11 +150,7 @@ fn profile(
     if !differs(&mut shown, (friends.connected, app.installed)) {
         return;
     }
-    let status = match (friends.connected, app.installed) {
-        (true, _) => "Online".into(),
-        (false, 1) => "1 game".into(),
-        (false, games) => format!("{games} games"),
-    };
+    let status = if friends.connected { "Online".into() } else { crate::words::games(app.installed) };
     let name = user();
     commands.entity(*root).despawn_related::<Children>().with_children(|row| {
         row.spawn((
@@ -232,7 +185,7 @@ fn light(
 ) {
     let Some(root) = root else { return };
     let (root, mut pose) = root.into_inner();
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let focus = app.tab == Tab::Library && app.zone == Zone::Profile && !app.page_open && !app.menu;
     lit.follow((app.tab == Tab::You || focus) as u8 as f32, Feel::QUICK, dt);
     grown.follow(focus as u8 as f32, still.feel(Feel::POP), dt);
@@ -246,7 +199,7 @@ fn light(
         if let (Ok(Turns(dark, white)), Ok(mut paint)) = (turns.get(part), paints.get_mut(part)) {
             paint.set_if_neq(Paint(dark.mix(white, light)));
         }
-        // The ring that keeps the dot apart from the picture.
+        // The ring that separates the dot from the picture.
         if let Ok(mut line) = lines.get_mut(part)
             && line.0.alpha() > 0.0
         {

@@ -1,10 +1,11 @@
 //! The PC around onlauncher: turning it off, its volume, the music that plays and its battery.
 //!
-//! Everything goes through [`Desk`]. Tests and scripted screenshots only ever get [`Pretend`], which changes nothing.
+//! Everything goes through [`Desk`]. Tests only ever get [`Pretend`], which changes nothing.
 #![cfg_attr(feature = "throwaway-home", allow(dead_code))]
 mod battery;
 mod music;
 mod network;
+#[cfg(any(test, feature = "throwaway-home"))]
 mod pretend;
 // Left out of tests altogether, so that no mistake in one can reach the PC.
 #[cfg(not(any(test, feature = "throwaway-home")))]
@@ -14,6 +15,7 @@ mod volume;
 
 pub use battery::Charge;
 pub use music::{Picture, Press, Song, sleeve};
+#[cfg(any(test, feature = "throwaway-home"))]
 pub use pretend::Pretend;
 pub(crate) use run::{run, without_window};
 pub use volume::{Output, Speakers};
@@ -21,7 +23,7 @@ pub use volume::{Output, Speakers};
 use crate::play::Crowd;
 use std::sync::Arc;
 
-/// Longer than any title that still fits on screen.
+/// Longer than any title that fits on screen.
 const LONGEST: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +35,7 @@ pub enum Power {
 
 /// Every call may take a moment, so make them from a worker.
 pub trait Desk: Send + Sync {
-    /// What this PC lets the user do without a password.
+    /// What this PC allows without a password.
     fn powers(&self) -> Vec<Power>;
     fn power(&self, power: Power) -> Result<(), String>;
     /// None when the volume can't be read here.
@@ -46,33 +48,24 @@ pub trait Desk: Send + Sync {
     /// `before` is the player shown until now, which stays if it can.
     fn song(&self, before: Option<&str>) -> Option<Song>;
     fn press(&self, song: &Song, press: Press) -> Result<(), String>;
-    /// The battery of the PC itself.
     fn battery(&self) -> Option<Charge>;
     /// Whether this PC is on a network. None when nobody can tell.
     fn online(&self) -> Option<bool>;
     /// What takes much memory, when there is little left.
     fn crowd(&self) -> Option<Crowd>;
-    /// Asks one of those programs to close, by its name in that list.
     fn close(&self, program: &str) -> Result<(), String>;
 }
 
-/// The real one, or one that only pretends.
 pub fn desk() -> Arc<dyn Desk> {
     #[cfg(not(any(test, feature = "throwaway-home")))]
-    if !is_scripted() {
-        return Arc::new(real::Real);
-    }
+    return Arc::new(real::Real);
+    #[cfg(any(test, feature = "throwaway-home"))]
     Arc::new(Pretend::default())
 }
 
-/// A script runs onlauncher to take screenshots, on a PC that somebody else is using.
-pub fn is_scripted() -> bool {
-    std::env::var_os("ONLAUNCHER_SHOTS").is_some()
-}
-
-/// Tests and scripts start nothing outside of onlauncher, on a PC that somebody else is using.
+/// Tests start nothing outside of onlauncher.
 pub(crate) fn only_pretends() -> bool {
-    cfg!(any(test, feature = "throwaway-home")) || is_scripted()
+    cfg!(any(test, feature = "throwaway-home"))
 }
 
 /// Text from another program, safe to show on one line.

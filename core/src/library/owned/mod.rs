@@ -16,7 +16,7 @@ use std::sync::Mutex;
 
 mod steam;
 
-/// Seconds between questions to Steam.
+/// Seconds between requests to Steam.
 const PAUSE: u64 = 24 * 60 * 60;
 /// Seconds until the next try after a failure. Doubles with every failure in a row.
 const FIRST_RETRY: u64 = 15 * 60;
@@ -77,7 +77,6 @@ fn file() -> PathBuf {
     cache_dir().join("owned.json")
 }
 
-/// Holds no key.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
@@ -133,7 +132,7 @@ impl Saved {
             Err(Trouble::Passing(problem)) => {
                 self.next = time + retry_after(self.failures);
                 self.failures = self.failures.saturating_add(1);
-                // The old list does well enough for a while.
+                // The old list will do for a while.
                 self.problem = self.steam.is_empty().then_some(problem);
             }
             Err(Trouble::Lasting(problem)) => {

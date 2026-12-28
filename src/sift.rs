@@ -1,5 +1,5 @@
-//! The panel that filters and sorts all games. Every change shows at once in the grid next to it.
-//! Drawn by `views::games::panel`.
+//! The panel that filters and sorts all games. Every change is visible at once in the grid next to it. Drawn by
+//! `views::games::panel`.
 use crate::{
     grid::{Filter, Part},
     sound::Cue,
@@ -10,7 +10,7 @@ use onlauncher_core::{
     library::{arrange::Choice, suggest::size},
 };
 
-/// Hours to choose from, then any.
+/// Hours to choose from. The last step is no limit.
 const HOURS: [u32; 9] = [2, 5, 10, 15, 20, 30, 40, 60, 100];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,7 +24,7 @@ pub enum Line {
     Console,
     Hidden,
     Sort,
-    /// How many games fit, and the buttons.
+    /// The number of results, and the buttons.
     End,
 }
 
@@ -45,18 +45,18 @@ impl Line {
     }
 }
 
-/// What a line shows at its end.
+/// The value at the end of a line.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Value {
     Words(String),
-    /// From 0 to 1, and in words.
+    /// From 0 to 1, and as text.
     Slider(f32, String),
     Switch(bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Button {
-    /// Keeps what was changed about a collection.
+    /// Saves the changed rule of a collection.
     Keep,
     Save,
     Clear,
@@ -72,7 +72,7 @@ impl Button {
     }
 }
 
-/// The choices of one line, in the place of the others.
+/// The choices of one line, shown in place of the lines.
 #[derive(Clone, PartialEq, Debug)]
 pub struct List {
     pub line: Line,
@@ -86,9 +86,9 @@ pub struct Sift {
     /// The button in focus on the last line.
     pub end: usize,
     pub list: Option<List>,
-    /// What could be asked for, and how many games that would show.
+    /// Possible choices, and the number of games for each.
     choices: Vec<(Choice, usize)>,
-    /// Games that may fit, but whose length is not known.
+    /// Games that may fit, but whose length is unknown.
     pub unknown: usize,
     /// The collection whose rule is being changed.
     pub changes: Option<u32>,
@@ -100,17 +100,16 @@ impl Sift {
     }
 }
 
-/// Something in the panel was clicked.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Spot {
     Line(usize),
     Choice(usize),
     Button(usize),
-    /// In the place of the games when none fits.
+    /// The button that is shown in place of the games when none fits.
     Clear,
 }
 
-/// How many filters are on.
+/// The number of active filters.
 pub fn count(rule: &Rule) -> usize {
     let lists = [
         rule.genres.is_empty(),
@@ -128,7 +127,7 @@ pub fn count(rule: &Rule) -> usize {
         + rule.years.is_some() as usize
 }
 
-/// What the choices of a line have in common.
+/// Whether a choice belongs to a line.
 fn is_of(line: Line, choice: &Choice) -> bool {
     matches!(
         (line, choice),
@@ -175,7 +174,7 @@ impl App {
         self.sort_grid();
     }
 
-    /// The filters stay on.
+    /// Closes the panel. The filters stay on.
     pub fn close_sift(&mut self) {
         if self.grid.sift.take().is_some() {
             if self.grid.part == Part::Panel {
@@ -185,7 +184,7 @@ impl App {
         }
     }
 
-    /// Runs whenever the grid is filled.
+    /// Updates the choices. Runs whenever the grid is filled.
     pub fn look_at_choices(&mut self) {
         if self.grid.sift.is_none() {
             return;
@@ -247,7 +246,7 @@ impl App {
         }
     }
 
-    /// The choices of the line that is open: words, more words, and whether it is chosen.
+    /// The choices of the open line: text, details, and whether it is selected.
     pub fn sift_list(&self) -> Vec<(String, String, bool)> {
         let Some(sift) = &self.grid.sift else { return vec![] };
         let Some(list) = &sift.list else { return vec![] };
@@ -373,7 +372,7 @@ impl App {
         self.sort_grid();
     }
 
-    /// Opens the choices of the line in focus, or flips it.
+    /// Opens the choices of the line in focus, or changes it directly.
     fn press_filter(&mut self) {
         let Some(line) = self.grid.sift.as_ref().map(Sift::line) else { return };
         if !matches!(line, Line::Genre | Line::Drive | Line::Console | Line::Sort) {
@@ -390,13 +389,13 @@ impl App {
         self.cue = Some(Cue::Open);
     }
 
-    /// Takes the choice in focus. Of most lines several can be on.
+    /// Selects or clears the choice in focus. Most lines allow several.
     fn take_choice(&mut self) {
         let Some(sift) = &mut self.grid.sift else { return };
         let Some(List { line, at }) = sift.list.clone() else { return };
         if line == Line::Sort {
             let (library, sort) = (&mut self.config.library, Sort::ALL[at.min(Sort::ALL.len() - 1)]);
-            // Once more turns it around.
+            // Choosing it again reverses the order.
             library.reversed = sort == library.sort && !library.reversed;
             library.sort = sort;
         } else if at == 0 {
@@ -483,7 +482,7 @@ impl App {
         }
     }
 
-    /// Changes what a collection is filled with, in the same panel.
+    /// Edits the rule of a collection in the same panel.
     pub fn change_collection(&mut self, id: u32) {
         let rule = self.config.library.collection(id).and_then(|collection| collection.rule.clone());
         self.set_filter(Filter::All);
@@ -495,7 +494,7 @@ impl App {
     }
 }
 
-/// What a collection with this rule is called until the user has a better idea.
+/// A suggested name for a collection with this rule.
 fn name_for(rule: &Rule) -> String {
     let mut words: Vec<String> = vec![];
     words.extend(rule.unplayed.then(|| "Never played".into()));
@@ -513,6 +512,7 @@ mod tests {
     use super::*;
     use crate::{
         state::Tab,
+        testing::go,
         worker::{Msg, Worker},
     };
     use onlauncher_core::{Config, library::facts::Facts};
@@ -531,10 +531,6 @@ mod tests {
         app.open_tab(Tab::Search, &Worker::default());
         app.open_grid();
         app
-    }
-
-    fn go(app: &mut App, actions: &[Action]) {
-        actions.iter().for_each(|&action| app.act(action, &Worker::default()));
     }
 
     #[test]

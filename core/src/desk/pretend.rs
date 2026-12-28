@@ -1,4 +1,4 @@
-//! A PC that does as it is told and is not there.
+//! A PC for tests. It only remembers what it was asked to do.
 use super::*;
 use crate::play::Heavy;
 use std::sync::{Mutex, PoisonError};
@@ -34,7 +34,7 @@ impl Default for Pretend {
 }
 
 impl Pretend {
-    /// What it was asked to do to the PC, oldest first.
+    /// Oldest first.
     pub fn asked(&self) -> Vec<Power> {
         self.with(|state| state.asked.clone())
     }

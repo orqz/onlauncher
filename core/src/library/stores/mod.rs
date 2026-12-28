@@ -1,10 +1,9 @@
-//! Games installed through other launchers.
 mod amazon;
 mod appinfo;
 mod battlenet;
 mod database;
 #[cfg(target_os = "linux")]
-mod desktop;
+pub(super) mod desktop;
 mod epic;
 mod galaxy;
 mod gog;

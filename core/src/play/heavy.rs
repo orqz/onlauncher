@@ -9,10 +9,10 @@ use std::path::Path;
 
 const MUCH: u64 = 1 << 30;
 const MOST: usize = 5;
-/// With this much memory left there is nothing to suggest.
+/// With this much memory left nothing is suggested.
 const ENOUGH: u64 = 8 << 30;
 
-/// There is little memory left, and these take much of it.
+/// Programs that take much of the memory while little is left.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Crowd {
     /// Bytes that are left.
@@ -23,11 +23,11 @@ pub struct Crowd {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heavy {
     pub name: String,
-    /// Bytes of memory, of all its parts together.
+    /// Bytes, of all its processes together.
     pub memory: u64,
 }
 
-/// None when there is enough memory, or nothing to close. Also where it is not known, which is everywhere but on Linux.
+/// None when there is enough memory or nothing to close. Only known on Linux.
 pub fn crowd() -> Option<Crowd> {
     let free = system_memory("MemAvailable:").filter(|free| *free < ENOUGH)?;
     let programs = group(&others(), memory);
@@ -41,14 +41,14 @@ fn others() -> Vec<Process> {
     processes
 }
 
-/// Bytes, by the name of a line in what Linux says about memory.
+/// Bytes of a line in `/proc/meminfo`.
 pub(crate) fn system_memory(name: &str) -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     kilobytes(text.lines().find_map(|line| line.strip_prefix(name))?)
 }
 
-/// Asks a program from [`crowd`] to close, as if its window was closed. Ask the user first: some programs lose what was
-/// not saved. The error is a sentence for the user.
+/// Asks a program from [`crowd`] to close, like closing its window. Ask the user first: some programs lose unsaved
+/// work. The error is a sentence for the user.
 pub fn close(name: &str) -> Result<(), String> {
     let processes = others();
     let parts: Vec<_> = processes.iter().filter(|process| name_in_list(process).as_deref() == Some(name)).collect();
@@ -63,15 +63,15 @@ pub fn close(name: &str) -> Result<(), String> {
     stop::send(&first, stop::system::ask).map(drop).map_err(|_| "The program could not be closed.".into())
 }
 
-/// Those that started the others, which end by themselves then.
+/// The processes that started the others, which end with them.
 fn first_ones(parts: &[&Process]) -> Vec<(u32, u64)> {
     let below = |process: &Process| parts.iter().any(|other| other.pid == process.parent);
     parts.iter().filter(|process| !below(process)).map(|process| (process.pid, process.started)).collect()
 }
 
-/// What a program is called in the list. None for those that have no business there.
+/// The name of a program in the list. None for those that must not be suggested.
 fn name_in_list(process: &Process) -> Option<String> {
-    // Without these there is no desktop to come back to.
+    // The desktop needs these.
     const NEEDED: [&str; 14] = [
         "systemd",
         "Xorg",
@@ -88,7 +88,7 @@ fn name_in_list(process: &Process) -> Option<String> {
         "wireplumber",
         "qs",
     ];
-    // Several programs can run in one of these, and their name does not tell which.
+    // Many programs run in these, so their name says nothing.
     const SHARED: [&str; 9] = ["electron", "java", "python", "node", "ruby", "perl", "mono", "bwrap", "wine"];
     let program = process.command.first()?;
     // Some write their arguments into their name.
@@ -120,7 +120,7 @@ fn group(processes: &[Process], memory: impl Fn(u32) -> u64) -> Vec<Heavy> {
     heavy
 }
 
-/// Those that never belong to a game, but do take memory.
+/// Programs that never belong to a game, but take much memory.
 fn is_app(name: &str) -> bool {
     const APPS: [&str; 16] = [
         "firefox",
@@ -147,7 +147,7 @@ fn kilobytes(text: &str) -> Option<u64> {
     text.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()?.checked_mul(1024)
 }
 
-/// Memory shared between the parts of a program counts once per part in most numbers, so only its own is read.
+/// Most numbers count shared memory once per process, so only the private part is read.
 #[cfg(target_os = "linux")]
 fn memory(pid: u32) -> u64 {
     let text = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();

@@ -1,18 +1,21 @@
-//! A shelf: large covers next to each other, with what the user thinks of each game below it, and the selected game
-//! above them.
-use super::{Layout, fact, fade, leave, root};
+//! A shelf: large covers next to each other, each with the user's rating and note below it, and the selected game above
+//! them.
+use super::{Layout, fact, root};
 use crate::{
     art::Art,
     backdrop::{INSET, Stage},
     input::Click,
-    motion::{Feel, Spring, Still, snap, stretch},
+    motion::{Feel, Spring, snap, stretch},
     parts::{
-        Covered, Fade, Fit, Flow, Icon, Paint, Picture, Pose, Press, at, filling, label, main_button, picture, plate,
-        stars, stars_width,
+        Covered, Cut, Fade, Fit, Flow, Icon, Paint, Picture, Press, at, centered, filling, fit, heading, label,
+        main_button, picture, plate, stars, stars_width,
     },
     state::{Action, App, Tab},
     theme::{self, text},
-    views::{Screen, Slide, differs, home, parts::Cut},
+    views::{
+        Screen, Slide, differs,
+        kit::{Kit, Leaving},
+    },
     worker::Worker,
     you::{self, Item, Part, View},
 };
@@ -22,23 +25,22 @@ use onlauncher_core::history::Date;
 const COVER: Vec2 = Vec2::new(320.0, 480.0);
 const PITCH: f32 = COVER.x + 46.0;
 const TOP: f32 = INSET + 402.0;
-/// How far the plate reaches beyond the cover, and the room for words below it.
+/// How far the plate extends beyond the cover, and the space for text below it.
 const EDGE: f32 = 12.0;
 const WORDS: f32 = 100.0;
 const RADIUS: f32 = 26.0;
 /// More space before the games of an older year.
 const YEAR: f32 = 74.0;
-/// Behind covers, and what games without one show.
-const CARD: Color = Color::srgb(0.086, 0.086, 0.106);
+/// Scale of covers that are not selected, and the colour behind games without one.
 const SMALL: f32 = 0.9;
-/// New covers in one frame.
+/// New covers per frame.
 const AT_ONCE: usize = 2;
 const STARS: f32 = 30.0;
 
 const LOGO: Vec2 = Vec2::new(460.0, 112.0);
 const LOGO_PIXELS: u32 = 1000;
 
-/// What stands below a cover.
+/// The text below a cover.
 #[derive(Clone, PartialEq, Debug, Default)]
 struct About {
     halves: u8,
@@ -54,7 +56,7 @@ fn about_item(app: &App, item: &Item, today: Date) -> About {
             if about.halves == 0 {
                 about.lines.push(crate::words::name(&item.title));
             }
-            about.lines.extend(item.finished.map(|date| you::day(date, today)));
+            about.lines.extend(item.finished.map(|date| date.text(today)));
         }
         View::Playing => {
             let minutes = game.and_then(|game| game.playtime).filter(|minutes| *minutes > 0);
@@ -62,7 +64,7 @@ fn about_item(app: &App, item: &Item, today: Date) -> About {
             let last = game.and_then(|game| game.last_played).filter(|last| *last > 0).map(Date::of);
             about.lines.extend(last.map(|date| match date == today {
                 true => "Played today".into(),
-                false => format!("Last played {}", you::day(date, today)),
+                false => format!("Last played {}", date.text(today)),
             }));
         }
         _ => about.lines.push(crate::words::name(&item.title)),
@@ -70,7 +72,7 @@ fn about_item(app: &App, item: &Item, today: Date) -> About {
     about
 }
 
-/// Where each cover stands, from the left edge of the first one, and the year above the first one of an older year.
+/// The position of each cover, relative to the first one, and the year above the first one of an older year.
 fn places(items: &[Item], this_year: i32) -> Vec<(f32, Option<String>)> {
     // Only finished games are in groups.
     let dated = items.iter().any(|item| item.finished.is_some());
@@ -89,7 +91,7 @@ fn places(items: &[Item], this_year: i32) -> Vec<(f32, Option<String>)> {
     items.iter().enumerate().map(place).collect()
 }
 
-/// How far the row is scrolled so that the selected cover and the next one can be seen.
+/// The scroll position at which the selected cover and the next one are visible.
 fn scrolled(places: &[f32], selected: usize, now: f32, room: f32) -> f32 {
     let Some(&at) = places.get(selected) else { return 0.0 };
     let next = places.get(selected + 1).unwrap_or(&at) + COVER.x - room;
@@ -106,7 +108,7 @@ struct Card {
     cover: Entity,
     words: Option<(About, [Entity; 2])>,
     year: Option<(String, Entity)>,
-    /// Way left to its place after the row was rearranged.
+    /// Remaining distance to its place after the row was sorted again.
     slip: Spring,
     size: Spring,
     seen: Spring,
@@ -119,7 +121,7 @@ struct Card {
 #[derive(Default)]
 pub struct Memory {
     made_for: Option<(Layout, u32, View)>,
-    /// Everything, the plate, and the covers above it.
+    /// The root, the plate, and the covers above it.
     parts: Option<[Entity; 3]>,
     today: Option<Date>,
     cards: Vec<Card>,
@@ -132,31 +134,25 @@ pub struct Memory {
 }
 
 pub fn covers(
-    time: Res<Time>,
-    still: Res<Still>,
     layout: Res<Layout>,
     screens: Query<(Entity, &Screen, &Slide)>,
     mut app: ResMut<App>,
     mut stage: ResMut<Stage>,
-    mut flows: Query<&mut Flow>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut presses: Query<&mut Press>,
     mut pictures: Query<&mut Picture>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let Some(screen) = root(&screens) else { return };
     let made_for = app.you.is_shelf().then_some((*layout, app.you.visits, app.you.view));
     if memory.made_for != made_for {
         if let Some([old, ..]) = memory.parts.take() {
-            leave(&mut flows, old, 0, Vec2::new(0.0, 40.0));
+            kit.leave(old, 0, Vec2::new(0.0, 40.0));
         }
         *memory = Memory { made_for, ..default() };
         if made_for.is_some() {
-            memory.parts = Some(spawn(&mut commands, screen));
+            memory.parts = Some(spawn(&mut kit.commands, screen));
             memory.today = Some(Date::today());
         }
     }
@@ -177,7 +173,7 @@ pub fn covers(
     let beside = beside.and_then(|beside| places.get(beside)).copied().unwrap_or(at_selected);
     let target = at_selected + (beside - at_selected) * lean.abs().min(1.0);
     memory.goal = scrolled(&places, selected, memory.goal, layout.room());
-    let feel = |feel: Feel| if memory.placed { still.feel(feel) } else { Feel::from(f32::INFINITY) };
+    let feel = |feel: Feel| if memory.placed { kit.still.feel(feel) } else { Feel::from(f32::INFINITY) };
     let (quick, scrolling) = (feel(Feel::QUICK), feel(Feel::from(17.0)));
     memory.plate.follow(target, quick, dt);
     memory.scroll.follow(memory.goal, scrolling, dt);
@@ -192,19 +188,19 @@ pub fn covers(
                 if index != card.index {
                     card.index = index;
                     card.slip.at = card.x - places[index];
-                    commands.entity(card.root).insert(Click(Action::Pick(index)));
+                    kit.commands.entity(card.root).insert(Click(Action::Pick(index)));
                 }
             }
             None => card.leaving = true,
         }
     }
-    // What can be seen, and a spare one at each end so that pictures are there in time.
+    // The visible ones, and one more at each end so that pictures are loaded in time.
     let near = |x: f32| (-1.5 * PITCH - theme::EDGE..layout.screen.x).contains(&(x - scroll));
     memory.cards.retain(|card| {
         let stays =
             if card.leaving { card.seen.at > 0.02 } else { near(places[card.index]) || card.slip.at.abs() > 1.0 };
         if !stays {
-            commands.entity(card.root).despawn();
+            kit.commands.entity(card.root).despawn();
         }
         stays
     });
@@ -216,7 +212,7 @@ pub fn covers(
         if !near(places[index]) || memory.cards.iter().any(|card| card.id == item.id) {
             continue;
         }
-        let mut new = card(&mut commands, top, item, index);
+        let mut new = card(&mut kit.commands, top, item, index);
         new.wait = made as f32 * 0.02;
         memory.cards.push(new);
         made += 1;
@@ -225,18 +221,18 @@ pub fn covers(
     for card in &mut memory.cards {
         card.wait -= dt;
         if card.wait <= 0.0 {
-            card.slip.follow(0.0, still.feel(Feel::NORMAL), dt);
-            card.size.follow(if card.leaving { SMALL } else { 1.0 }, still.feel(Feel::NORMAL), dt);
+            card.slip.follow(0.0, kit.still.feel(Feel::NORMAL), dt);
+            card.size.follow(if card.leaving { SMALL } else { 1.0 }, kit.still.feel(Feel::NORMAL), dt);
             card.seen.follow(!card.leaving as u8 as f32, if card.leaving { Feel::QUICK } else { Feel::NORMAL }, dt);
         }
         if !card.leaving {
             card.x = places[card.index] + card.slip.at;
         }
         let x = snap(card.x - scroll, layout.unit);
-        home::put(&mut commands, &mut poses, card.root, Vec2::new(x, 0.0), Vec2::splat(card.size.at));
-        // Covers go before they get below the menu.
+        kit.put(card.root, Vec2::new(x, 0.0), Vec2::splat(card.size.at));
+        // Covers fade out before they get below the menu.
         let seen = card.seen.at.clamp(0.0, 1.0) * (1.0 + x.min(0.0) / 150.0).clamp(0.0, 1.0);
-        fade(&mut commands, &mut fades, card.root, seen);
+        kit.fade(card.root, seen);
         let Some(item) = items.get(card.index).filter(|_| !card.leaving) else { continue };
         if let Some(game) = item.game.and_then(|at| app.games.get(at))
             && let Ok(mut picture) = pictures.get_mut(card.cover)
@@ -249,43 +245,41 @@ pub fn covers(
         let about = about_item(&app, item, today);
         if card.words.as_ref().is_none_or(|(old, _)| *old != about) {
             if let Some((_, old)) = card.words.take() {
-                old.into_iter().for_each(|part| commands.entity(part).despawn());
+                old.into_iter().for_each(|part| kit.commands.entity(part).despawn());
             }
-            let copies = [None, Some(plate)].map(|plate| words(&mut commands, card.root, &about, plate));
+            let copies = [None, Some(plate)].map(|plate| words(&mut kit.commands, card.root, &about, plate));
             card.words = Some((about, copies));
         }
         let year = years[card.index].as_ref();
         if card.year.as_ref().map(|(year, _)| year) != year {
             if let Some((_, old)) = card.year.take() {
-                commands.entity(old).despawn();
+                kit.commands.entity(old).despawn();
             }
             card.year = year.map(|year| {
                 let node = Node { position_type: PositionType::Absolute, left: px(6), top: px(-44), ..default() };
                 let words = (label(year.as_str(), 21.0, 600, theme::SOFT), node, ChildOf(card.root));
-                (year.clone(), commands.spawn(words).id())
+                (year.clone(), kit.commands.spawn(words).id())
             });
         }
     }
 
     if app.bypass_change_detection().you.tap {
         app.bypass_change_detection().you.tap = false;
-        if let Ok(mut press) = presses.get_mut(plate) {
-            press.tap();
-        }
+        kit.tap(plate);
     }
-    // The cover gives way together with the plate, whichever of them was pressed.
+    // The cover shrinks together with the plate, whichever of them is pressed.
     let root = memory.cards.iter().find(|card| card.index == selected && !card.leaving).map(|card| card.root);
-    let give = root.and_then(|root| poses.get(root).ok()).map_or(1.0, |pose| pose.press);
-    let tapped = poses.get(plate).map_or(1.0, |pose| pose.press);
+    let give = root.map_or(1.0, |root| kit.press(root));
+    let tapped = kit.press(plate);
     if let Some(root) = root.filter(|_| tapped != 1.0)
-        && let Ok(mut pose) = poses.get_mut(root)
+        && let Ok(mut pose) = kit.poses.get_mut(root)
     {
         pose.scale *= tapped;
     }
     let x = snap(memory.plate.at - scroll, layout.unit) - EDGE;
     let speed = memory.plate.speed() - memory.scroll.speed();
-    home::put(&mut commands, &mut poses, plate, Vec2::new(x, 0.0), stretch(speed * 0.7).yx() * give);
-    fade(&mut commands, &mut fades, plate, memory.here.at.clamp(0.0, 1.0));
+    kit.put(plate, Vec2::new(x, 0.0), stretch(speed * 0.7).yx() * give);
+    kit.fade(plate, memory.here.at);
     if Screen::of(&app) == Screen::You && root.is_some() {
         stage.origin = Vec2::new(theme::EDGE + x + EDGE + COVER.x / 2.0, TOP + COVER.y / 2.0);
     }
@@ -303,10 +297,10 @@ fn spawn(commands: &mut Commands, screen: Entity) -> [Entity; 3] {
 fn card(commands: &mut Commands, top: Entity, item: &Item, index: usize) -> Card {
     let round = || BorderRadius::all(px(RADIUS));
     let node = Node { border_radius: round(), ..at(0.0, 0.0, COVER.x, COVER.y) };
-    let shape = (node, BackgroundColor(Color::NONE), Paint(CARD), Press::default(), Click(Action::Pick(index)));
+    let shape = (node, BackgroundColor(Color::NONE), Paint(theme::CARD), Press::default(), Click(Action::Pick(index)));
     let root = commands.spawn((shape, Fade(0.0), ChildOf(top))).id();
-    // Lies below the cover, for games without one.
-    let (title, size) = home::fit(&crate::words::name(&item.title), COVER.x - 48.0, &[(30.0, 3), (25.0, 4), (22.0, 5)]);
+    // Below the cover, for games without one.
+    let (title, size) = fit(&crate::words::name(&item.title), COVER.x - 48.0, &[(30.0, 3), (25.0, 4), (22.0, 5)]);
     let node = Node { align_items: AlignItems::Center, padding: px(24).all(), ..filling() };
     commands.spawn((node, Pickable::IGNORE, ChildOf(root))).with_child((
         text(title, size, 700, Color::NONE),
@@ -333,7 +327,7 @@ fn card(commands: &mut Commands, top: Entity, item: &Item, index: usize) -> Card
     }
 }
 
-/// One copy of the words below a cover. With a plate it is the dark one, which shows only where that is.
+/// One copy of the text below a cover. With a plate it is the dark one, which is only visible there.
 fn words(commands: &mut Commands, card: Entity, about: &About, plate: Option<Entity>) -> Entity {
     let color = if plate.is_some() { theme::DARK } else { theme::WHITE };
     let node = Node {
@@ -350,15 +344,13 @@ fn words(commands: &mut Commands, card: Entity, about: &About, plate: Option<Ent
         commands.spawn((stars(about.halves, STARS, color), ChildOf(root)));
     }
     for line in &about.lines {
-        // Both copies are equally bold, or the letters would not lie on each other.
+        // Both copies are equally bold, or the letters would not match.
         commands.spawn((label(line.as_str(), 21.0, 700, color), Cut::new(line.as_str()), ChildOf(root)));
     }
     root
 }
 
-// ---- Above the covers ----
-
-/// What the row below the logo says.
+/// The row below the logo.
 #[derive(Clone, PartialEq, Debug)]
 struct Facts {
     halves: u8,
@@ -377,31 +369,20 @@ struct Group {
 #[derive(Default)]
 pub struct Above {
     group: Option<Group>,
-    /// Groups on their way out, and the seconds they have left.
-    old: Vec<(Entity, f32)>,
 }
 
 pub fn about(
-    time: Res<Time>,
     app: Res<App>,
     stage: Res<Stage>,
     layout: Res<Layout>,
     worker: Res<Worker>,
     screens: Query<(Entity, &Screen, &Slide)>,
     mut art: ResMut<Art>,
-    mut flows: Query<&mut Flow>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Above>,
 ) {
     let memory = &mut *memory;
-    memory.old.retain_mut(|(root, left)| {
-        *left -= time.delta_secs();
-        if *left <= 0.0 {
-            commands.entity(*root).despawn();
-        }
-        *left > 0.0
-    });
-    // On the way out the words stay as they are.
+    // While the screen leaves, the text stays as it is.
     if Screen::of(&app) != Screen::You {
         return;
     }
@@ -424,53 +405,52 @@ pub fn about(
     let travel = Vec2::new(stage.travel.x, 0.0) * 64.0;
     if let Some(group) = memory.group.take_if(|group| !same(group)) {
         for (order, part) in group.parts.into_iter().enumerate() {
-            leave(&mut flows, part, order, travel);
+            kit.leave(part, order, travel);
         }
-        memory.old.push((group.root, 1.0));
+        kit.commands.entity(group.root).insert(Leaving(1.0));
     }
-    // While the row runs, words would only flicker.
+    // While the row is scrolled fast, text would only flicker.
     let (Some(game), Some(facts), None) = (game, facts, &memory.group) else { return };
-    if app.settle < 0.07 {
+    if !app.settled() {
         return;
     }
     let Some(screen) = root(&screens) else { return };
     let room = layout.room();
-    let root = commands.spawn((at(theme::EDGE, INSET + 160.0, room, 190.0), Pickable::IGNORE, ChildOf(screen))).id();
+    let root =
+        kit.commands.spawn((at(theme::EDGE, INSET + 160.0, room, 190.0), Pickable::IGNORE, ChildOf(screen))).id();
     let node = Node { align_items: AlignItems::FlexEnd, ..at(0.0, 0.0, room, LOGO.y) };
-    let title = commands.spawn((node, Flow::arrive(1, -travel), Pickable::IGNORE, ChildOf(root))).id();
+    let title = kit.commands.spawn((node, Flow::arrive(1, -travel), Pickable::IGNORE, ChildOf(root))).id();
     match app.logo(game).filter(|path| !art.failed(path)) {
         Some(path) => {
             art.get(&path, LOGO_PIXELS, &worker);
-            commands.spawn((picture(Some(path), LOGO_PIXELS, Fit::Within(LOGO), Node::default()), ChildOf(title)));
+            kit.commands.spawn((picture(Some(path), LOGO_PIXELS, Fit::Within(LOGO), Node::default()), ChildOf(title)));
         }
         None => {
-            let (words, size) = home::fit(&crate::words::name(&game.title), room.min(1100.0), &[(66.0, 1), (52.0, 2)]);
-            let words = (text(words, size, 800, Color::NONE), LineHeight::RelativeToFont(1.04), Paint(theme::WHITE));
-            commands.spawn((words, ChildOf(title)));
+            let sizes = [(66.0, 1), (52.0, 2)];
+            let words = heading(&crate::words::name(&game.title), room.min(1100.0), &sizes, 1.04);
+            kit.commands.spawn((words, ChildOf(title)));
         }
     }
     let node = Node { column_gap: px(36), align_items: AlignItems::Center, ..at(0.0, 142.0, room, 40.0) };
-    let row = commands.spawn((node, Flow::arrive(3, -travel), Pickable::IGNORE, ChildOf(root))).id();
+    let row = kit.commands.spawn((node, Flow::arrive(3, -travel), Pickable::IGNORE, ChildOf(root))).id();
     let mut used = 0.0;
     if facts.halves > 0 {
-        commands.spawn((stars(facts.halves, 40.0, theme::WHITE), ChildOf(row)));
+        kit.commands.spawn((stars(facts.halves, 40.0, theme::WHITE), ChildOf(row)));
         used += stars_width(40.0) + 36.0;
     }
     if let Some(played) = &facts.played {
-        fact(&mut commands, row, played, "played");
+        fact(&mut kit.commands, row, played, "played");
         used += 220.0;
     }
     if !facts.note.is_empty() {
         let note = format!("“{}”", facts.note);
         let node = Node { width: px((room - used).clamp(200.0, 900.0)), overflow: Overflow::clip(), ..default() };
-        commands
+        kit.commands
             .spawn((node, Pickable::IGNORE, ChildOf(row)))
             .with_child((label(note.as_str(), 25.0, 600, theme::WHITE), Cut::new(note)));
     }
     memory.group = Some(Group { id: game.id.clone(), facts, room, root, parts: [title, row] });
 }
-
-// ---- Nothing on it ----
 
 #[derive(Default)]
 pub struct Nothing {
@@ -482,8 +462,7 @@ pub fn empty(
     app: Res<App>,
     layout: Res<Layout>,
     screens: Query<(Entity, &Screen, &Slide)>,
-    mut flows: Query<&mut Flow>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Nothing>,
 ) {
     let words = match app.you.view {
@@ -498,19 +477,18 @@ pub fn empty(
         return;
     }
     if let Some(old) = memory.part.take() {
-        leave(&mut flows, old, 0, Vec2::new(0.0, -30.0));
+        kit.leave(old, 0, Vec2::new(0.0, -30.0));
     }
     let (Some((words, _)), Some(screen)) = (now, root(&screens)) else { return };
     let node = Node {
         flex_direction: FlexDirection::Column,
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
         row_gap: px(38),
-        ..at(theme::EDGE, layout.screen.y * 0.36, layout.room(), 300.0)
+        ..centered(at(theme::EDGE, layout.screen.y * 0.36, layout.room(), 300.0))
     };
-    let part = commands.spawn((node, Flow::arrive(1, Vec2::new(0.0, 40.0)), Pickable::IGNORE, ChildOf(screen))).id();
-    commands.entity(part).with_child(label(words, 52.0, 700, theme::WHITE));
-    commands.entity(part).with_child((main_button("All games", Icon::Home), Click(Action::Open(Tab::Search))));
+    let part =
+        kit.commands.spawn((node, Flow::arrive(1, Vec2::new(0.0, 40.0)), Pickable::IGNORE, ChildOf(screen))).id();
+    kit.commands.entity(part).with_child(label(words, 52.0, 700, theme::WHITE));
+    kit.commands.entity(part).with_child((main_button("All games", Icon::Home), Click(Action::Open(Tab::Search))));
     memory.part = Some(part);
 }
 
@@ -532,7 +510,7 @@ mod tests {
         assert_eq!(found[1].0, PITCH);
         assert_eq!(found[2].0, 2.0 * PITCH + YEAR);
         assert_eq!(found[4].0, 4.0 * PITCH + 2.0 * YEAR);
-        // Other shelves have no years, and neither do games from before the date was kept.
+        // Other shelves have no years, and neither do games from before the date was saved.
         assert!(places(&[item(None), item(None)], 2026).iter().all(|(_, year)| year.is_none()));
         assert_eq!(places(&[item(Some(2024))], 2026), [(0.0, Some("2024".into()))]);
     }

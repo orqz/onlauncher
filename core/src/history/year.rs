@@ -1,4 +1,4 @@
-//! What a year of playing comes to. It only knows days that onlauncher counted itself, and says from when that is.
+//! The year in review. It only knows days that onlauncher counted itself, and says since when.
 use super::{Date, History, Total};
 use crate::{
     library::places,
@@ -12,14 +12,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Less than this is no story yet.
+/// Less than this is not worth a review.
 const ENOUGH: (u64, usize) = (5 * 60 * 60, 3);
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Sitting {
+pub struct LongSession {
     pub id: String,
     pub title: String,
-    /// Both in Unix seconds.
     pub start: u64,
     pub end: u64,
     /// Without the time the computer slept.
@@ -31,16 +30,13 @@ pub struct Year {
     pub year: i32,
     /// The first day that was counted, if that is not the first of the year.
     pub since: Option<Date>,
-    /// The year goes on.
     pub so_far: bool,
     pub seconds: u64,
-    /// On how many days anything was played.
     pub days: usize,
-    /// Longest first.
     pub games: Vec<Total>,
-    /// How many times the first of them was played.
+    /// Sessions of the most played game.
     pub sessions: usize,
-    pub longest: Option<Sitting>,
+    pub longest: Option<LongSession>,
     /// Newest first, by id.
     pub finished: Vec<(String, Date)>,
     /// Ratings have no date, so these are of games played or finished in this year. Best first.
@@ -48,7 +44,6 @@ pub struct Year {
 }
 
 impl Year {
-    /// The year that is looked back on around New Year.
     pub fn due(today: Date) -> Option<i32> {
         match today.month {
             12 => Some(today.year),
@@ -65,8 +60,8 @@ impl Year {
         let days: BTreeSet<i64> = history.between(from, to).iter().map(|(day, ..)| *day).collect();
         let within = |start: u64| (from..=to).contains(&Date::of_play(start));
         let sessions = || history.sessions.iter().filter(|session| within(session.start()));
-        // The first one, should there be two.
-        let longest = sessions().min_by_key(|session| Reverse(session.seconds())).map(|session| Sitting {
+        // The first one if there are two.
+        let longest = sessions().min_by_key(|session| Reverse(session.seconds())).map(|session| LongSession {
             id: session.id.clone(),
             title: session.title.clone(),
             start: session.start(),
@@ -81,7 +76,7 @@ impl Year {
             .map(|(id, time)| (id.clone(), Date::of(*time)))
             .filter(|(_, day)| day.year == year)
             .collect();
-        // Those played longest come first among equals.
+        // Among equals, those played longest come first.
         let mut ids: Vec<&String> = games.iter().map(|total| &total.id).collect();
         ids.extend(finished.iter().map(|(id, _)| id).filter(|id| games.iter().all(|total| total.id != **id)));
         let mut rated: Vec<_> = ids.into_iter().filter_map(|id| Some((id.clone(), config.rating(id)?))).collect();
@@ -105,7 +100,7 @@ impl Year {
     }
 }
 
-/// Saves the picture of a year where the user keeps pictures. It goes nowhere else.
+/// Saves the picture of a year in the user's folder for pictures.
 pub fn keep_picture(year: i32, png: &[u8]) -> Result<PathBuf, String> {
     keep(&places::own_pictures(), year, png)
 }
@@ -117,7 +112,7 @@ fn keep(folder: &Path, year: i32, png: &[u8]) -> Result<PathBuf, String> {
         let name =
             if count == 1 { format!("onlauncher {year}.png") } else { format!("onlauncher {year} ({count}).png") };
         let path = folder.join(name);
-        // Never over a file that is there already.
+        // Never overwrites a file.
         match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 return file.write_all(png).map(|()| path.clone()).map_err(|error| {

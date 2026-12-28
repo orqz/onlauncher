@@ -1,4 +1,4 @@
-//! A page to read, over everything: a post about the game, or all about how it runs.
+//! A page to read, on top of everything: a post about the game, or all details about how it runs.
 use super::{
     Motion, Nodes,
     shots::{RADIUS, SHAPE},
@@ -6,8 +6,8 @@ use super::{
 use crate::{
     backdrop::INSET,
     input::{Click, Scroll},
-    motion::{Feel, ScrollView, Spring, Still, snap},
-    parts::{Fade, Fit, Icon, Paint, Pose, Press, dark_pill, filling, icon, label, picture},
+    motion::{Feel, ScrollView, Spring, Still, passed, snap},
+    parts::{Fade, Fit, Paint, Pose, close_button, filling, label, picture},
     state::{Action, App},
     theme::{self, text},
     words::name,
@@ -16,12 +16,12 @@ use bevy::{prelude::*, text::LineHeight};
 use onlauncher_core::meta::Line;
 
 const WIDTH: f32 = 900.0;
-/// Above the first line and below the last one.
+/// Space above the first line and below the last one.
 const ABOVE: f32 = 120.0;
 const BELOW: f32 = 160.0;
-/// How far the page comes from below.
+/// The distance that the page rises.
 const RISE: f32 = 90.0;
-/// New lines in one frame. A page has far more than can be seen at first.
+/// New lines per frame. A page has far more than is visible at first.
 const AT_ONCE: usize = 4;
 const SIZE: f32 = 27.0;
 
@@ -54,7 +54,7 @@ pub fn update(
     mut memory: Local<Memory>,
 ) {
     let memory = &mut *memory;
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let reading = motion.open && app.is_reading();
     if reading && memory.open.is_none() {
         let Some(words) = app.reading() else { return };
@@ -88,21 +88,7 @@ pub fn update(
             let title = (text(title, 52.0, 800, Color::NONE), LineHeight::RelativeToFont(1.12), Paint(theme::WHITE));
             page.spawn((title, Node { margin: UiRect::new(px(0), px(0), px(8), px(20)), ..default() }));
         });
-        let close = Node {
-            position_type: PositionType::Absolute,
-            right: px(INSET + 46.0),
-            top: px(INSET + 40.0),
-            width: px(76),
-            height: px(76),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            ..default()
-        };
-        commands.spawn((dark_pill(close), Press::default(), Click(Action::Back), ChildOf(root))).with_child(icon(
-            Icon::Close,
-            34.0,
-            theme::WHITE,
-        ));
+        commands.spawn((close_button(INSET + 46.0, INSET + 40.0, 76.0), ChildOf(root)));
         memory.seen = Spring::rest(0.0);
         let (lines, post) = (words.lines.into_owned(), words.post);
         memory.open = Some(Open { root, page, lines, post, made: 0, view: ScrollView::rest(0.0), goal: 0.0 });
@@ -126,7 +112,7 @@ pub fn update(
     let end = (height - motion.room.0.y - 2.0 * INSET).max(0.0);
     let push = std::mem::take(&mut app.bypass_change_detection().page.more.push);
     if reading {
-        // A held direction runs on smoothly.
+        // A held direction scrolls smoothly.
         if push != 0.0 {
             open.goal = (open.goal + push).clamp(0.0, end);
         }
@@ -197,7 +183,7 @@ mod tests {
         state::{Piece, more_tests},
         views::{
             Screen,
-            parts::tests::{run, stage},
+            testing::{run, stage},
         },
         worker::Worker,
     };
@@ -207,8 +193,7 @@ mod tests {
         let mut state = more_tests::page(Ok(2), 0);
         state.act(Action::Piece(Piece::News(0)), &Worker::default());
         let mut app = stage(state, Screen::Page);
-        app.init_resource::<Still>()
-            .insert_resource(Motion { open: true, unit: 1.0, room: Room(Vec2::new(2544.0, 1044.0)), ..default() })
+        app.insert_resource(Motion { open: true, unit: 1.0, room: Room(Vec2::new(2544.0, 1044.0)), ..default() })
             .add_systems(Startup, setup)
             .add_systems(Update, update);
         run(&mut app, 1.5);

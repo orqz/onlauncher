@@ -1,7 +1,7 @@
-//! Other languages. The code says everything in English, and [`say`] looks up what that is in the chosen language just
-//! before it is drawn. All texts are in `assets/words`, one line for each. What is missing there stays English.
+//! Other languages. The code has all texts in English, and [`say`] translates them just before they are drawn. The
+//! table is in `assets/words`, one line for each text. Missing texts stay English.
 //!
-//! `cargo test words_left -- --ignored --nocapture` lists what still has to be translated.
+//! `cargo test words_left -- --ignored --nocapture` lists the texts that still have to be translated.
 use onlauncher_core::Language;
 use std::{
     collections::HashMap,
@@ -18,31 +18,31 @@ const FILES: [&str; 4] = [
     include_str!("../assets/words/steam.txt"),
 ];
 
-/// In bytes. Descriptions of games are longer, and nobody translated those.
+/// In bytes. Descriptions of games are longer, and have no translation.
 const LONGEST: usize = 420;
 /// The same for lists, such as the languages of a game.
 const LONGEST_LIST: usize = 2000;
-/// So many places are tried for one text. What needs more is no text of this app and stays as it is.
+/// The number of attempts for one text. One that needs more is not from this app and stays as it is.
 const MOST_TRIES: u32 = 500;
 
-/// Around names that belong to a game or a person. They are never translated and never seen.
+/// Around names of games and people. They are never translated, and these marks are never drawn.
 const OPEN: char = '\u{2068}';
 const SHUT: char = '\u{2069}';
 
-/// The place of the language in a line of the table. 0 is English.
+/// The column of the language in the table. 0 is English.
 static SPOKEN: AtomicUsize = AtomicUsize::new(0);
 static TABLE: LazyLock<Table> = LazyLock::new(|| Table::read(&FILES));
 
-/// What was asked before, as some screens ask for the same words in every frame.
+/// Texts that were translated before, as some screens ask for the same ones in every frame.
 static SAID: Mutex<Option<(usize, HashMap<String, String>)>> = Mutex::new(None);
 
-/// Returns whether it is another language than before.
+/// Returns whether the language changed.
 pub fn speak(language: Language) -> bool {
     let at = language.or_system().map_or(0, Language::column);
     SPOKEN.swap(at, Ordering::Relaxed) != at
 }
 
-/// The words in the chosen language.
+/// Translates a text into the chosen language.
 pub fn say(words: &str) -> String {
     match SPOKEN.load(Ordering::Relaxed) {
         0 => bare(words),
@@ -50,7 +50,7 @@ pub fn say(words: &str) -> String {
     }
 }
 
-/// The same in the language of a column, as tests share the chosen one.
+/// The same for the language of a column, as tests share the chosen one.
 #[cfg(test)]
 pub fn say_in(words: &str, at: usize) -> String {
     if at == 0 { bare(words) } else { TABLE.say(words, at) }
@@ -71,7 +71,7 @@ fn again(words: &str, at: usize) -> String {
     text
 }
 
-/// Keeps a name as it is, even when a game is called "Settings".
+/// Marks a name so that it is not translated, even when a game is called "Settings".
 pub fn name(name: &str) -> String {
     format!("{OPEN}{name}{SHUT}")
 }
@@ -80,9 +80,22 @@ pub fn is_name(words: &str) -> bool {
     words.starts_with(OPEN) && words.ends_with(SHUT)
 }
 
-/// How many letters there will be, for those who have to guess how wide it gets.
+/// The number of letters after translation, to estimate its width.
 pub fn count(words: &str) -> usize {
     say(words).chars().count()
+}
+
+/// A number and its noun, such as "1 game" and "2 games".
+pub fn many(count: usize, one: &str, more: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { more })
+}
+
+pub fn games(count: usize) -> String {
+    many(count, "game", "games")
+}
+
+pub fn days(count: usize) -> String {
+    many(count, "day", "days")
 }
 
 fn bare(words: &str) -> String {
@@ -95,7 +108,7 @@ enum Hole {
     Name,
     /// `{n}`: a number, an amount of money or a length of time.
     Number,
-    /// `{w}`: words that can be translated themselves.
+    /// `{w}`: a text that can be translated itself.
     Words,
 }
 
@@ -110,7 +123,7 @@ struct Line {
 
 struct Table {
     whole: HashMap<String, Vec<String>>,
-    /// Those with holes, the longest first because they say the most.
+    /// Those with holes, the longest first because they are the most specific.
     lines: Vec<Line>,
     /// For every first byte of a text, the lines that can begin with it.
     begin: Vec<Vec<usize>>,
@@ -166,13 +179,13 @@ impl Table {
         Search { table: self, at, tries: MOST_TRIES, seen: HashMap::new() }.known(words).unwrap_or_else(|| bare(words))
     }
 
-    /// The lines that can begin with these words, the longest first.
+    /// The lines that can begin like this text, the longest first.
     fn like(&self, words: &str) -> impl Iterator<Item = &Line> {
         let begun = words.bytes().next().and_then(|first| self.begin.get(usize::from(first)));
         begun.into_iter().flatten().filter_map(|&at| self.lines.get(at))
     }
 
-    /// "English, French, Klingon", where most of the parts are known.
+    /// A list such as "English, French, Klingon", where most of the parts are known.
     fn list(&self, words: &str, at: usize) -> Option<String> {
         if words.len() > LONGEST_LIST {
             return None;
@@ -189,17 +202,20 @@ impl Table {
     }
 }
 
-/// Looks up one text. It remembers every piece of it and gives up after so many tries, so no text takes long.
+/// The separator between facts on one line.
+const FACTS: &str = "  ·  ";
+
+/// Translates one text. It remembers every part of it and gives up after a number of attempts, so no text takes long.
 struct Search<'a> {
     table: &'a Table,
     at: usize,
     tries: u32,
-    /// Pieces that were looked up already: where they are, how long they are, and what they became.
+    /// Parts that were translated already: their position and length, and the result.
     seen: HashMap<(usize, usize), Option<String>>,
 }
 
 impl Search<'_> {
-    /// None when nothing in the table is like it.
+    /// None when no line of the table matches.
     fn known(&mut self, words: &str) -> Option<String> {
         if words.is_empty() || is_name(words) && !words[OPEN.len_utf8()..].contains(OPEN) {
             return None;
@@ -219,14 +235,16 @@ impl Search<'_> {
     }
 
     fn piece(&mut self, words: &str) -> Option<String> {
-        self.line(words).or_else(|| number(words, self.at)).or_else(|| {
-            // Several sentences or facts that were put together. The end belongs to the first one.
-            for (between, end) in [("  ·  ", ""), (" › ", ""), (". ", "."), (", ", "")] {
+        // Always several facts. Matching all of them with one line would use up the attempts.
+        let whole = if words.contains(FACTS) { None } else { self.line(words).or_else(|| number(words, self.at)) };
+        whole.or_else(|| {
+            // Several sentences or facts that were joined. The end belongs to the first one.
+            for (between, end) in [(FACTS, ""), (" › ", ""), (". ", "."), (", ", "")] {
                 let Some(first) = words.find(between).map(|at| at + end.len()) else { continue };
                 let (gap, end) = (&between[end.len()..], first + between.len() - end.len());
                 let (first, rest) = (&words[..first], &words[end..]);
                 let pieces = (self.known(first), self.known(rest));
-                // With a comma it may as well be a name or a title.
+                // With a comma it may also be a name or a title.
                 if pieces.0.is_some() && pieces.1.is_some() || between != ", " && pieces != (None, None) {
                     return Some(format!(
                         "{}{gap}{}",
@@ -278,12 +296,12 @@ impl Search<'_> {
         })
     }
 
-    /// Finds what is in the holes. The same words may be in a name, so every place gets a try.
+    /// Finds the content of the holes. The same text may be part of a name, so every position is tried.
     fn fill(&mut self, words: &str, holes: &[Hole], after: &[String], found: &mut Vec<(Hole, String)>) -> bool {
         let (Some(&hole), Some(next)) = (holes.first(), after.first()) else { return words.is_empty() };
         let mut from = 0;
         loop {
-            // The last one goes up to the end.
+            // The last one extends to the end.
             let end = match holes.len() {
                 1 => words.strip_suffix(next.as_str()).map(str::len).filter(|_| from == 0),
                 _ => words.get(from..).and_then(|rest| rest.find(next.as_str())).map(|at| from + at),
@@ -306,7 +324,7 @@ impl Search<'_> {
             Hole::Name => Some(bare(inside)),
             Hole::Number => number(inside, self.at),
             Hole::Words if is_name(inside) => Some(bare(inside)),
-            // These would be two texts, and lists have a way of their own.
+            // These would be two texts, and lists are handled separately.
             Hole::Words if inside.contains(". ") || inside.matches(", ").count() > 3 => self.list(inside),
             Hole::Words => self.known(inside),
         }
@@ -323,26 +341,26 @@ impl Search<'_> {
         if number.len() > 2 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        // Spanish says "12 de diciembre de 2026", and so does the day without a year.
+        // Spanish writes "12 de diciembre de 2026", which matches its day without a year.
         let day = self.line(day)?;
         let gap = if day.contains(" de ") { " de " } else { " " };
         Some(format!("{day}{gap}{year}"))
     }
 }
 
-/// What stands before an amount of money in English. The other languages have it behind, except Dutch.
+/// Currencies before an amount in English. The other languages have them after it, except Dutch.
 const MONEY: [&str; 18] =
     ["CLP$", "COL$", "CA$", "HK$", "MX$", "NZ$", "NT$", "CN¥", "A$", "R$", "S$", "€", "$", "£", "₪", "₱", "¥", "₹"];
-/// And behind it.
+/// Units after a number.
 const UNITS: [&str; 16] = ["", "%", "%+", "+", "h", "m", "min", "ms", "MB", "GB", "TB", "FPS", "kr", "zł", "₽", "₴"];
 
-/// "€1,234.50" as others write it. None when it is no number.
+/// "€1,234.50" in the format of another language. None when it is not a number.
 fn number(words: &str, at: usize) -> Option<String> {
     let (before, rest) = match words.strip_prefix(['−', '-', '<', '~']) {
         Some(rest) => (&words[..words.len() - rest.len()], rest),
         None => ("", words),
     };
-    // Lengths of time and "5:24 AM" have no other way to be written.
+    // Durations and "5:24 AM" are the same in all languages.
     let time = words.strip_suffix(" AM").or_else(|| words.strip_suffix(" PM")).unwrap_or(words);
     if time.contains(':') && time.bytes().all(|byte| byte.is_ascii_digit() || byte == b':') {
         return Some(words.to_owned());
@@ -362,7 +380,7 @@ fn number(words: &str, at: usize) -> Option<String> {
         return None;
     }
     let (units, part) = digits.split_once('.').map_or((digits, None), |(units, part)| (units, Some(part)));
-    // Such as the number of a version.
+    // Such as a version number.
     if part.is_some_and(|part| part.is_empty() || part.contains(['.', ','])) || units.ends_with(',') {
         return None;
     }
@@ -381,7 +399,7 @@ fn number(words: &str, at: usize) -> Option<String> {
     })
 }
 
-/// Letters that English does not have, to be drawn while the app starts.
+/// Letters that English does not have, which are drawn while the app starts.
 pub fn letters() -> &'static str {
     match SPOKEN.load(Ordering::Relaxed) {
         1 => "éëïóèê",

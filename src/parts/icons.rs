@@ -1,4 +1,4 @@
-//! Our own line icons, drawn at exactly the size they are shown at.
+//! The line icons, drawn at exactly the size they are shown at.
 use super::Paint;
 use bevy::{
     asset::RenderAssetUsages,
@@ -28,7 +28,7 @@ pub enum Icon {
     Alert,
     Previous,
     Next,
-    /// Leads out of the app.
+    /// Leaves the app.
     Out,
     Folder,
     Up,
@@ -38,20 +38,18 @@ pub enum Icon {
     Minus,
     Close,
     Download,
-    /// Takes back a letter.
+    /// Deletes a letter.
     Erase,
     Power,
     Pulse,
     Link,
-    /// The next five are printed on controllers.
+    /// This and the next four are the symbols on controllers.
     Ring,
     Square,
     Triangle,
     View,
     Menu,
-    /// Tries something again.
     Again,
-    /// Filters.
     Sift,
     Higher,
     Lower,
@@ -74,7 +72,6 @@ pub enum Icon {
     Battery,
 }
 
-/// The icon to draw, and how large in layout units.
 #[derive(Component, Clone, Copy)]
 pub struct Drawn(Icon, f32);
 
@@ -82,14 +79,13 @@ pub fn icon(icon: Icon, size: f32, color: Color) -> impl Bundle {
     (
         Drawn(icon, size),
         ImageNode { image_mode: NodeImageMode::Stretch, color: Color::NONE, ..default() },
-        Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() },
+        super::sized(size, size),
         Paint(color),
         Pickable::IGNORE,
     )
 }
 
 impl Drawn {
-    /// Swaps the picture of an icon.
     pub fn set(&mut self, icon: Icon) {
         self.0 = icon;
     }
@@ -100,11 +96,16 @@ enum Shape {
     Lines(&'static [(f32, f32)]),
     /// The same, closed and filled.
     Filled(&'static [(f32, f32)]),
-    /// Middle and radius.
+    /// Centre and radius.
     Circle(f32, f32, f32),
+    /// Centre and radius of a part of a circle, and its start and end: in degrees, clockwise from the right.
+    Arc(f32, f32, f32, f32, f32),
     /// Left, top, width, height and corner radius.
     Box(f32, f32, f32, f32, f32),
 }
+
+/// Open at the top.
+const RING: Shape = Shape::Arc(15.0, 15.5, 10.0, -53.1, 233.1);
 
 fn v(x: f32, y: f32) -> Vec2 {
     Vec2::new(x, y)
@@ -158,182 +159,8 @@ const FOLDER: [(f32, f32); 14] = [
     (6.0, 25.3),
 ];
 
-// Arcs, as points close enough together to look round.
-const RING: [(f32, f32); 29] = [
-    (9.0, 7.5),
-    (7.68, 8.69),
-    (6.58, 10.1),
-    (5.76, 11.68),
-    (5.23, 13.38),
-    (5.01, 15.15),
-    (5.1, 16.93),
-    (5.51, 18.66),
-    (6.23, 20.3),
-    (7.22, 21.78),
-    (8.45, 23.06),
-    (9.9, 24.1),
-    (11.51, 24.87),
-    (13.23, 25.34),
-    (15.0, 25.5),
-    (16.77, 25.34),
-    (18.49, 24.87),
-    (20.1, 24.1),
-    (21.55, 23.06),
-    (22.78, 21.78),
-    (23.77, 20.3),
-    (24.49, 18.66),
-    (24.9, 16.93),
-    (24.99, 15.15),
-    (24.77, 13.38),
-    (24.24, 11.68),
-    (23.42, 10.1),
-    (22.32, 8.69),
-    (21.0, 7.5),
-];
-const CHAIN_UP: [(f32, f32); 23] = [
-    (12.5, 17.5),
-    (13.09, 18.0),
-    (13.76, 18.4),
-    (14.47, 18.69),
-    (15.23, 18.87),
-    (16.0, 18.93),
-    (16.77, 18.87),
-    (17.53, 18.69),
-    (18.24, 18.4),
-    (18.91, 18.0),
-    (19.5, 17.5),
-    (23.5, 13.5),
-    (24.18, 12.25),
-    (24.49, 10.86),
-    (24.39, 9.44),
-    (23.89, 8.1),
-    (23.04, 6.96),
-    (21.9, 6.11),
-    (20.56, 5.61),
-    (19.14, 5.51),
-    (17.75, 5.82),
-    (16.5, 6.5),
-    (15.0, 8.0),
-];
-const CHAIN_DOWN: [(f32, f32); 23] = [
-    (17.5, 12.5),
-    (16.91, 12.0),
-    (16.24, 11.6),
-    (15.53, 11.31),
-    (14.77, 11.13),
-    (14.0, 11.07),
-    (13.23, 11.13),
-    (12.47, 11.31),
-    (11.76, 11.6),
-    (11.09, 12.0),
-    (10.5, 12.5),
-    (6.5, 16.5),
-    (5.82, 17.75),
-    (5.51, 19.14),
-    (5.61, 20.56),
-    (6.11, 21.9),
-    (6.96, 23.04),
-    (8.1, 23.89),
-    (9.44, 24.39),
-    (10.86, 24.49),
-    (12.25, 24.18),
-    (13.5, 23.5),
-    (15.0, 22.0),
-];
-
-// Made of arcs too.
 const SPEAKER: [(f32, f32); 7] =
     [(4.5, 12.0), (8.5, 12.0), (14.5, 7.0), (14.5, 23.0), (8.5, 18.0), (4.5, 18.0), (4.5, 12.0)];
-const MOON: [(f32, f32); 37] = [
-    (24.99, 17.0),
-    (24.52, 18.86),
-    (23.72, 20.61),
-    (22.62, 22.19),
-    (21.24, 23.53),
-    (19.64, 24.6),
-    (17.88, 25.36),
-    (16.0, 25.79),
-    (14.08, 25.87),
-    (12.17, 25.59),
-    (10.35, 24.97),
-    (8.67, 24.03),
-    (7.2, 22.8),
-    (5.97, 21.33),
-    (5.03, 19.65),
-    (4.41, 17.83),
-    (4.13, 15.92),
-    (4.21, 14.0),
-    (4.64, 12.12),
-    (5.4, 10.36),
-    (6.47, 8.76),
-    (7.81, 7.38),
-    (9.39, 6.3),
-    (11.14, 5.48),
-    (13.0, 5.01),
-    (12.04, 6.77),
-    (11.5, 8.7),
-    (11.44, 10.71),
-    (11.84, 12.68),
-    (12.68, 14.5),
-    (13.93, 16.07),
-    (15.5, 17.32),
-    (17.32, 18.16),
-    (19.29, 18.56),
-    (21.3, 18.5),
-    (23.23, 17.96),
-    (24.99, 17.0),
-];
-const SOUND_NEAR: [(f32, f32); 9] = [
-    (20.22, 11.65),
-    (20.76, 12.39),
-    (21.17, 13.21),
-    (21.42, 14.09),
-    (21.5, 15.0),
-    (21.42, 15.91),
-    (21.17, 16.79),
-    (20.76, 17.61),
-    (20.22, 18.35),
-];
-const SOUND_FAR: [(f32, f32); 13] = [
-    (23.29, 8.21),
-    (24.12, 9.16),
-    (24.81, 10.2),
-    (25.37, 11.33),
-    (25.77, 12.52),
-    (26.02, 13.75),
-    (26.1, 15.0),
-    (26.02, 16.25),
-    (25.77, 17.48),
-    (25.37, 18.67),
-    (24.81, 19.8),
-    (24.12, 20.84),
-    (23.29, 21.79),
-];
-const BAND: [(f32, f32); 23] = [
-    (5.0, 20.0),
-    (5.0, 16.0),
-    (5.12, 14.44),
-    (5.49, 12.91),
-    (6.09, 11.46),
-    (6.91, 10.12),
-    (7.93, 8.93),
-    (9.12, 7.91),
-    (10.46, 7.09),
-    (11.91, 6.49),
-    (13.44, 6.12),
-    (15.0, 6.0),
-    (16.56, 6.12),
-    (18.09, 6.49),
-    (19.54, 7.09),
-    (20.88, 7.91),
-    (22.07, 8.93),
-    (23.09, 10.12),
-    (23.91, 11.46),
-    (24.51, 12.91),
-    (24.88, 14.44),
-    (25.0, 16.0),
-    (25.0, 20.0),
-];
 
 impl Icon {
     fn shapes(self) -> &'static [Shape] {
@@ -401,9 +228,18 @@ impl Icon {
                 Lines(&[(8.5, 12.5), (15.0, 19.0), (21.5, 12.5)]),
                 Lines(&[(6.0, 25.0), (24.0, 25.0)]),
             ],
-            Icon::Power => &[Lines(&[(15.0, 4.0), (15.0, 15.0)]), Lines(&RING)],
+            Icon::Power => &[Lines(&[(15.0, 4.0), (15.0, 15.0)]), RING],
             Icon::Pulse => &[Lines(&[(3.0, 16.0), (8.5, 16.0), (12.0, 7.0), (18.0, 23.0), (21.5, 16.0), (27.0, 16.0)])],
-            Icon::Link => &[Lines(&CHAIN_UP), Lines(&CHAIN_DOWN)],
+            Icon::Link => &[
+                Arc(16.0, 13.93, 5.0, 45.6, 134.4),
+                Lines(&[(19.5, 17.5), (23.5, 13.5)]),
+                Arc(19.5, 10.5, 5.0, -126.9, 36.9),
+                Lines(&[(16.5, 6.5), (15.0, 8.0)]),
+                Arc(14.0, 16.07, 5.0, 225.6, 314.4),
+                Lines(&[(10.5, 12.5), (6.5, 16.5)]),
+                Arc(10.5, 19.5, 5.0, 53.1, 216.9),
+                Lines(&[(13.5, 23.5), (15.0, 22.0)]),
+            ],
             Icon::Record => &[Circle(15.0, 15.0, 10.0), Circle(15.0, 15.0, 3.0)],
             Icon::Camera => &[
                 Box(3.5, 8.5, 23.0, 16.5, 4.0),
@@ -442,7 +278,7 @@ impl Icon {
                 Lines(&[(6.0, 15.0), (24.0, 15.0)]),
                 Lines(&[(6.0, 21.5), (24.0, 21.5)]),
             ],
-            Icon::Again => &[Lines(&RING), Lines(&[(22.2, 12.9), (21.0, 7.5), (26.4, 7.3)])],
+            Icon::Again => &[RING, Lines(&[(22.2, 12.9), (21.0, 7.5), (26.4, 7.3)])],
             Icon::Sift => &[
                 Lines(&[(4.5, 8.5), (25.5, 8.5)]),
                 Lines(&[(8.5, 15.0), (21.5, 15.0)]),
@@ -450,12 +286,18 @@ impl Icon {
             ],
             Icon::Higher => &[Lines(&[(8.0, 18.5), (15.0, 11.5), (22.0, 18.5)])],
             Icon::Lower => &[Lines(&[(8.0, 11.5), (15.0, 18.5), (22.0, 11.5)])],
-            Icon::Speaker => &[Lines(&SPEAKER), Lines(&SOUND_NEAR), Lines(&SOUND_FAR)],
+            Icon::Speaker => &[Lines(&SPEAKER), Arc(16.5, 15.0, 5.0, -42.0, 42.0), Arc(16.5, 15.0, 9.6, -45.0, 45.0)],
             Icon::Muted => {
                 &[Lines(&SPEAKER), Lines(&[(19.5, 12.0), (25.5, 18.0)]), Lines(&[(25.5, 12.0), (19.5, 18.0)])]
             }
-            Icon::Headphones => &[Lines(&BAND), Box(5.0, 18.0, 4.0, 7.0, 1.6), Box(21.0, 18.0, 4.0, 7.0, 1.6)],
-            Icon::Moon => &[Lines(&MOON)],
+            Icon::Headphones => &[
+                Arc(15.0, 16.0, 10.0, 180.0, 360.0),
+                Lines(&[(5.0, 20.0), (5.0, 16.0)]),
+                Lines(&[(25.0, 20.0), (25.0, 16.0)]),
+                Box(5.0, 18.0, 4.0, 7.0, 1.6),
+                Box(21.0, 18.0, 4.0, 7.0, 1.6),
+            ],
+            Icon::Moon => &[Arc(14.62, 15.38, 10.5, 8.9, 261.1), Arc(20.0, 10.0, 8.6, 54.6, 215.4)],
             Icon::Dice => &[
                 Box(5.0, 5.0, 20.0, 20.0, 5.0),
                 Circle(11.0, 11.0, 0.5),
@@ -493,7 +335,7 @@ impl Icon {
 }
 
 impl Shape {
-    /// Distance from the ink, below 0 inside it.
+    /// Distance to the shape, below 0 inside it.
     fn distance(&self, p: Vec2) -> f32 {
         let line = |points: &[(f32, f32)]| {
             let pairs = points.windows(2).map(|ends| {
@@ -515,6 +357,17 @@ impl Shape {
                 if crossings.count() % 2 == 1 { -1.0 } else { line(points) - 1.0 }
             }
             Shape::Circle(x, y, radius) => ((p - v(x, y)).length() - radius).abs() - half,
+            Shape::Arc(x, y, radius, from, to) => {
+                let middle = v(x, y);
+                let past = |angle: f32| (angle - from).rem_euclid(360.0);
+                let away = if past((p - middle).to_angle().to_degrees()) <= to - from {
+                    ((p - middle).length() - radius).abs()
+                } else {
+                    let end = |angle: f32| (p - middle - Vec2::from_angle(angle.to_radians()) * radius).length();
+                    end(from).min(end(to))
+                };
+                away - half
+            }
             Shape::Box(left, top, width, height, radius) => {
                 let size = v(width, height) / 2.0;
                 let q = (p - v(left, top) - size).abs() - size + radius;
@@ -623,6 +476,9 @@ mod tests {
             SkipBack,
             SkipOn,
             Battery,
+            Record,
+            Camera,
+            Microphone,
         ] {
             let size = 40;
             let ink = pixels(icon, size);

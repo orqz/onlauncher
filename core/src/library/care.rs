@@ -1,16 +1,14 @@
-//! Keeping the library in order: entries that lead nowhere, folders, and removing games through their store.
+//! Keeping the library in order: broken entries, folders, and removing games through their store.
 use super::launch::{open_store, start_program};
 use crate::emulators::host::{Host, name_of};
 use crate::model::*;
 use std::path::{Path, PathBuf};
 
-/// Something in the library that does not work any more.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Broken {
     pub name: String,
-    /// One sentence on what is wrong.
     pub problem: String,
-    /// The game, if there still is an entry for it.
+    /// The game, if it still has an entry.
     pub game: Option<String>,
     /// What the user added and can take back with [`forget`](super::forget). No file is deleted by that.
     pub forget: Option<PathBuf>,
@@ -57,7 +55,7 @@ fn broken_on(host: &Host, installed: &[Game], config: &Config) -> Vec<Broken> {
 }
 
 fn gone(name: &str, path: &Path) -> String {
-    // The nearest folder that is still there tells a missing drive from a deleted game.
+    // The nearest folder that still exists tells a missing drive from a deleted game.
     let drive = ["/run/media", "/media", "/mnt", "/Volumes"].iter().any(|dir| path.starts_with(dir));
     if drive && !path.parent().is_some_and(Path::exists) {
         format!("{name} is on a drive that is not connected.")
@@ -87,7 +85,7 @@ pub enum Removal {
         program: PathBuf,
         args: Vec<String>,
     },
-    /// Nothing can be opened; one sentence on what to do.
+    /// One sentence on what to do instead.
     ByHand(String),
 }
 

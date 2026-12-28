@@ -49,7 +49,7 @@ fn game(item: &Value) -> Option<Game> {
     Some(game)
 }
 
-/// Manifests without categories are given the benefit of the doubt.
+/// Manifests without categories count as games.
 fn is_game_category(item: &Value) -> bool {
     match item.get("AppCategories").and_then(Value::as_array) {
         Some(categories) if !categories.is_empty() => categories.iter().any(|c| c == "games"),

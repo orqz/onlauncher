@@ -1,11 +1,13 @@
-//! Covers of the games that were found, held like a hand of cards. When they are added they fly to the menu.
-use super::{Layout, Screen, put};
+//! Covers of the games that were found, arranged as a fan. When they are added they fly to the menu.
+use super::{Layout, Screen};
 use crate::{
     art::Art,
     backdrop::{Other, Stage},
     motion::{Feel, Spring, Still},
     parts::{Fade, Fit, Paint, Pose, Shade, at, filling, picture},
     state::{App, Question},
+    theme,
+    views::kit::Kit,
     worker::Worker,
 };
 use bevy::prelude::*;
@@ -15,28 +17,27 @@ use std::{
     time::Instant,
 };
 
-/// Room the whole hand takes, at full size.
+/// Width of the whole fan at full size.
 pub const WIDTH: f32 = 844.0;
 #[cfg(test)]
 pub const HEIGHT: f32 = 540.0;
 const FRONT: Vec2 = Vec2::new(356.0, 534.0);
 const SIDE: Vec2 = Vec2::new(300.0, 450.0);
-/// Where the covers at the sides go, compared to the front one, and how far they turn.
+/// Offset of the covers at the sides from the front one, and their rotation.
 const OUT: Vec2 = Vec2::new(240.0, 28.0);
 const TURN: f32 = 8.0;
 const MOST: usize = 3;
-const CARD: Color = Color::srgb(0.086, 0.086, 0.106);
-/// Seconds between one card and the next.
+/// Seconds between two covers.
 const STEP: f32 = 0.025;
-/// Longest wait for pictures before the ones that are there are shown.
+/// Longest wait for pictures before the loaded ones are shown.
 const PATIENCE: f32 = 1.5;
-/// Where the games end up: the middle of the second icon of the menu, compared to the middle of its left edge.
+/// Where added games fly to: the centre of the second menu icon, relative to the centre of the left edge.
 const MENU: Vec2 = Vec2::new(102.0, -74.0);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Way {
     Here,
-    /// Follows the words, by this much.
+    /// Follows the text, by this distance.
     Aside(Vec2),
     ToMenu,
 }
@@ -55,7 +56,7 @@ struct Card {
     side: f32,
     open: Spring,
     rise: Spring,
-    /// From its place in the hand to where it leaves for.
+    /// Progress from its place in the fan to where it leaves for.
     away: Spring,
     wait: f32,
 }
@@ -67,7 +68,7 @@ pub struct Memory {
     layout: Option<Layout>,
     wanted: Vec<PathBuf>,
     about: Option<PathBuf>,
-    /// The cover that is shown blurred behind everything.
+    /// The cover that is shown blurred in the background.
     behind: Option<PathBuf>,
     revision: u64,
     waited: f32,
@@ -75,33 +76,29 @@ pub struct Memory {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     app: Res<App>,
     layout: Res<Layout>,
     worker: Res<Worker>,
     screens: Query<(Entity, &Screen)>,
     mut art: ResMut<Art>,
     mut stage: ResMut<Stage>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
     let Some((screen, _)) = screens.iter().find(|(_, s)| **s == Screen::Add) else { return };
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     if memory.layout != Some(*layout) {
         for hand in memory.hands.drain(..) {
-            commands.entity(hand.root).despawn();
+            kit.commands.entity(hand.root).despawn();
         }
         memory.layout = Some(*layout);
     }
 
-    if memory.revision != app.revision && app.settle > 0.07 {
+    if memory.revision != app.revision && app.settled() {
         memory.revision = app.revision;
         let subject = app.subject();
-        // Until a folder was looked into, nothing is known about its covers.
+        // Until a folder was scanned, nothing is known about its covers.
         if let Some(path) = subject
             && (app.browse.look(path).is_some() || memory.about.as_deref() != subject)
         {
@@ -115,7 +112,7 @@ pub fn update(
     let mut hold = 0.0;
     if let Some(hand) = current {
         if joined.is_some() && joined != memory.joined {
-            hand.way = if still.0 { Way::Aside(Vec2::ZERO) } else { Way::ToMenu };
+            hand.way = if kit.still.0 { Way::Aside(Vec2::ZERO) } else { Way::ToMenu };
             hold = 0.5;
         } else if hand.covers != memory.wanted {
             hand.way = Way::Aside(stage.travel * 90.0);
@@ -146,7 +143,7 @@ pub fn update(
         }
         if !ready.is_empty() && memory.waited > 0.0 && (!loading || memory.waited > PATIENCE) {
             memory.behind = ready.first().cloned();
-            let hand = spawn(&mut commands, screen, &layout, memory.wanted.clone(), &ready, &still);
+            let hand = spawn(&mut kit.commands, screen, &layout, memory.wanted.clone(), &ready, &kit.still);
             memory.hands.push(hand);
             memory.waited = 0.0;
         }
@@ -170,17 +167,15 @@ pub fn update(
         let feel = match hand.way {
             Way::Here => Feel::NORMAL,
             Way::Aside(_) => Feel::QUICK,
-            // They can be seen until they are nearly there.
+            // They stay visible until they are nearly there.
             Way::ToMenu => Feel::from(if hand.cards.iter().all(|card| card.away.at > 0.8) { 26.0 } else { 0.4 }),
         };
         hand.seen.follow(goal, feel, dt);
         if hand.seen.at < 0.01 && goal == 0.0 {
-            commands.entity(hand.root).despawn();
+            kit.commands.entity(hand.root).despawn();
             return false;
         }
-        if let Ok(mut fade) = fades.get_mut(hand.root) {
-            fade.set_if_neq(Fade(hand.seen.at));
-        }
+        kit.fade(hand.root, hand.seen.at);
         for card in &mut hand.cards {
             card.wait -= dt;
             if card.wait <= 0.0 {
@@ -189,11 +184,11 @@ pub fn update(
                     Way::Aside(_) => (0.45, 1.0),
                     Way::ToMenu => (0.0, 1.0),
                 };
-                card.open.follow(open, still.feel(Feel::NORMAL), dt);
-                card.rise.follow(0.0, still.feel(Feel::NORMAL), dt);
+                card.open.follow(open, kit.still.feel(Feel::NORMAL), dt);
+                card.rise.follow(0.0, kit.still.feel(Feel::NORMAL), dt);
                 card.away.follow(
                     away,
-                    still.feel(if hand.way == Way::ToMenu { Feel::from(9.5) } else { Feel::QUICK }),
+                    kit.still.feel(if hand.way == Way::ToMenu { Feel::from(9.5) } else { Feel::QUICK }),
                     dt,
                 );
             }
@@ -202,28 +197,28 @@ pub fn update(
             let (place, scale) = match hand.way {
                 Way::Here => (place, 1.0 - 0.0009 * card.rise.at),
                 Way::Aside(by) => (place + by * away, 1.0 - 0.05 * away),
-                // Rises a little on the way, like something thrown.
+                // Flies in a slight arc.
                 Way::ToMenu => {
                     let arc = Vec2::new(0.0, -150.0 * (away * std::f32::consts::PI).sin().max(0.0));
                     (place.lerp(menu, away) + arc, 1.0 - 0.93 * away)
                 }
             };
             let turn = (TURN * card.side * open).to_radians();
-            put(&mut commands, &mut poses, card.root, place, Vec2::splat(scale.max(0.0)), turn);
+            kit.turn(card.root, place, Vec2::splat(scale.max(0.0)), turn);
         }
         true
     });
 }
 
-/// Width a cover is loaded at: exactly as many pixels as it takes up.
+/// The width to load a cover at: exactly the pixels it takes up.
 fn pixels(size: Vec2, layout: &Layout) -> u32 {
     (size.x * layout.size * layout.unit).ceil() as u32
 }
 
-/// Covers for a file or folder: those that lie in it, then those of its games in the library.
+/// Covers for a file or folder: pictures in it, then those of its games in the library.
 fn covers(app: &App, path: &Path) -> Vec<PathBuf> {
     let mut covers = app.browse.look(path).map(|look| look.covers.clone()).unwrap_or_default();
-    // A program that is asked about is not known to be a game yet.
+    // A program with an open question may not be a game.
     if covers.len() < MOST && !matches!(app.question, Some(Question::GameOrEmulator(_) | Question::EmulatorConsole(_)))
     {
         let inside = app.games.iter().filter(|game| match &game.launch {
@@ -251,7 +246,7 @@ fn spawn(
 ) -> Hand {
     let root =
         commands.spawn((at(layout.fan.x, layout.fan.y, 0.0, 0.0), Fade(0.0), Pickable::IGNORE, ChildOf(screen))).id();
-    // The front one is spawned last, so that it lies on top.
+    // The front one is spawned last, so that it is on top.
     let sides = [(0.0_f32, FRONT), (-1.0, SIDE), (1.0, SIDE)];
     let mut cards: Vec<_> = ready
         .iter()
@@ -264,8 +259,14 @@ fn spawn(
             let node = Node { border_radius: round, ..at(-size.x / 2.0, -size.y / 2.0, size.x, size.y) };
             let shadow = BoxShadow::new(Color::NONE, px(0), px(20.0 * layout.size), px(0), px(60.0 * layout.size));
             let place = Vec2::new(0.0, OUT.y * side.abs() + 70.0) * layout.size;
-            let card =
-                (node, BackgroundColor(Color::NONE), Paint(CARD), shadow, Shade(0.88), Pose { at: place, ..default() });
+            let card = (
+                node,
+                BackgroundColor(Color::NONE),
+                Paint(theme::CARD),
+                shadow,
+                Shade(0.88),
+                Pose { at: place, ..default() },
+            );
             let image = picture(
                 Some(cover.clone()),
                 pixels,

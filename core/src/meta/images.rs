@@ -48,7 +48,7 @@ pub(super) fn image(dir: &Path, url: &str) -> Option<PathBuf> {
     }
     let bytes = fetch(url, IMAGE_LIMIT).ok()?;
     let path = image_base(dir, url).with_extension(image_extension(&bytes)?);
-    // Another thread may have just saved the same picture.
+    // Another thread may have saved the same picture just now.
     (write_atomic(&path, &bytes).is_ok() || path.is_file()).then_some(path)
 }
 

@@ -11,6 +11,10 @@ throwaway-home = []
 [dependencies]
 # For the user's time zone, which the standard library does not know.
 libc = "0.2"
+# Icons inside of Windows programs and AppImages. The same versions that Bevy and ureq use, except for ruzstd.
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["ico", "jpeg", "png", "webp"] }
+ruzstd = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }

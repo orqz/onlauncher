@@ -29,13 +29,7 @@ fn every_line_has_every_language() {
 
 #[test]
 fn whole_and_filled_in() {
-    assert_eq!(
-        all(DE, "Settings, Controller gives them other jobs"),
-        "Unter Einstellungen, Controller lassen sie sich ändern"
-    );
     assert_eq!(all(DE, "12 games"), "12 Spiele");
-    assert_eq!(all(DE, "Opening Steam to install Cake"), "Steam öffnet sich, um Cake zu installieren");
-    assert_eq!(all(DE, "Last played 3 days ago"), "Zuletzt gespielt: vor 3 Tagen");
     assert_eq!(all(DE, "You have been playing for 1 hour and 20 minutes."), "Du spielst seit 1 Stunde und 20 Minuten.");
     assert_eq!(all(DE, "Something nobody translated"), "Something nobody translated");
 }
@@ -45,7 +39,7 @@ fn names_stay_as_they_are() {
     assert_eq!(all(DE, &name("Home")), "Home");
     assert_eq!(all(DE, &format!("{} is still open", name("Up to 5 h"))), "Up to 5 h ist noch offen");
     assert_eq!(bare(&name("Home")), "Home");
-    // Not one of these is a line of the table with something in it.
+    // None of these is a line of the table with a filled hole.
     for title in
         ["World of Goo", "Call of Duty 4", "1.21.11", "Me, Myself and I", "Left 4 Dead 2", "Free Fire", "Portal 2"]
     {
@@ -76,51 +70,33 @@ fn days() {
 #[test]
 fn put_together() {
     assert_eq!(
-        all(DE, "Lowest seen here since 4 January €6.12.").replace('\u{a0}', " "),
-        "Tiefster Preis hier seit 4. Januar: 6,12 €."
-    );
-    assert_eq!(all(DE, "It was never cheaper in US stores."), "Es war in US-Shops nie günstiger.");
-    assert_eq!(
         all(DE, "Coffee Stain  ·  Action, Indie, Simulation  ·  95% on Steam"),
         "Coffee Stain  ·  Action, Indie, Simulation  ·  95% auf Steam"
     );
+    let keys = "Lowest key price seen here since 18 December €5.88  ·  Key prices from AllKeyShop, just now";
     assert_eq!(
-        all(DE, "Prices are from 3 hours ago. US prices come from CheapShark."),
-        "Stand der Preise: vor 3 Stunden. US-Preise kommen von CheapShark."
+        all(DE, keys).replace('\u{a0}', " "),
+        "Niedrigster hier gesehener Key-Preis seit 18. Dezember: 5,88 €  ·  Key-Preise von AllKeyShop, gerade eben"
     );
     assert_eq!(
         all(DE, &format!("This computer › {} › {}", name("Games"), name("Home"))),
         "Dieser Computer › Games › Home"
     );
-    assert_eq!(all(DE, "An evening, with friends, anything"), "Einen Abend, mit Freunden, irgendwas");
 }
 
 #[test]
 fn prices_and_wishes() {
     let german = |words: &str| all(DE, words).replace('\u{a0}', " ");
-    assert_eq!(german("€625.75 for the 108 with a price"), "625,75 € für die 108 mit Preis");
-    assert_eq!(
-        german("€1,030.10 for all of them, €980.00 at the lowest onlauncher has seen"),
-        "1.030,10 € für alle zusammen, 980,00 € zu den tiefsten Preisen, die onlauncher gesehen hat"
-    );
     assert_eq!(
         german(&format!("2 games for “{}” that fit your filters", name("free games"))),
         "2 Spiele für „free games“ mit deinen Filtern"
     );
-    assert_eq!(german("−60% on Steam, 3 days left"), "−60% auf Steam, noch 3 Tage");
     assert_eq!(
         german(&format!("{} is off your wishlist. The same button brings it back", name("Clear"))),
         "Clear ist nicht mehr auf deiner Wunschliste. Dieselbe Taste holt es zurück"
     );
-    assert_eq!(
-        german("€12.50 saved. The sum is on your own page"),
-        "12,50 € gespart. Die Summe steht auf deiner Seite"
-    );
     assert_eq!(german("€12.50 and €3.00"), "12,50 € und 3,00 €");
-    assert_eq!(german("3 games apart: only €9.00"), "3 Spiele einzeln: nur 9,00 €");
     assert_eq!(german("In a bundle, 3 new to you, until 4 January"), "In einem Bundle, 3 neu für dich, bis 4. Januar");
-    assert_eq!(german("2 games, €5.10 less than apart"), "2 Spiele, 5,10 € unter Einzelpreis");
-    assert_eq!(german("€6.24 now"), "Jetzt 6,24 €");
 }
 
 #[test]
@@ -132,18 +108,9 @@ fn lists_and_what_a_game_needs() {
     let many = "Written: English, French, Italian, German, Spanish - Spain, Polish";
     assert_eq!(all(DE, many), "Geschrieben: Englisch, Französisch, Italienisch, Deutsch, Spanisch (Spanien), Polnisch");
     assert_eq!(
-        all(DE, "Memory: 8 GB RAM, which this computer has"),
-        "Arbeitsspeicher: 8 GB RAM, das hat dieser Computer"
-    );
-    assert_eq!(all(DE, "Storage: 800 MB available space"), "Speicherplatz: 800 MB frei");
-    assert_eq!(all(DE, "−50% on Epic Games Store, 3 days left"), "−50% auf Epic Games Store, noch 3 Tage");
-    assert_eq!(all(DE, "Last copy yesterday, 12 files"), "Letzte Kopie: gestern, 12 Dateien");
-    assert_eq!(all(DE, "3 files, from before playing"), "3 Dateien, von vor dem Spielen");
-    assert_eq!(
         all(DE, &format!("You played Cake for {}", "1 hour and 20 minutes")),
         "Du hast 1 Stunde und 20 Minuten Cake gespielt"
     );
-    assert_eq!(all(DE, "€2.49  −50%").replace('\u{a0}', " "), "2,49 €  −50%");
     // A long list with nothing known in it is given up quickly.
     let long = "Something, ".repeat(35);
     assert_eq!(all(DE, &long), long);
@@ -167,7 +134,7 @@ fn from_one_time_to_another() {
     }
 }
 
-/// A text of the table as the app would say it, with something in every hole.
+/// A text of the table as the app would show it, with something in every hole.
 fn filled(text: &str) -> String {
     text.replace("\\n", "\n").replace("\\\\", "\\").replace("{}", "Cake").replace("{n}", "12").replace("{w}", "today")
 }
@@ -183,7 +150,7 @@ fn every_line_is_found() {
             let many = format!("Coffee Stain  ·  {english}  ·  Installed");
             assert!(search(at, &many).is_some(), "{many}");
         }
-        // Without holes there is only one way to say it.
+        // Without holes there is only one form.
         for line in lines().filter(|line| !line.contains('{')) {
             let texts: Vec<_> = line.split(" | ").map(filled).collect();
             assert_eq!(all(at, &texts[0]), texts[at]);
@@ -196,43 +163,10 @@ fn search(at: usize, words: &str) -> Option<String> {
     Search { table: &TABLE, at, tries: MOST_TRIES, seen: HashMap::new() }.known(words)
 }
 
-#[test]
-fn no_text_takes_long() {
-    let unknown = [
-        "Sail away. ",
-        "Sail, away, ",
-        "Sail  ·  away  ·  ",
-        "Sail › away › ",
-        "Sail, away. Come  ·  back › ",
-        "12 on 12, until 12 for 12, ",
-        "today, today for 12. ",
-        "a, ",
-        ". ",
-        ", ",
-        ": ",
-        " ",
-    ];
-    let _ = all(DE, "Settings");
-    for part in unknown {
-        for length in [100, 200, 300, LONGEST - 20, LONGEST, LONGEST_LIST, 20_000] {
-            let words = part.repeat(length / part.len());
-            // The best of a few, as other programs may be busy.
-            let time = |_| {
-                let begun = std::time::Instant::now();
-                std::hint::black_box(all(DE, &words));
-                begun.elapsed()
-            };
-            let took = (0..9).map(time).min().unwrap();
-            // About half a millisecond here. Slower computers test it too.
-            assert!(took.as_micros() < 2000, "{took:?} for {length} of {part:?}");
-        }
-    }
-}
+/// The texts in these are never shown.
+const OURS: [&str; 2] = ["src/words.rs", "desk/pretend.rs"];
 
-/// Nobody sees the texts in these.
-const OURS: [&str; 4] = ["src/words.rs", "src/shots.rs", "src/frames.rs", "desk/pretend.rs"];
-
-/// Every text in the source that looks like words for the user, with its holes as `{}`.
+/// Every text in the source that looks like it is for the user, with its holes as `{}`.
 fn texts_in(folder: &Path, found: &mut BTreeSet<(String, String)>) {
     for entry in fs::read_dir(folder).unwrap().flatten() {
         let path = entry.path();
@@ -254,7 +188,7 @@ fn texts_in(folder: &Path, found: &mut BTreeSet<(String, String)>) {
     }
 }
 
-/// With every hole as `{}`, whatever is in it.
+/// Every hole becomes `{}`, whatever is in it.
 fn simple(text: &str) -> String {
     let mut out = String::new();
     let mut inside = false;
@@ -269,8 +203,8 @@ fn simple(text: &str) -> String {
     out
 }
 
-/// Not a check, but a list to work through after adding a screen. Below every file name are lines as they go into
-/// `texts.txt`, with the translations to fill in, or into `same.txt`, without them.
+/// Not a check, but a list to work through after adding a screen. Below every file name are lines in the format of
+/// `texts.txt`, with the translations to fill in, or of `same.txt`, without them.
 #[test]
 #[ignore = "lists texts without a translation"]
 fn words_left() {

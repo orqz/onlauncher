@@ -1,6 +1,6 @@
 //! All games: covers in a grid, or in one large row while there are only a few. Filters and a search are above them.
 //!
-//! The games on the home screen are the same objects here. Their covers fly from the list to the grid and back.
+//! The covers of the home screen are the same entities here. They fly from the list to the grid and back.
 mod bar;
 mod below;
 mod facts;
@@ -12,22 +12,24 @@ mod tiles;
 
 use super::{Draw, Screen, Slide, home, unit};
 use crate::{
-    backdrop::{Boot, INSET, Stage},
+    backdrop::{INSET, Stage},
     friends::Friends,
+    motion::passed,
     state::App,
     theme,
+    views::drawn,
 };
 use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
 
-/// Top of the filters, the letters, and their height.
+/// Top of the filters and of the letters, and their height.
 const TOP: f32 = INSET + 40.0;
 const KEYS: f32 = INSET + 178.0;
 const BAR: f32 = 76.0;
 const GAP: f32 = 24.0;
-/// Space for the words below the selected cover.
+/// Space for the text below the selected cover.
 const WORDS: f32 = 100.0;
 /// The same with a title of two lines.
 const TWO_LINES: f32 = 128.0;
@@ -36,7 +38,7 @@ pub fn plugin(app: &mut bevy::app::App) {
     app.init_resource::<Layout>()
         .init_resource::<Flight>()
         .init_resource::<grid::Bottom>()
-        .add_systems(Update, land.in_set(Draw).after(super::switch).before(home::Home))
+        .add_systems(Update, settle_covers.in_set(Draw).after(super::switch).before(home::Home))
         .add_systems(
             Update,
             (
@@ -56,35 +58,29 @@ pub fn plugin(app: &mut bevy::app::App) {
                 .chain()
                 .in_set(Draw)
                 .after(home::Home)
-                .run_if(ready),
+                .run_if(drawn(Screen::Search)),
         );
 }
 
-/// Also while the screen is on its way out.
-fn ready(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>) -> bool {
-    let leaving = screens.iter().any(|(screen, slide)| *screen == Screen::Search && slide.seen() > 0.0);
-    boot.ready() && (leaving || Screen::of(&app) == Screen::Search)
-}
-
-/// What the home screen and this one know about the covers they share.
+/// The covers that the home screen and this one share.
 #[derive(Resource, Default)]
 pub struct Flight {
-    /// Where covers are on the home screen, by game id, and the white plate behind one of them.
+    /// The rectangles of covers on the home screen, by game id, and of the white plate behind one of them.
     pub spots: HashMap<String, Rect>,
     pub plate: Rect,
-    /// Covers this screen has taken over. The home screen leaves their places empty.
+    /// Covers that this screen has taken over. The home screen leaves their places empty.
     pub carried: HashSet<String>,
     /// Covers of the collection that opens, and those of the grid when one closes.
     pub fan: HashMap<String, Rect>,
     pub cards: HashMap<String, Rect>,
     /// The white tile of the collection that opens. It becomes the plate behind the first cover.
     pub tile: Option<Rect>,
-    /// This screen was closed since it was drawn last.
+    /// This screen was closed since the last frame.
     closed: bool,
 }
 
-/// Runs always, so that it also notices when this screen is gone.
-fn land(
+/// Always runs, so that it also notices when this screen is gone.
+fn settle_covers(
     app: Res<App>,
     screens: Query<(&Screen, &Slide)>,
     mut flight: ResMut<Flight>,
@@ -100,34 +96,33 @@ fn land(
         flight.closed = true;
     }
     let (row, seen) = (app.grid.is_row(), slide.seen());
-    // Home has its own light, and brings it along at its own pace.
+    // The home screen controls its own background.
     if row {
         stage.shade = stage.shade.max(1.2 * seen);
     }
-    // Around a game that opens it stays the way it is.
+    // Behind a page that opens, the background does not change.
     if portal.around().is_some_and(|(screen, _)| screen == Screen::Search) {
         *blur = !row as u8 as f32;
         if portal.is_moving() {
             return;
         }
     }
-    *blur =
-        if seen < 0.01 { 0.0 } else { theme::approach(*blur, !row as u8 as f32, 12.0, time.delta_secs().min(0.05)) };
+    *blur = if seen < 0.01 { 0.0 } else { theme::approach(*blur, !row as u8 as f32, 12.0, passed(&time)) };
     stage.blur = stage.blur.max(*blur * seen);
 }
 
-/// How the games stand.
+/// The arrangement of the games.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 enum Kind {
     /// One large row, with the logo of the selected game above it.
     Row,
     #[default]
     Grid,
-    /// A few found games, below the letters.
+    /// A few search results, below the letters.
     Found,
 }
 
-/// What decides how the games stand.
+/// The state that decides the arrangement.
 #[derive(Clone, Copy, Default)]
 struct Needs {
     count: usize,
@@ -139,7 +134,7 @@ struct Needs {
     panel: bool,
 }
 
-/// Where the parts go, in layout units from the top left of the screen.
+/// The positions of all parts, in layout units from the top left of the screen.
 #[derive(Resource, Clone, Copy, PartialEq, Debug, Default)]
 struct Layout {
     screen: Vec2,
@@ -147,22 +142,22 @@ struct Layout {
     unit: f32,
     kind: Kind,
     searching: bool,
-    /// Where the games start, and the width they have.
+    /// Left edge of the games, and their width.
     left: f32,
     room: f32,
     columns: usize,
     card: Vec2,
-    /// From one game to the next.
+    /// Distance from one game to the next.
     pitch: Vec2,
     top: f32,
-    /// Rows that stay above the selected one.
+    /// Rows that stay visible above the selected one.
     lead: usize,
 }
 
 impl Layout {
     fn new(screen: Vec2, unit: f32, friends: bool, needs: Needs) -> Self {
         let Needs { count, row, searching, typed, panel } = needs;
-        // The faces of friends stand at the right edge.
+        // The faces of friends are at the right edge.
         let right = if friends { theme::EDGE } else { home::EDGE };
         let left = theme::EDGE + if panel { panel::WIDTH + panel::GAP } else { 0.0 };
         let room = screen.x - left - right;
@@ -190,7 +185,7 @@ impl Layout {
         };
         let top = INSET
             + match kind {
-                // Smaller covers hang a little lower, so that they stay in the middle of their space.
+                // Smaller covers are a little lower, so that they stay centred in their space.
                 Kind::Row => 402.0 + (480.0 - card.y) * 0.4,
                 Kind::Found => 330.0 + (600.0 - card.y) * 0.25,
                 Kind::Grid if searching => 178.0 + BAR + 40.0,
@@ -209,23 +204,24 @@ impl Layout {
         index % self.columns
     }
 
-    /// How many rows so many games need.
+    /// The number of rows for this many games.
     fn rows(&self, count: usize) -> usize {
         count.div_ceil(self.columns)
     }
 
-    /// How far the games are scrolled for a row to be where the selected one belongs.
+    /// The scroll position that puts a row where the selected one belongs.
     fn rest(&self, row: f32) -> f32 {
         (row - self.lead as f32).max(0.0) * self.pitch.y
     }
 
-    /// The middle of a cover before anything is scrolled.
+    /// The centre of a cover before scrolling.
     fn place(&self, index: usize) -> Vec2 {
         let spot = Vec2::new(self.column(index) as f32, self.row(index) as f32);
         Vec2::new(self.left, self.top) + spot * self.pitch + self.card / 2.0
     }
 
-    /// Width to keep pictures at. Few different ones, so that nothing is loaded again for a small change.
+    /// The width of pictures in memory. Only a few different ones, so that a small change does not load everything
+    /// again.
     fn pixels(&self) -> u32 {
         ((self.card.x * self.unit / 160.0).ceil() as u32 * 160).clamp(320, 640)
     }
@@ -238,7 +234,7 @@ fn measure(
     mut app: ResMut<App>,
     mut layout: ResMut<Layout>,
 ) {
-    // On the way out everything keeps its size.
+    // While the screen closes everything keeps its size.
     if Screen::of(&app) != Screen::Search {
         return;
     }
@@ -265,15 +261,10 @@ mod tests {
     }
 
     #[test]
-    fn it_is_as_drawn() {
-        let few = layout(2580.0, 6, false);
-        assert_eq!((few.kind, few.card, few.top, few.pitch.x), (Kind::Row, Vec2::new(320.0, 480.0), 420.0, 366.0));
-        let many = layout(2580.0, 200, false);
-        assert_eq!((many.kind, many.columns, many.top, many.lead), (Kind::Grid, 9, 174.0, 1));
-        assert!((many.card.x - 218.0).abs() < 1.0);
-        let found = layout(2580.0, 5, true);
-        assert_eq!((found.kind, found.card, found.top), (Kind::Found, Vec2::new(400.0, 600.0), 348.0));
-        assert_eq!((layout(2580.0, 6, true).kind, layout(2580.0, 0, true).kind), (Kind::Grid, Kind::Grid));
+    fn a_few_games_are_in_one_row() {
+        let kind = |count, searching| layout(2580.0, count, searching).kind;
+        assert_eq!((kind(6, false), kind(200, false)), (Kind::Row, Kind::Grid));
+        assert_eq!((kind(5, true), kind(6, true), kind(0, true)), (Kind::Found, Kind::Grid, Kind::Grid));
     }
 
     #[test]

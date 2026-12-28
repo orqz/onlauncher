@@ -1,7 +1,7 @@
-//! Says when it has been a while: once after a time the user chose, and gently every two hours.
+//! Reminders of the playtime: once after a time the user chose, and every two hours.
 use std::time::Duration;
 
-/// Eyes and backs want a break about this often.
+/// A usual interval between breaks for eyes and back.
 const BREAK: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// Counts the time of one session.
@@ -19,7 +19,7 @@ impl Reminder {
         Self { after, breaks, said: Duration::ZERO }
     }
 
-    /// What to tell the user after playing this long, if anything. Each thing is said once.
+    /// The message for this playtime, if there is one. Each comes once.
     pub fn due(&mut self, played: Duration) -> Option<String> {
         let passed = |time: Duration| self.said < time && played >= time;
         let hours = played.as_secs() / BREAK.as_secs();

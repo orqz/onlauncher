@@ -1,6 +1,6 @@
 //! Pictures from disk that fade in once they are loaded.
 use super::Paint;
-use crate::{art::Art, theme, worker::Worker};
+use crate::{art::Art, motion::passed, theme, worker::Worker};
 use bevy::prelude::*;
 use std::path::PathBuf;
 
@@ -13,26 +13,26 @@ pub fn plugin(app: &mut bevy::app::App) {
 pub enum Fit {
     /// Fills the node and cuts off the rest. The number is the node's width divided by its height.
     Cover(f32),
-    /// The middle of a picture as a square, and how much of its height that is. For pictures with a border.
+    /// A square from the centre of a picture, with its share of the height. For pictures with a border.
     Middle(f32),
-    /// Like `Cover`, unless that would cut much off the sides, where these pictures have words. Then all of it is shown,
-    /// as wide as the node was and at its top.
+    /// Like `Cover`, unless that would cut off much of the sides, where these pictures have text. Then the whole
+    /// picture is shown at the full width and the top of the node.
     Whole(f32),
-    /// As large as possible within this many units, and never cut. It sets the size of the node.
+    /// As large as possible within this size, and never cut. It sets the size of the node.
     Within(Vec2),
 }
 
 #[derive(Component)]
 pub struct Picture {
     path: Option<PathBuf>,
-    /// Widest it is kept in memory.
+    /// The largest width kept in memory.
     pixels: u32,
     fit: Fit,
     seen: f32,
     waited: bool,
-    /// The shape changed since the picture was cut.
+    /// The shape has changed since the picture was cropped.
     recut: bool,
-    /// How much of the height it takes, when `Fit::Whole` left some of it free.
+    /// The share of the height it takes, when `Fit::Whole` leaves some of it free.
     pub part: Option<f32>,
 }
 
@@ -59,8 +59,7 @@ impl Picture {
         }
     }
 
-    /// For a picture that changes its size: what to load, and the shape to cut. The old one stays until the new one
-    /// is loaded.
+    /// For a picture that changes its size. The old one stays until the new one is loaded.
     pub fn resize(&mut self, pixels: u32, shape: f32) {
         self.pixels = pixels;
         if let Fit::Cover(old) = &mut self.fit
@@ -79,7 +78,7 @@ fn load(
     mut art: ResMut<Art>,
     mut pictures: Query<(&mut Picture, &mut ImageNode, &mut Node, &mut Paint)>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     for (mut picture, mut image, mut node, mut paint) in &mut pictures {
         let picture = picture.bypass_change_detection();
         let Some(path) = &picture.path else {
@@ -118,19 +117,19 @@ fn load(
                 }
             }
         }
-        // What was in memory already is there at once.
+        // A picture that was already in memory is visible at once.
         picture.seen = if picture.waited { theme::approach(picture.seen, 1.0, 11.0, dt) } else { 1.0 };
         paint.set_if_neq(Paint(Color::WHITE.with_alpha(picture.seen)));
     }
 }
 
-/// How much of the height of this shape a whole picture needs. None when little is lost by filling it.
+/// The share of the height that a whole picture needs. None when little is lost by filling the shape.
 fn part(size: Vec2, shape: f32) -> Option<f32> {
     let part = shape * size.y / size.x;
     (part < 0.9).then_some(part)
 }
 
-/// The largest part of a picture, cut from its middle, that has the wanted shape.
+/// The largest part of a picture with the wanted shape, cut from its centre.
 pub fn crop(size: Vec2, shape: f32) -> Rect {
     let part = Vec2::new(size.x.min(size.y * shape), size.y.min(size.x / shape));
     Rect::from_center_size(size / 2.0, part)

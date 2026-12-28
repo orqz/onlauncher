@@ -3,8 +3,8 @@ use super::{Layout, Screen};
 use crate::{
     backdrop::INSET,
     input::Click,
-    motion::{Feel, Spring},
-    parts::{Fade, Flow, Icon, Paint, Press, at, dark_pill, filling, icon, label, main_button},
+    motion::{Feel, Spring, passed},
+    parts::{Fade, Flow, Icon, Paint, at, centered, close_button, filling, label, main_button},
     state::{Action, App, Stage},
     theme,
     trailer::Player,
@@ -39,7 +39,7 @@ pub fn update(
     mut commands: Commands,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let memory = &mut *memory;
     let trailer = app.trailer.as_ref().filter(|_| app.shop.sheet.is_some());
     memory.here.follow(trailer.is_some() as u8 as f32, Feel::NORMAL, dt);
@@ -65,35 +65,15 @@ pub fn update(
             Fade(0.0),
             ChildOf(screen),
         );
-        // Over everything else on the page, whatever comes later.
+        // On top of everything else on the page, even parts that are added later.
         let root = commands.spawn((shade, GlobalZIndex(30))).id();
         let picture = ImageNode { image_mode: NodeImageMode::Stretch, color: Color::NONE, ..default() };
         let shown = commands
             .spawn((picture, at(0.0, 0.0, 0.0, 0.0), Paint(Color::WHITE), Fade(0.0), Pickable::IGNORE, ChildOf(root)))
             .id();
-        let middle = Node {
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            flex_direction: FlexDirection::Column,
-            row_gap: px(34),
-            ..filling()
-        };
+        let middle = Node { flex_direction: FlexDirection::Column, row_gap: px(34), ..centered(filling()) };
         let center = commands.spawn((middle, Pickable::IGNORE, ChildOf(root))).id();
-        let round = Node {
-            position_type: PositionType::Absolute,
-            right: px(28),
-            top: px(28),
-            width: px(72),
-            height: px(72),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            ..default()
-        };
-        commands.spawn((dark_pill(round), Press::default(), Click(Action::Back), ChildOf(root))).with_child(icon(
-            Icon::Close,
-            34.0,
-            theme::WHITE,
-        ));
+        commands.spawn((close_button(28.0, 28.0, 72.0), ChildOf(root)));
         *memory = Memory {
             here: memory.here,
             parts: Some(Parts { root, screen: shown, center, failed: false }),

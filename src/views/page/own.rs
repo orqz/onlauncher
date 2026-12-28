@@ -1,28 +1,29 @@
 //! The user's own pictures, between their stars and the news: the newest one large, and the rest in pairs next to it.
-//! Below them are how many there are, the day of the one in focus, and the button for their folder.
+//! Below them are the number of pictures, the day of the one in focus, and the button for their folder.
 use super::{
-    Focus, Motion, Nodes,
+    FROM, Focus, Motion, Nodes, RING, fact,
     place::{BOTTOM, CARD, EDGE, HEADING, Room},
-    shots::{EMPTY, RADIUS, SHAPE, pixels},
+    shots::{RADIUS, SHAPE, pixels},
     yours::{GLASS, Parts},
 };
 use crate::{
     input::Click,
-    motion::{Feel, Spring, Still},
-    parts::{Fit, Flow, Icon, Paint, Press, at, filling, icon, label, picture},
-    state::{Action, App, Strip, day},
-    theme::{self, text},
-    views::home::words::fit,
+    motion::{Feel, Spring},
+    parts::{Fit, Flow, Icon, Paint, Press, at, centered, filling, icon, label, picture},
+    state::{Action, App, Strip},
+    theme,
+    views::kit::moved,
 };
-use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, text::LineHeight};
+use bevy::prelude::*;
+use onlauncher_core::history::Date;
 use std::path::PathBuf;
 
-const RING: f32 = 8.0;
-const FROM: Vec2 = Vec2::new(0.0, 26.0);
-/// Pictures this far beyond the edge are there already, and those much further are gone again.
+/// Pictures are built within this distance beyond the edge, and removed much further away.
 const NEAR: f32 = 600.0;
 const FAR: f32 = 2400.0;
 const FOLDER: Vec2 = Vec2::new(360.0, 64.0);
+/// For the facts below the pictures.
+const INKS: [Color; 2] = [theme::WHITE, Color::srgba(1.0, 1.0, 1.0, 0.78)];
 
 struct Shot {
     index: usize,
@@ -33,10 +34,10 @@ struct Shot {
 /// The line below the pictures.
 struct Foot {
     room: Room,
-    /// How many there are in all, and how many are shown.
+    /// How many there are, and how many are shown.
     count: (usize, usize),
     all: Vec<Entity>,
-    /// Holds the day, and what it says.
+    /// Contains the day, and its text.
     day: Entity,
     said: Option<String>,
     /// The button, below the plate and on it.
@@ -53,8 +54,6 @@ pub struct Memory {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     app: Res<App>,
     nodes: Res<Nodes>,
     mut motion: ResMut<Motion>,
@@ -72,25 +71,25 @@ pub fn update(
         if seen == 0.0 || memory.game != motion.game {
             let shots = memory.shots.drain(..).map(|shot| shot.root);
             let foot = memory.foot.take().into_iter().flat_map(|foot| foot.all);
-            shots.chain(foot).for_each(|entity| parts.commands.entity(entity).despawn());
+            shots.chain(foot).for_each(|entity| parts.kit.commands.entity(entity).despawn());
             (memory.reel, memory.goal) = default();
             memory.game.clone_from(&motion.game);
         }
         return;
     }
-    // Nothing is made for somebody who only wants to play.
+    // Nothing is built until the user comes near.
     if !here && motion.deep.at < 0.5 && memory.shots.is_empty() {
         return;
     }
 
     let own = app.own_shots();
     let room = motion.room;
-    let dt = time.delta_secs().min(0.05);
+    let dt = parts.kit.dt();
     let folder = app.at_own_folder();
-    // From the folder the way back leads to this one.
+    // Going back from the folder leads to this one.
     let at = if here && !folder { app.focus } else { app.page.own.at }.min(own.len().saturating_sub(1));
     memory.goal = room.reel(at, own.len(), memory.goal);
-    memory.reel.follow(memory.goal, still.feel(Feel::NORMAL), dt);
+    memory.reel.follow(memory.goal, parts.kit.still.feel(Feel::NORMAL), dt);
     let place_now = Vec2::new(-memory.reel.at, away);
     if motion.own != place_now {
         motion.own = place_now;
@@ -106,49 +105,50 @@ pub fn update(
             return true;
         }
         match fits {
-            true => parts.commands.entity(shot.root).despawn(),
-            false => parts.leave(shot.root, Vec2::ZERO),
+            true => parts.kit.commands.entity(shot.root).despawn(),
+            false => parts.kit.send_away(shot.root, Vec2::ZERO),
         }
         false
     });
     let missing =
         (0..own.len()).find(|index| edges(*index) < NEAR && memory.shots.iter().all(|shot| shot.index != *index));
-    // One in each frame, so that nothing jerks.
+    // One per frame, so that no frame takes long.
     if let Some(index) = missing {
         let (place, path) = (Room::large(index), own[index].path.clone());
         let round = |node: Node| Node { border_radius: BorderRadius::all(px(RADIUS)), ..node };
         let node = round(at_place(place));
-        let root = parts.commands.spawn((
-            (node, BackgroundColor(Color::NONE), Paint(EMPTY), Press::default()),
+        let root = parts.kit.commands.spawn((
+            (node, BackgroundColor(Color::NONE), Paint(theme::CARD), Press::default()),
             Flow::arrive(0, FROM),
             Click(Action::PickOn(Strip::Pictures, index)),
             ChildOf(set.above),
         ));
         let root = root.id();
         let shown = picture(Some(path.clone()), pixels(place, motion.unit), Fit::Cover(SHAPE), round(filling()));
-        parts.commands.spawn((shown, ChildOf(root)));
+        parts.kit.commands.spawn((shown, ChildOf(root)));
         memory.shots.push(Shot { index, path, root });
     }
     for shot in &memory.shots {
-        parts.put(shot.root, Vec2::new(place_now.x, 0.0));
+        parts.kit.put(shot.root, Vec2::new(place_now.x, 0.0), Vec2::ONE);
     }
 
     let count = (app.page.own.count, own.len());
     if own.is_empty() || memory.foot.as_ref().is_some_and(|foot| foot.room != room || foot.count != count) {
         for entity in memory.foot.take().into_iter().flat_map(|foot| foot.all) {
-            parts.commands.entity(entity).despawn();
+            parts.kit.commands.entity(entity).despawn();
         }
     }
     if !own.is_empty() {
-        let foot = memory.foot.get_or_insert_with(|| foot(&mut parts.commands, set.light, set.dark, room, count));
-        let said = own[at].day.map(day);
+        let foot = memory.foot.get_or_insert_with(|| foot(&mut parts.kit.commands, set.light, set.dark, room, count));
+        let said = own[at].day.map(|date| date.text(Date::today()));
         if foot.said != said {
-            parts.commands.entity(foot.day).despawn_related::<Children>();
+            parts.kit.commands.entity(foot.day).despawn_related::<Children>();
             if let Some(said) = &said {
                 parts
+                    .kit
                     .commands
                     .entity(foot.day)
-                    .with_children(|column| fact(column, said, "this one", columns(room).1 - 15.0));
+                    .with_children(|column| fact(column, said, "this one", columns(room).1 - 15.0, INKS));
             }
             foot.said = said;
         }
@@ -159,34 +159,24 @@ pub fn update(
     }
     let (item, place, radius, copies) = if folder {
         let Some(foot) = &memory.foot else { return };
-        // It keeps its number when a new picture comes.
+        // The number stays the same when a new picture comes.
         let place = folder_at(room);
         (usize::MAX, place, FOLDER.y / 2.0, &foot.folder[..])
     } else {
         let Some(shot) = memory.shots.iter().find(|shot| shot.index == app.focus) else { return };
-        let place = Room::large(app.focus);
-        let place = Rect { min: place.min + Vec2::X * place_now.x, max: place.max + Vec2::X * place_now.x };
+        let place = moved(Room::large(app.focus), Vec2::X * place_now.x);
         (app.focus, place.inflate(RING), RADIUS + RING, std::slice::from_ref(&shot.root))
     };
-    if app.page.tap
-        && let Ok(mut press) = parts.presses.get_mut(copies[0])
-    {
-        press.tap();
+    if app.page.tap {
+        parts.kit.tap(copies[0]);
     }
     let press = parts.give_way(copies);
-    let down = Vec2::Y * away;
-    motion.focus = Some(Focus {
-        item: (Strip::Pictures, item),
-        place: Rect { min: place.min + down, max: place.max + down },
-        radius,
-        press,
-    });
+    motion.focus = Some(Focus { item: (Strip::Pictures, item), place: moved(place, Vec2::Y * away), radius, press });
 }
 
-/// Where a picture is right now.
+/// The current place of a picture.
 pub fn live(motion: &Motion, index: usize) -> Rect {
-    let place = Room::large(index);
-    Rect { min: place.min + motion.own, max: place.max + motion.own }
+    moved(Room::large(index), motion.own)
 }
 
 fn at_place(place: Rect) -> Node {
@@ -218,13 +208,13 @@ fn foot(commands: &mut Commands, light: Entity, dark: Entity, room: Room, count:
     let number = spawn(column(EDGE, first));
     let day = spawn(column(EDGE + first, second));
     commands.entity(heading).with_child(label("Your pictures", 25.0, 700, theme::WHITE));
-    commands.entity(number).with_children(|column| fact(column, &count.0.to_string(), "taken by you", first - 15.0));
+    commands
+        .entity(number)
+        .with_children(|column| fact(column, &count.0.to_string(), "taken by you", first - 15.0, INKS));
     let pill = || Node {
         border_radius: BorderRadius::all(px(FOLDER.y / 2.0)),
-        justify_content: JustifyContent::Center,
-        align_items: AlignItems::Center,
         column_gap: px(14),
-        ..at_place(folder_at(room))
+        ..centered(at_place(folder_at(room)))
     };
     let below =
         (BackgroundColor(Color::NONE), Paint(GLASS), Press::default(), Click(Action::PickOn(Strip::Pictures, count.1)));
@@ -239,38 +229,18 @@ fn foot(commands: &mut Commands, light: Entity, dark: Entity, room: Room, count:
     Foot { room, count, all: vec![heading, number, day, below, on], day, said: None, folder: [below, on] }
 }
 
-fn fact(column: &mut ChildSpawnerCommands, word: &str, about: &'static str, wide: f32) {
-    let (word, size) = fit(word, wide, &[62.0, 50.0, 42.0, 36.0].map(|size| (size, 1)));
-    let big = text(word, size, 800, Color::NONE);
-    column.spawn((big, TextLayout::no_wrap(), LineHeight::RelativeToFont(1.0), Paint(theme::WHITE)));
-    column.spawn(label(about, 23.0, 600, theme::WHITE.with_alpha(0.78)));
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{super::setup, *};
+    use super::{super::staged, *};
     use crate::{
         state::{more_tests::go, own_tests::page},
-        views::{
-            Screen,
-            parts::tests::{run, stage},
-        },
+        views::testing::run,
     };
 
     #[test]
     fn only_pictures_near_the_view_exist() {
-        let mut app = stage(page(200), Screen::Page);
-        app.init_resource::<Still>()
-            .init_resource::<super::super::yours::Icons>()
-            .insert_resource(Motion {
-                open: true,
-                unit: 1.0,
-                room: Room(Vec2::new(2544.0, 1044.0)),
-                game: "steam:7".into(),
-                ..default()
-            })
-            .add_systems(Startup, setup)
-            .add_systems(Update, (super::super::yours::systems(), update).chain());
+        let mut app = staged(page(200));
+        app.add_systems(Update, (super::super::yours::systems(), update).chain());
         run(&mut app, 2.0);
         let shown = |app: &mut bevy::app::App| {
             let layer = app.world().resource::<Nodes>().yours.own.above;
@@ -293,7 +263,7 @@ mod tests {
         go(&mut app.world_mut().resource_mut::<App>(), &[Action::Down, Action::Down]);
         run(&mut app, 1.0);
         assert_eq!(focus(&app).item.1, usize::MAX);
-        // Then everything rests.
+        // Then nothing changes any more.
         app.world_mut().clear_trackers();
         let mut looks = app.world_mut().query_filtered::<Entity, Or<(Changed<crate::parts::Pose>, Changed<Paint>)>>();
         run(&mut app, 1.0 / 60.0);

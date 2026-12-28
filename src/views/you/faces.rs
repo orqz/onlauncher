@@ -1,13 +1,13 @@
 //! The faces of friends at the right edge. They lead to the panel on the home screen.
-use super::{Layout, leave, root};
+use super::{Layout, root};
 use crate::{
     friends::{Friends, Status},
     input::Click,
-    motion::{Feel, Spring, Still},
-    parts::{Fade, Flow, Line, Pose, Press, at, avatar, dark_pill},
+    motion::{Feel, Spring},
+    parts::{Fade, Flow, Line, Press, at, avatar, dark_pill},
     state::{Action, App},
     theme,
-    views::{Screen, Slide, differs, home},
+    views::{Screen, Slide, differs, home, kit::Kit},
     you::Part,
 };
 use bevy::prelude::*;
@@ -29,21 +29,17 @@ pub struct Memory {
 }
 
 pub fn update(
-    time: Res<Time>,
     app: Res<App>,
     friends: Res<Friends>,
-    still: Res<Still>,
     layout: Res<Layout>,
     screens: Query<(Entity, &Screen, &Slide)>,
-    mut flows: Query<&mut Flow>,
-    mut poses: Query<&mut Pose>,
     mut lines: Query<&mut Line>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
     let memory = &mut *memory;
     let Some(screen) = root(&screens) else { return };
-    // Those who are here come first.
+    // Friends who are online come first.
     let people = app.friends.people.iter().filter_map(|person| friends.list.get(person.index)).take(MOST);
     let faces: Vec<Face> = match app.friends.ready {
         true => people.map(|friend| (friend.name.clone(), friend.avatar.clone(), friend.status)).collect(),
@@ -54,9 +50,9 @@ pub fn update(
         let faces = memory.shown.as_ref().map_or(&[][..], |(faces, _)| faces);
         if let Some(old) = memory.root.take() {
             if faces.is_empty() {
-                leave(&mut flows, old, 0, Vec2::new(160.0, 0.0));
+                kit.leave(old, 0, Vec2::new(160.0, 0.0));
             } else {
-                commands.entity(old).despawn();
+                kit.commands.entity(old).despawn();
             }
         }
         if !faces.is_empty() {
@@ -66,9 +62,9 @@ pub fn update(
             let from = Vec2::new(if first { 160.0 } else { 0.0 }, 0.0);
             let column =
                 (dark_pill(node), Press::default(), Click(Action::Friends), Flow::arrive(1, from), ChildOf(screen));
-            let column = commands.spawn(column).id();
+            let column = kit.commands.spawn(column).id();
             let ring = Outline { width: px(3), offset: px(3), color: Color::NONE };
-            commands.entity(column).insert((ring, Line(theme::WHITE.with_alpha(0.0))));
+            kit.commands.entity(column).insert((ring, Line(theme::WHITE.with_alpha(0.0))));
             for (index, (name, picture, status)) in faces.iter().enumerate() {
                 let dot = match status {
                     Status::Online => Some(theme::ONLINE),
@@ -78,7 +74,7 @@ pub fn update(
                 };
                 let seen = if dot.is_some() { 1.0 } else { 0.5 };
                 let place = at((WIDTH - FACE) / 2.0, PADDING + index as f32 * PITCH, FACE, FACE);
-                commands.spawn((place, Fade(seen), Pickable::IGNORE, ChildOf(column))).with_child(avatar(
+                kit.commands.spawn((place, Fade(seen), Pickable::IGNORE, ChildOf(column))).with_child(avatar(
                     name,
                     picture.clone(),
                     theme::face(name),
@@ -89,13 +85,13 @@ pub fn update(
         }
     }
     let Some(root) = memory.root else { return };
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let focus = app.you.part == Part::Friends && !app.menu;
     memory.focus.follow(focus as u8 as f32, Feel::QUICK, dt);
     let light = memory.focus.at.clamp(0.0, 1.0);
     if let Ok(mut line) = lines.get_mut(root) {
         line.set_if_neq(Line(theme::WHITE.with_alpha(light)));
     }
-    let grown = if still.0 { 1.0 } else { 1.0 + 0.04 * light };
-    home::put(&mut commands, &mut poses, root, Vec2::ZERO, Vec2::splat(grown));
+    let grown = if kit.still.0 { 1.0 } else { 1.0 + 0.04 * light };
+    kit.put(root, Vec2::ZERO, Vec2::splat(grown));
 }

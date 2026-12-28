@@ -1,4 +1,4 @@
-//! Pages over any screen: all keys, the buttons of the controller, a test of it, and the first start. No drawing here.
+//! Pages on top of any screen: all keys, the buttons of the controller, a test of it, and the welcome screens.
 use crate::{
     lock,
     parts::prompt::Prompt,
@@ -10,15 +10,15 @@ use onlauncher_core::pad::{self, Place};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
-    /// What every key or button does.
+    /// The action of every key or button.
     Keys,
     /// Gives buttons another job.
     Buttons,
     Test,
-    /// A new code for the kid lock, and the one that opens it.
+    /// Sets a new code for the kid lock, or asks for the current one.
     Lock,
     Unlock,
-    /// The first start, page by page.
+    /// The welcome screens, by page.
     Tour(usize),
 }
 
@@ -33,28 +33,29 @@ pub struct Sheet {
     pub wrong: bool,
 }
 
-/// One row of a page.
+/// A row of a page.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Line {
-    /// A button or key and what it does. Only to read.
+    /// A button or key and its action. Only to read.
     Tells(Prompt, &'static str),
-    /// A job that can go to another button.
+    /// A job that can move to another button.
     Job(Place, &'static str),
-    /// Every button gets its own job back.
+    /// Resets all buttons.
     Reset,
-    /// Something from the settings.
+    /// A row from the settings.
     Setting(Item),
     Next(&'static str),
 }
 
 const TOUR: usize = 3;
 
-const KEYS: [(&str, &str); 16] = [
+const KEYS: [(&str, &str); 17] = [
     ("Arrows", "Move"),
     ("Enter", "Choose"),
     ("Esc", "Go back"),
     ("Space", "Play the game"),
     ("O", "Options of the game"),
+    ("V", "Filter"),
     ("X", "Next shelf"),
     ("L", "Shelves and collections"),
     ("F", "Favourite"),
@@ -133,7 +134,7 @@ impl App {
     pub fn act_sheet(&mut self, action: Action) {
         let Some(sheet) = &mut self.sheet else { return };
         if std::mem::take(&mut sheet.listening) {
-            // Anything but a button of the controller leaves everything as it is.
+            // Only a button of the controller can get the job. Anything else cancels.
             self.cue = Some(Cue::Back);
             return;
         }
@@ -228,7 +229,7 @@ impl App {
         }
     }
 
-    /// The button that was pressed gets the job that waits for one.
+    /// Gives the selected job to the button that was pressed.
     pub fn give_button(&mut self, button: Place) {
         let job = self.sheet_at().and_then(|at| match self.sheet_lines().get(at) {
             Some(Line::Job(job, _)) => Some(*job),
@@ -249,7 +250,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::Worker;
+    use crate::testing::go;
     use onlauncher_core::pad::Buttons;
 
     fn app(page: Page) -> App {
@@ -258,17 +259,12 @@ mod tests {
         app
     }
 
-    fn go(app: &mut App, actions: &[Action]) {
-        let worker = Worker::default();
-        actions.iter().for_each(|action| app.act(*action, &worker));
-    }
-
     #[test]
     fn the_first_start_ends_once() {
         let mut app = app(Page::Tour(0));
         go(&mut app, &[Action::Back, Action::Accept]);
         assert_eq!(app.sheet.as_ref().unwrap().page, Page::Tour(1));
-        // Only the last row can have the focus, the others are to read.
+        // Only the last row can have the focus, as the others are to read.
         assert_eq!(app.sheet_at(), Some(4));
         go(&mut app, &[Action::Back, Action::Accept, Action::Accept, Action::Accept]);
         assert_eq!(app.config.comfort.text_size, 1);
@@ -285,10 +281,10 @@ mod tests {
         let comfort = &app.config.comfort;
         let buttons = Buttons::new(app.brand, comfort.swap, &comfort.buttons);
         assert_eq!((buttons.job(Place::Top), buttons.job(Place::SmallRight)), (Place::SmallRight, Place::Top));
-        // Nothing waits any more.
+        // It no longer waits for a button.
         app.give_button(Place::Left);
         assert_eq!(app.config.comfort.buttons.len(), 2);
-        // A key while waiting changes nothing and does nothing else.
+        // A key cancels the wait and has no other effect.
         go(&mut app, &[Action::Accept, Action::Back]);
         assert!(app.sheet.as_ref().is_some_and(|sheet| !sheet.listening));
         go(&mut app, &[Action::Row(10)]);

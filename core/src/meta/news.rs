@@ -1,10 +1,9 @@
-//! Announcements and patch notes, as their makers post them on Steam:
-//! <https://partner.steamgames.com/doc/webapi/ISteamNews>
+//! Announcements and patch notes on Steam: <https://partner.steamgames.com/doc/webapi/ISteamNews>
 use super::*;
 
 const AGE: Duration = Duration::from_secs(3 * 60 * 60);
 const MOST: usize = 20;
-/// Far longer than anybody reads.
+/// Longer posts are cut.
 const MOST_LINES: usize = 400;
 const MOST_LETTERS: usize = 40_000;
 
@@ -18,7 +17,7 @@ pub struct News {
     pub lines: Vec<Line>,
     /// Address of its first picture, for [`news_pictures`].
     pub picture: Option<String>,
-    /// The same on the web.
+    /// Address of the post on the web.
     pub url: String,
 }
 
@@ -40,7 +39,7 @@ pub fn news(game: &Game) -> Result<Vec<News>, String> {
     Ok(parse(appid, &answer))
 }
 
-/// One answer per post. Blocking.
+/// The first picture of each post, or None. Blocking.
 pub fn news_pictures(news: &[News]) -> Vec<Option<PathBuf>> {
     download_all(&news.iter().map(|post| post.picture.iter().cloned().collect()).collect::<Vec<_>>())
 }
@@ -107,7 +106,7 @@ struct Page {
     heading: bool,
     item: bool,
     bold: bool,
-    /// Something in the current line is not bold.
+    /// Part of the current line is not bold.
     plain: bool,
     /// Inside something that is not text, until this tag closes.
     skip: Option<String>,
@@ -154,7 +153,7 @@ impl Page {
         });
     }
 
-    /// False if this is no tag after all.
+    /// False if this is not a tag.
     fn tag(&mut self, tag: &str) -> bool {
         let closes = tag.starts_with('/');
         let tag = tag.trim_start_matches('/').trim();

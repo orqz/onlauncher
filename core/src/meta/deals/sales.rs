@@ -1,8 +1,7 @@
-//! The big Steam sales that Valve has announced. Nothing here is guessed: when the list runs out,
-//! there is no next sale until someone adds it from the page below.
+//! The big Steam sales that Valve has announced. Nothing is guessed: when the list runs out, there is no next sale
+//! until it gets new entries from the page below.
 use super::*;
 
-/// Year, month and day.
 type Day = (i32, u8, u8);
 
 /// <https://partner.steamgames.com/doc/marketing/upcoming_events>, read on 27 December 2026.

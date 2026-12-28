@@ -1,4 +1,5 @@
-//! The user's folders for downloads and documents, and what in them can be offered. Nothing is searched deeper.
+//! The user's folders for downloads and documents, and the files in them that can be offered. Subfolders are not
+//! searched.
 use super::own_art;
 use crate::model::Game;
 use std::path::{Path, PathBuf};
@@ -6,7 +7,7 @@ use std::path::{Path, PathBuf};
 const MOST: usize = 24;
 
 fn home() -> PathBuf {
-    // Tests must not look at the files of whoever runs them.
+    // Tests must not look at the user's files.
     if crate::desk::only_pretends() {
         return crate::model::data_dir().parent().map(Path::to_owned).unwrap_or_default();
     }
@@ -17,7 +18,6 @@ pub fn downloads() -> PathBuf {
     own("XDG_DOWNLOAD_DIR", "Downloads")
 }
 
-/// Where the user keeps pictures.
 pub fn own_pictures() -> PathBuf {
     own("XDG_PICTURES_DIR", "Pictures")
 }
@@ -27,7 +27,7 @@ pub fn documents() -> PathBuf {
 }
 
 fn own(key: &str, usual: &str) -> PathBuf {
-    // Tests must not look at the files of whoever runs them.
+    // Tests must not look at the user's files.
     #[cfg(all(windows, not(any(test, feature = "throwaway-home"))))]
     if let Some(folder) = known_folder(usual) {
         return folder;
@@ -102,7 +102,7 @@ fn newest(dir: &Path, endings: &[&str]) -> Vec<PathBuf> {
     found.into_iter().take(MOST).map(|(_, path)| path).collect()
 }
 
-/// Lists that may hold ratings.
+/// Tables that may hold ratings.
 pub fn tables() -> Vec<PathBuf> {
     let mut found = newest(&downloads(), &["csv", "tsv"]);
     found.extend(newest(&documents(), &["csv", "tsv"]));
@@ -134,7 +134,7 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert_eq!(ask(), home.0.join("Λήψεις"));
         }
-        // Whatever stands there has to be a folder.
+        // It has to be a folder.
         fs::write(home.0.join(".config/user-dirs.dirs"), "XDG_DOWNLOAD_DIR=\"nowhere\"").unwrap();
         assert_eq!(ask(), home.0.join("Downloads"));
     }

@@ -1,10 +1,10 @@
 //! What the Steam store says about a game, and finding the game there.
 use super::*;
 use crate::files::hash;
+use crate::library::own_look;
 
 const SCREENSHOTS: usize = 7;
 
-/// Blocking; call from a background thread.
 pub fn details(game: &Game) -> Result<Details, String> {
     let appid = sure_appid(game)?;
     let app = steam_app(appid)?;
@@ -18,7 +18,7 @@ pub fn details(game: &Game) -> Result<Details, String> {
     // Each entry lists candidates for one picture, best first.
     let art = |keys: &[&str]| keys.iter().map(|k| text(&app[*k])).collect::<Vec<_>>();
     let addresses = sharp::addresses(&[appid]).remove(&appid).unwrap_or_default();
-    // The normal size does until the [`Sharpener`] brings the sharp one.
+    // The normal size is enough until the [`Sharpener`] brings the sharp one.
     let mut cover: Vec<_> = addresses.cover.into_iter().rev().collect();
     cover.extend(art(&["header_image"]));
     let mut hero: Vec<_> = addresses.hero.into_iter().rev().collect();
@@ -114,31 +114,79 @@ pub(super) fn sure_appid(game: &Game) -> Result<u32, String> {
     if let Some(id) = game.steam_appid {
         return Ok(id);
     }
-    // These are places to play in, with titles of the user's own.
-    if matches!(game.source, Source::Minecraft | Source::Roblox) {
-        return Err(no_match(game.original_title()));
-    }
-    let id = find_appid(game)?;
-    if is_plausible(game, &steam_app(id)?) { Ok(id) } else { Err(no_match(game.original_title())) }
+    let found = match pictures::known(game) {
+        Some(known) => known,
+        None => look_on_steam(game)?,
+    };
+    found.ok_or_else(|| no_match(game.original_title()))
 }
 
-/// Looks a title up in the Steam store, accepting only one unmistakable match.
-fn find_appid(game: &Game) -> Result<u32, String> {
+/// None when no game on Steam is surely the same. An error means that this could not be found out.
+pub(super) fn look_on_steam(game: &Game) -> Result<Option<u32>, String> {
+    // The titles of worlds and instances are made up by the user.
+    if matches!(game.source, Source::Minecraft | Source::Roblox) || is_personal(game, game.original_title()) {
+        return Ok(None);
+    }
+    let Some(id) = find_appid(game)? else { return Ok(None) };
+    let app = steam_app(id)?;
+    let sure = is_plausible(game, &app) && (game.source != Source::Local || is_proven(game, id, &app));
+    Ok(sure.then_some(id))
+}
+
+/// The name of a file can contain the user's name, so it is not sent. The user can enter a title by hand.
+pub(super) fn is_personal(game: &Game, title: &str) -> bool {
+    let home = crate::emulators::host::Host::current().home;
+    let user = home.file_name().map(|name| match_key(&name.to_string_lossy())).unwrap_or_default();
+    game.source == Source::Local && user.len() > 2 && match_key(title).contains(&user)
+}
+
+/// Looks a title up in the Steam store. Accepts only a single exact match.
+fn find_appid(game: &Game) -> Result<Option<u32>, String> {
     let emulated = game.source == Source::Emulated;
     // ROM names carry region tags such as "(USA)".
     let title = if emulated { without_tags(game.original_title()) } else { game.original_title().to_owned() };
-    if match_key(&title).is_empty() {
-        return Err(no_match(game.original_title()));
-    }
-    let url = format!("{STEAM}/api/storesearch/?term={}&cc=us&l=en", encode(&title));
-    let name = format!("search-{:016x}.json", hash(&title));
-    let found = cached_json(&name, WEEK, &url, |v| v["items"].is_array())?;
-    let titles: Vec<String> = list(&found["items"]).iter().map(|i| text(&i["name"])).collect();
-    match matching(&title, &titles, emulated)[..] {
-        [index] => number(&found["items"][index]["id"]).map(|id| id as u32),
+    let found = search(&title)?;
+    let titles: Vec<String> = found.iter().map(|(_, title)| title.clone()).collect();
+    Ok(match matching(&title, &titles, emulated)[..] {
+        [index] => Some(found[index].0),
         _ => None,
+    })
+}
+
+/// Ids and titles of the games that the store finds.
+pub(super) fn search(title: &str) -> Result<Vec<(u32, String)>, String> {
+    if match_key(title).is_empty() {
+        return Ok(vec![]);
     }
-    .ok_or_else(|| no_match(game.original_title()))
+    let url = format!("{STEAM}/api/storesearch/?term={}&cc=us&l=en", encode(title));
+    let name = format!("search-{:016x}.json", hash(title));
+    let found = cached_json(&name, WEEK, &url, |v| v["items"].is_array())?;
+    let item = |item: &Value| Some((number(&item["id"])? as u32, text(&item["name"])));
+    Ok(list(&found["items"]).iter().filter_map(item).collect())
+}
+
+/// A program can have the name of a game without being it. Its number on Steam or its maker proves that it is that
+/// game. Without either, the game has to be so well known that no other program would use its name.
+fn is_proven(game: &Game, appid: u32, app: &Value) -> bool {
+    const WELL_KNOWN: f64 = 1000.0;
+    if let Some(number) = own_look::steam_number(game) {
+        return number == appid;
+    }
+    match own_look::maker(game) {
+        Some(maker) => made_by(&maker, app),
+        None if own_look::is_tool(game) => false,
+        None => number(&app["recommendations"]["total"]).is_some_and(|reviews| reviews >= WELL_KNOWN),
+    }
+}
+
+/// "Quail Works Ltd." and "Quail Works" are the same.
+fn made_by(maker: &str, app: &Value) -> bool {
+    let maker = match_key(maker);
+    let same = |name: &Value| {
+        let name = match_key(&text(name));
+        name.len().min(maker.len()) > 3 && (name.starts_with(&maker) || maker.starts_with(&name))
+    };
+    list(&app["developers"]).iter().chain(list(&app["publishers"])).any(same)
 }
 
 fn no_match(title: &str) -> String {
@@ -211,6 +259,30 @@ mod tests {
     }
 
     #[test]
+    fn another_maker_means_another_game() {
+        use crate::library::own_look::made_with;
+        let app = json!({"developers": ["Quail Works"], "recommendations": {"total": 90_000}});
+        let dir = crate::testing::TempDir::new("proven");
+        let proven = |company| is_proven(&made_with(&dir, company), 7, &app);
+        assert!(proven("Quail Works") && proven("DefaultCompany") && !proven("Cake Tools GmbH"));
+    }
+
+    #[test]
+    fn titles_with_the_name_of_the_user_are_private() {
+        let home = crate::emulators::host::Host::current().home;
+        let user = home.file_name().unwrap().to_string_lossy().into_owned();
+        let game = titled("Mine", Source::Local, "PC", None);
+        assert!(is_personal(&game, &format!("{user}s cake")) && !is_personal(&game, "Hollow Cake"));
+    }
+
+    #[test]
+    fn the_maker_has_to_match() {
+        let app = json!({"developers": ["Quail Works"], "publishers": ["Big & Co"]});
+        assert!(made_by("Quail Works Ltd.", &app) && made_by("Big and Co", &app));
+        assert!(!made_by("Quality Cakes", &app) && !made_by("", &app) && !made_by("Q", &app));
+    }
+
+    #[test]
     fn parses_details() {
         let app = json!({
             "short_description": "Fast &amp; fun",
@@ -230,7 +302,7 @@ mod tests {
         assert_eq!(details.metacritic, Some(73));
         assert_eq!(details.trailer_url.as_deref(), Some("https://store.steampowered.com/app/10/"));
         assert_eq!(screenshot_urls(&app), ["https://example.com/1.jpg"]);
-        // Nonsense must not panic.
+        // Unexpected data must not panic.
         let empty = parse_details(10, &json!({"genres": 5, "metacritic": [], "movies": null}));
         assert!(empty.genres.is_empty() && empty.trailer_url.is_none());
     }

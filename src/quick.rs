@@ -1,4 +1,4 @@
-//! The quick menu: music, volume, friends and turning the PC off, over any screen. No drawing here.
+//! The quick menu: music, volume, friends and power, on top of any screen.
 use crate::{
     friends::Group,
     sound::Cue,
@@ -14,12 +14,12 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 /// Friends that fit.
 const FRIENDS: usize = 3;
-/// How long a row is held until the PC turns off.
+/// Seconds to hold a row until the PC turns off.
 const HOLD: f32 = 0.8;
-/// Seconds from one look at the PC to the next while the menu is open.
+/// Seconds between two checks of the PC while the menu is open.
 const LOOK: f32 = 1.0;
 
-/// What a job found out about the PC.
+/// The state of the PC, as read by a job.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Facts {
     pub speakers: Option<Speakers>,
@@ -32,9 +32,9 @@ pub struct Facts {
 pub enum News {
     /// The number tells an answer from before a change from one after it.
     Facts(u32, Facts),
-    /// The picture of a song, if it could be had.
+    /// The cover of a song, if there is one.
     Sleeve(Picture, Option<PathBuf>),
-    /// Something was changed, or why it was not.
+    /// The result of a change, with the reason if it failed.
     Done(Result<(), String>),
 }
 
@@ -42,7 +42,7 @@ pub enum News {
 pub enum Page {
     #[default]
     Main,
-    /// The volume card shows where the sound can go.
+    /// Shows the sound outputs in the volume card.
     Outputs,
     Power,
 }
@@ -52,7 +52,7 @@ pub enum Tool {
     Search,
     Picker,
     Sleep,
-    /// Leads to the page with everything that ends something.
+    /// Opens the page with sleep, restart and the like.
     Off,
 }
 
@@ -62,7 +62,6 @@ pub enum End {
     Close,
 }
 
-/// Something that can have the focus.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Spot {
     Song(Press),
@@ -70,13 +69,13 @@ pub enum Spot {
     SoundTo,
     /// One of the outputs.
     Output(usize),
-    /// Someone who plays, as an index into the people of the friends panel.
+    /// A friend who plays, as an index into the people of the friends panel.
     Friend(usize),
     Tool(Tool),
     End(End),
 }
 
-/// A change to the PC that is waiting for its turn.
+/// A change to the PC that waits for its turn.
 enum Order {
     Volume(u32),
     Mute(bool),
@@ -87,7 +86,7 @@ enum Order {
 
 pub struct Quick {
     pub open: bool,
-    /// Shown by the menu over a game, which has some of the same things on it.
+    /// Used by the menu over a game, which shows some of the same things.
     pub lent: bool,
     pub page: Page,
     spot: Spot,
@@ -99,11 +98,11 @@ pub struct Quick {
     asking: bool,
     round: u32,
     looked: f32,
-    /// The picture that was asked for last, and where it is once it is there.
+    /// The last requested cover, and its file once it is there.
     sleeve: Option<(Picture, Option<PathBuf>)>,
-    /// The row that is being held, and how full it is from 0 to 1.
+    /// The row that is held, and its progress from 0 to 1.
     pub filling: Option<(End, f32)>,
-    /// The PC was told to do this, so the screen goes dark.
+    /// The PC accepted this command, so the screen goes dark.
     pub ending: Option<Power>,
 }
 
@@ -168,7 +167,7 @@ impl App {
         }
     }
 
-    /// Row and column of the focus. What was in focus may have gone.
+    /// Row and column of the focus. The chosen item may be gone.
     fn quick_place(&self) -> (usize, usize) {
         let rows = self.quick_rows();
         let find = |wanted: Spot| {
@@ -210,7 +209,7 @@ impl App {
             Action::Up | Action::Down => {
                 let next = if action == Action::Up { row.checked_sub(1) } else { Some(row + 1) };
                 if let Some(next) = next.and_then(|next| rows.get(next)) {
-                    // The button in the middle is the one for the music.
+                    // The middle button is the main one of the music.
                     to = match next[0] {
                         Spot::Song(_) => Spot::Song(Press::Pause),
                         _ => next[column.min(next.len() - 1)],
@@ -222,7 +221,7 @@ impl App {
             Action::Right => to = rows[row].get(column + 1).copied().unwrap_or(spot),
             Action::QuickAt(spot) if rows.iter().flatten().any(|known| *known == spot) => {
                 self.quick.spot = spot;
-                // One click must not turn off a PC.
+                // A single click must not turn off a PC.
                 if !matches!(spot, Spot::End(End::Power(Power::Restart | Power::Off))) {
                     return self.press_quick(spot, worker);
                 }
@@ -247,7 +246,7 @@ impl App {
         self.cue = Some(if back { Cue::Back } else { Cue::Open });
     }
 
-    /// A pointer went down on something that has to be held.
+    /// Starts holding with the mouse.
     pub fn hold_quick(&mut self, end: End) {
         if self.quick.page == Page::Power && self.quick.ending.is_none() {
             (self.quick.spot, self.quick.filling) = (Spot::End(end), Some((end, 0.0)));
@@ -261,7 +260,7 @@ impl App {
         self.set_volume(percent);
     }
 
-    /// The picture of the song that is on.
+    /// The cover of the current song.
     pub fn sleeve(&self) -> Option<&PathBuf> {
         let wanted = self.quick.facts.song.as_ref()?.picture.as_ref()?;
         self.quick.sleeve.as_ref().filter(|(picture, _)| picture == wanted)?.1.as_ref()
@@ -348,12 +347,12 @@ impl App {
 
     fn order(&mut self, order: Order) {
         self.quick.orders.push(order);
-        // What was asked before this is about how things were.
+        // Answers to earlier requests show the old state.
         self.quick.round += 1;
         self.touch();
     }
 
-    /// Follows a row that is held. `held` is whether the button is still down.
+    /// Updates a held row. `held` is whether the button is still down.
     fn fill_row(&mut self, held: bool, dt: f32) {
         let Some((end, full)) = self.quick.filling else { return };
         let full = if held { full + dt / HOLD } else { full - dt / HOLD * 2.5 };
@@ -365,7 +364,7 @@ impl App {
         }
     }
 
-    pub fn hear_quick(&mut self, news: News) {
+    pub fn receive_quick(&mut self, news: News) {
         match news {
             News::Facts(round, facts) => {
                 self.quick.asking = false;
@@ -392,11 +391,11 @@ impl App {
     }
 }
 
-/// How long the screen takes to go dark before the PC acts.
+/// Seconds until the screen is dark and the PC acts.
 pub const DARK: f32 = 0.7;
 
-/// Asks and tells the PC, one job at a time.
-pub fn tend(
+/// Reads and changes the state of the PC, one job at a time.
+pub fn update(
     time: Res<Time>,
     worker: Res<Worker>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -412,9 +411,10 @@ pub fn tend(
         *ended += dt;
         if before < DARK && *ended >= DARK {
             app.save();
+            app.saver.finish();
             app.order(Order::Power(power));
         }
-        // The PC said yes, but nothing came of it.
+        // The PC accepted the command, but nothing happened.
         if *ended > 20.0 {
             app.quick.ending = None;
         }
@@ -426,7 +426,7 @@ pub fn tend(
     if !quick.busy && !quick.orders.is_empty() {
         let (order, desk, facts) = (quick.orders.remove(0), quick.desk.clone(), quick.facts.clone());
         quick.busy = true;
-        worker.run(move || Msg::Quick(News::Done(obey(&*desk, order, &facts))));
+        worker.run(move || Msg::Quick(News::Done(run_order(&*desk, order, &facts))));
     }
     let picture = quick.facts.song.as_ref().and_then(|song| song.picture.as_ref());
     if let Some(picture) = picture.filter(|picture| quick.sleeve.as_ref().is_none_or(|(asked, _)| asked != *picture)) {
@@ -456,16 +456,16 @@ pub fn tend(
     }
 }
 
-fn obey(desk: &dyn Desk, order: Order, facts: &Facts) -> Result<(), String> {
+fn run_order(desk: &dyn Desk, order: Order, facts: &Facts) -> Result<(), String> {
     let speakers = || facts.speakers.as_ref().ok_or("The sound of this PC can't be reached".to_owned());
     match order {
-        // The level each channel has now decides how the new one is spread.
+        // The new level is spread by the current level of each channel.
         Order::Volume(percent) => desk.set_volume(speakers()?, percent),
         Order::Mute(muted) => desk.mute(speakers()?, muted),
         Order::SendTo(output) => desk.send_to(&output),
         Order::Press(press) => {
             desk.press(facts.song.as_ref().ok_or("The player is gone")?, press)?;
-            // Players need a moment until they can say what is on now.
+            // Players need a moment until they report the new song.
             std::thread::sleep(Duration::from_millis(150));
             Ok(())
         }
@@ -479,7 +479,7 @@ mod tests {
     use crate::{friends, state::Tab};
     use onlauncher_core::{Config, desk::Pretend};
 
-    /// Nothing here can reach the PC: the desk is one that only pretends.
+    /// Nothing here can reach the PC, as the desk is a fake one.
     fn menu() -> (App, Arc<Pretend>) {
         let pretend = Arc::new(Pretend::default());
         let mut app = App { config: Config::default(), ..default() };
@@ -501,9 +501,9 @@ mod tests {
         app.quick_spot()
     }
 
-    fn obey_all(app: &mut App, desk: &Pretend) {
+    fn run_orders(app: &mut App, desk: &Pretend) {
         for order in std::mem::take(&mut app.quick.orders) {
-            obey(desk, order, &app.quick.facts).unwrap();
+            run_order(desk, order, &app.quick.facts).unwrap();
         }
     }
 
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(go(&mut app, &[Action::Down, Action::Down, Action::Down]), Spot::Tool(Tool::Search));
         go(&mut app, &[Action::Back]);
         assert!(!app.quick.open && app.zone == zone && app.toast.is_none());
-        // It remembers what was used last.
+        // It remembers the last tool.
         assert_eq!(go(&mut app, &[Action::Quick]), Spot::Tool(Tool::Search));
         go(&mut app, &[Action::View]);
         assert!(!app.quick.open);
@@ -527,16 +527,16 @@ mod tests {
     fn the_volume_moves_in_steps() {
         let (mut app, desk) = menu();
         go(&mut app, &[Action::Right, Action::Right, Action::Right]);
-        // Three steps are one order.
+        // Three steps become one order.
         assert_eq!(app.quick.orders.len(), 1);
-        obey_all(&mut app, &desk);
+        run_orders(&mut app, &desk);
         assert_eq!(desk.speakers().unwrap().percent, 75);
         go(&mut app, &[Action::Accept]);
-        obey_all(&mut app, &desk);
+        run_orders(&mut app, &desk);
         assert!(desk.speakers().unwrap().muted);
-        // Louder is meant to be heard.
+        // Making it louder also turns the sound back on.
         go(&mut app, &[Action::Right]);
-        obey_all(&mut app, &desk);
+        run_orders(&mut app, &desk);
         assert_eq!((desk.speakers().unwrap().muted, desk.speakers().unwrap().percent), (false, 80));
     }
 
@@ -545,21 +545,21 @@ mod tests {
         let (mut app, _) = menu();
         let round = app.quick.round;
         go(&mut app, &[Action::Right]);
-        app.hear_quick(News::Facts(round, Facts::default()));
+        app.receive_quick(News::Facts(round, Facts::default()));
         assert_eq!(app.quick.facts.speakers.as_ref().unwrap().percent, 65);
-        app.hear_quick(News::Facts(round + 1, Facts::default()));
+        app.receive_quick(News::Facts(round + 1, Facts::default()));
         assert!(app.quick.facts.speakers.is_none());
-        // Without music, volume and power there is still something to do.
+        // Without music, volume and power there are still the tools.
         assert_eq!(app.quick_rows(), [[Tool::Search, Tool::Picker, Tool::Off].map(Spot::Tool)]);
         assert_eq!(go(&mut app, &[Action::Right, Action::Right, Action::Accept]), Spot::End(End::Close));
     }
 
     #[test]
-    fn the_sound_goes_somewhere_else() {
+    fn the_sound_changes_its_device() {
         let (mut app, desk) = menu();
         assert_eq!(go(&mut app, &[Action::Down, Action::Accept]), Spot::Output(0));
         assert_eq!(go(&mut app, &[Action::Down, Action::Accept]), Spot::SoundTo);
-        obey_all(&mut app, &desk);
+        run_orders(&mut app, &desk);
         assert_eq!(desk.speakers().unwrap().output().unwrap().name, "TV");
     }
 
@@ -569,23 +569,23 @@ mod tests {
         let rights = [Action::Down, Action::Down, Action::Right, Action::Right, Action::Right];
         assert_eq!(go(&mut app, &rights), Spot::Tool(Tool::Off));
         assert_eq!(go(&mut app, &[Action::Accept]), Spot::End(End::Power(Power::Off)));
-        // A short press runs back.
+        // After a short press the progress goes back.
         go(&mut app, &[Action::Accept]);
         (0..10).for_each(|_| app.fill_row(true, 0.05));
         (0..10).for_each(|_| app.fill_row(false, 0.05));
         assert!(app.quick.filling.is_none() && app.quick.ending.is_none());
-        // Neither does a click, nor holding without having pressed here.
+        // A click does nothing, and neither does holding without a press here.
         go(&mut app, &[Action::QuickAt(Spot::End(End::Power(Power::Off)))]);
         (0..40).for_each(|_| app.fill_row(true, 0.05));
         assert!(app.quick.ending.is_none());
-        // Moving on lets go.
+        // Moving the focus ends the hold.
         go(&mut app, &[Action::Accept, Action::Up]);
         assert!(app.quick.filling.is_none());
         go(&mut app, &[Action::Accept]);
         (0..17).for_each(|_| app.fill_row(true, 0.05));
         assert_eq!(app.quick.ending, Some(Power::Restart));
         assert!(desk.asked().is_empty() && app.quick.orders.is_empty());
-        // Nothing can be pressed any more.
+        // No input works any more.
         go(&mut app, &[Action::Back, Action::Up]);
         assert_eq!((app.quick.page, app.quick.ending), (Page::Power, Some(Power::Restart)));
     }

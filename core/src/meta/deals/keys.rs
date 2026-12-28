@@ -9,9 +9,9 @@ pub const KEY_SITES_NOTE: &str = "Keys here come from resellers. A key may only 
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeySites {
-    /// The best price on any of them. Neither the shop nor the region or fees are known.
+    /// The best price on any key site. The shop, region and fees are not known.
     pub best: Option<Money>,
-    /// The page of the game on GG.deals, which says where that price is.
+    /// The page of the game on GG.deals, which names the shop.
     pub page: Option<String>,
     pub seen: Option<u64>,
     /// One sentence when there is a key for GG.deals and still no answer.
@@ -19,7 +19,7 @@ pub struct KeySites {
 }
 
 impl KeySites {
-    /// "Key sites from €4.10, says GG.deals"
+    /// Such as "Key sites from €4.10, says GG.deals".
     pub fn words(&self) -> Option<String> {
         self.best.as_ref().map(|price| format!("Key sites from {price}, says GG.deals"))
     }
@@ -63,12 +63,12 @@ impl Trouble {
 }
 
 fn ask_for(id: u32, key: &str, region: &str) -> Result<Vec<u8>, Trouble> {
-    // The service wants its key in the address. Errors never repeat that.
+    // The service wants its key in the address. Errors never repeat the address.
     let bytes = polite::fetch(&format!("{API}?ids={id}&key={key}&region={region}"), JSON_LIMIT);
     judge(bytes.map(|bytes| serde_json::from_slice(&bytes).map(|raw: Value| (raw, bytes)).ok()))
 }
 
-/// The service says no with a proper answer, or with an error page.
+/// The service refuses with a proper answer, or with an error page.
 fn judge(answer: Result<Option<(Value, Vec<u8>)>, String>) -> Result<Vec<u8>, Trouble> {
     let odd = || Trouble::Other("GG.deals gave an answer that onlauncher does not understand.".into());
     match answer {
@@ -109,22 +109,22 @@ fn parse(game: &Value) -> (Option<Money>, Option<String>) {
     (price, page.map(Into::into))
 }
 
-/// The part of the world GG.deals gives prices for. None where it has none.
+/// The region GG.deals gives prices for. None where it has none.
 fn region(country: &str) -> Option<&'static str> {
     const REGIONS: &[&str] =
         &["au", "be", "br", "ca", "ch", "de", "dk", "es", "fi", "fr", "gb", "ie", "it", "nl", "no", "pl", "se", "us"];
-    // The euro area without a list of its own.
+    // Euro countries without prices of their own.
     const EURO: &[&str] = &["AT", "BG", "CY", "EE", "GR", "HR", "LT", "LU", "LV", "MT", "PT", "SI", "SK"];
     let own = REGIONS.iter().find(|region| region.eq_ignore_ascii_case(country)).copied();
     own.or_else(|| EURO.contains(&country).then_some("eu"))
 }
 
-/// Official key sellers whose prices no open source has, to search for a game.
+/// Official key sellers without a source for their prices, to search for a game.
 pub(super) fn official_searches(title: &str) -> Vec<Link> {
     vec![Link { name: "Humble Store", url: format!("https://www.humblebundle.com/store?search={}", encode(title)) }]
 }
 
-/// Where the bundles of today are.
+/// The pages with the bundles of today.
 pub fn bundle_pages() -> Vec<Link> {
     let page = |name, url: &str| Link { name, url: url.into() };
     vec![
@@ -152,7 +152,7 @@ mod tests {
         }
     }
 
-    /// Written after the published description. No key was at hand to compare it to a real answer.
+    /// Follows the published description. It was not compared to a real answer.
     #[test]
     fn reads_the_best_price() {
         let game = json!({"title": "Cake", "url": "https://gg.deals/game/cake/", "prices": {"currentRetail": "9.99",
@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn a_strange_answer_is_said_in_plain_words() {
+    fn an_unknown_answer_gets_a_plain_message() {
         let words = |answer| judge(answer).map_err(Trouble::words).unwrap_err();
         assert_eq!(words(Ok(Some((json!({"success": false}), vec![])))), BAD_KEY);
         for odd in [Ok(None), Ok(Some((json!([1]), vec![]))), Err("https://secret".into())] {

@@ -1,4 +1,4 @@
-//! The fourth part of a game's page: news, how well it runs here, and its add-ons. No drawing here.
+//! The fourth part of a game's page: news, how well it runs here, and its add-ons.
 use super::{Action, App, Strip, Tab, page::step};
 use crate::{
     sound::Cue,
@@ -12,34 +12,34 @@ use onlauncher_core::{
 };
 use std::path::PathBuf;
 
-/// Links in one line.
+/// Links per line.
 pub const LINKS: usize = 2;
-/// How far one press moves a page to read, and how far the shoulder buttons do.
+/// How far a press scrolls a text, and how far the shoulder buttons do.
 const PRESS: f32 = 130.0;
 const LEAF: f32 = 760.0;
 
 /// Everything that can have the focus here, in the order of `App::pieces`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Piece {
-    /// Nothing is known yet.
+    /// Still loading.
     Waiting,
-    /// The news could not be fetched.
+    /// The button to load the news again.
     Again,
     News(usize),
-    /// How well it runs. Opens a page with everything about that.
+    /// How well it runs. Opens a page with details.
     Facts,
     Link(usize),
     Extra(usize),
-    /// A game in the library like this one.
+    /// A similar game in the library.
     Own(usize),
 }
 
-/// One answer after the other.
+/// The answers, one after the other.
 pub enum Found {
     News(Result<Vec<News>, String>),
     About(Result<About, String>),
     Players(Option<u32>),
-    /// Each with whether it is too thin for a card.
+    /// The second value is whether a picture is too flat for a card.
     Pictures(Vec<Option<(PathBuf, bool)>>),
     Extras(Vec<Extra>),
     Similar(Vec<Similar>),
@@ -48,7 +48,7 @@ pub enum Found {
 #[derive(Default)]
 struct Facts {
     news: Option<Result<Vec<News>, String>>,
-    /// One for each post. Empty until all of them were looked for.
+    /// One for each post. Empty until all of them were looked up.
     pictures: Vec<Option<(PathBuf, bool)>>,
     about: Option<Result<About, String>>,
     players: Option<u32>,
@@ -56,7 +56,7 @@ struct Facts {
     similar: Vec<Similar>,
 }
 
-/// A page to read.
+/// A text that is open.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reading {
     Post(usize),
@@ -67,30 +67,30 @@ pub enum Reading {
 pub struct More {
     known: HashMap<String, Facts>,
     pub reading: Option<Reading>,
-    /// How far the page to read has to move. The drawing takes it from here.
+    /// How far the open text has to scroll. The drawing takes this value.
     pub push: f32,
-    /// The post to go back to from below.
+    /// The post to return to from below.
     post: usize,
 }
 
-/// What the words about a page to read are made of.
+/// The parts of an open text.
 pub struct Text<'a> {
     pub above: String,
     pub title: String,
     pub picture: Option<PathBuf>,
     pub lines: std::borrow::Cow<'a, [Line]>,
-    /// Somebody else wrote it, so it is not translated.
+    /// Written by the makers of the game, so it is not translated.
     pub post: bool,
 }
 
 impl More {
     pub fn reset(&mut self) {
         (self.reading, self.push, self.post) = (None, 0.0, 0);
-        // Being offline earlier should not leave it empty for good.
+        // A failed request is tried again when the page opens.
         self.known.retain(|_, facts| !matches!(facts.news, Some(Err(_))) && !matches!(facts.about, Some(Err(_))));
     }
 
-    /// Nobody knows which answer is missing, so nothing is waited for any more.
+    /// Clears every loading state, as it is unknown whose answer is missing.
     pub fn give_up(&mut self) {
         for facts in self.known.values_mut() {
             facts.news.get_or_insert_with(|| Err(String::new()));
@@ -127,14 +127,14 @@ impl App {
         self.facts().map_or(0, |facts| facts.similar.len())
     }
 
-    /// A game in the library like this one, and whether it is of the same series.
+    /// A similar game in the library, and whether it is of the same series.
     pub fn alike(&self, at: usize) -> Option<(&Game, bool)> {
         let similar = self.facts()?.similar.get(at)?;
         let game = self.games.iter().find(|game| game.id == similar.id)?;
         Some((game, similar.series.is_some()))
     }
 
-    /// What stands behind a post: its own picture, or one of the game. None while that is not clear yet.
+    /// The background of a post: its own picture, or one of the game. None until that is known.
     pub fn news_picture(&self, at: usize) -> Option<PathBuf> {
         let own = self.facts()?.pictures.get(at)?.as_ref();
         let of_game = || {
@@ -142,7 +142,7 @@ impl App {
             let shots = self.detail(game).map_or(&[][..], |details| &details.screenshots);
             shots.get(at % shots.len().max(1)).cloned().or_else(|| self.hero(game))
         };
-        // A thin strip would leave the card empty. The page to read still shows it.
+        // A flat strip would leave most of the card empty. The open text still shows it.
         let fits = own.filter(|(_, thin)| !thin).map(|(path, _)| path.clone());
         fits.or_else(of_game).or_else(|| own.map(|(path, _)| path.clone()))
     }
@@ -152,7 +152,7 @@ impl App {
         self.game().filter(|_| known).map(meta::links).unwrap_or_default()
     }
 
-    /// What is on this part. Empty when there is nothing to tell, and then the part does not exist.
+    /// The content of this part. Without any, the part does not exist.
     pub fn pieces(&self) -> Vec<Piece> {
         // A console game with the name of a PC game is not that game.
         let Some(game) = self.game().filter(|game| game.source != Source::Emulated) else { return vec![] };
@@ -178,7 +178,7 @@ impl App {
         here.then(|| self.pieces().get(self.focus).copied()).flatten()
     }
 
-    /// The heading above how well it runs, and the facts: a word or number, and what it is about.
+    /// The heading above how well it runs, and the facts: a value and its label.
     pub fn verdict(&self) -> (&'static str, Vec<(String, &'static str)>) {
         let Some(about) = self.about() else { return ("", vec![]) };
         let mut facts = vec![];
@@ -207,7 +207,7 @@ impl App {
         (heading, facts)
     }
 
-    /// A page to read lies over everything.
+    /// A text is open on top of everything.
     pub fn is_reading(&self) -> bool {
         self.page_open && self.page.more.reading.is_some()
     }
@@ -262,7 +262,7 @@ impl App {
         more.push += push;
     }
 
-    /// True when that was all there is to do. What concerns the whole page is left to it.
+    /// True when the action is done. Actions for the whole page are left to the caller.
     pub(super) fn act_more(&mut self, action: Action) -> bool {
         if let Action::Piece(piece) = action {
             if let Some(at) = self.pieces().iter().position(|other| *other == piece) {
@@ -286,7 +286,7 @@ impl App {
         next.is_some()
     }
 
-    /// What lies next to a piece on the screen.
+    /// The next piece in a direction.
     fn near(&self, pieces: &[Piece], piece: Piece, action: Action) -> Option<Piece> {
         let has = |piece: Piece| pieces.contains(&piece).then_some(piece);
         let (news, links) = (self.news().len(), self.links().len());
@@ -300,7 +300,7 @@ impl App {
                 let inside = step(at, news, action).map(Piece::News);
                 inside.or_else(|| {
                     (action == Action::Down).then(|| {
-                        // The large post stands above how well it runs, and the small ones above the add-ons.
+                        // The large post is above how well it runs, and the small ones above the add-ons.
                         let order = if at == 0 {
                             below
                         } else {
@@ -354,7 +354,7 @@ impl App {
                 if let Some(index) = id.and_then(|id| self.games.iter().position(|game| game.id == id)) {
                     self.page_open = false;
                     self.tab = Tab::Library;
-                    self.bring(index);
+                    self.select_at_home(index);
                     self.open_page();
                 }
                 return;
@@ -370,7 +370,7 @@ impl App {
         self.cue = Some(Cue::Open);
     }
 
-    /// Asks one thing after the other, once somebody goes down the page.
+    /// Loads one thing after the other, once the user scrolls down the page.
     pub(super) fn fetch_more(&mut self, game: &Game, worker: &Worker) {
         if self.strip == Strip::Buttons
             || game.source == Source::Emulated
@@ -380,33 +380,22 @@ impl App {
         }
         self.page.more.known.insert(game.id.clone(), Facts::default());
         let (game, config, games) = (game.clone(), self.config.clone(), self.games.clone());
-        let (mut turn, mut posts, mut about) = (0, vec![], None);
-        worker.keep_running(move || {
-            turn += 1;
-            let found = match turn {
-                1 => {
-                    let news = meta::news(&game);
-                    posts = news.clone().unwrap_or_default();
-                    Found::News(news)
-                }
-                2 => {
-                    let answer = meta::about(&game, &config);
-                    about = answer.as_ref().ok().cloned();
-                    Found::About(answer)
-                }
-                3 => Found::Players(meta::players_online(&game)),
-                4 => Found::Pictures(meta::news_pictures(&posts).into_iter().map(|path| path.map(measured)).collect()),
-                5 => Found::Extras(
-                    about.as_ref().and_then(|about| meta::extras(&game, about, &config).ok()).unwrap_or_default(),
-                ),
-                6 => Found::Similar(meta::similar(&game, &games)),
-                _ => return None,
-            };
-            Some(Msg::More(game.id.clone(), found))
+        worker.stream(move |send| {
+            let found = |found| send(Msg::More(game.id.clone(), found));
+            let news = meta::news(&game);
+            found(Found::News(news.clone()));
+            let about = meta::about(&game, &config);
+            found(Found::About(about.clone()));
+            found(Found::Players(meta::players_online(&game)));
+            let pictures = meta::news_pictures(&news.unwrap_or_default());
+            found(Found::Pictures(pictures.into_iter().map(|path| path.map(measured)).collect()));
+            let extras = about.ok().and_then(|about| meta::extras(&game, &about, &config).ok());
+            found(Found::Extras(extras.unwrap_or_default()));
+            found(Found::Similar(meta::similar(&game, &games)));
         });
     }
 
-    pub(super) fn learn_more(&mut self, id: String, found: Found) {
+    pub(super) fn receive_more(&mut self, id: String, found: Found) {
         let here = self.game().is_some_and(|game| game.id == id) && self.strip == Strip::More;
         let before = if here { self.pieces().get(self.focus).copied() } else { None };
         let facts = self.page.more.known.entry(id).or_default();
@@ -419,7 +408,7 @@ impl App {
             Found::Similar(similar) => facts.similar = similar,
         }
         if here {
-            // The focus stays on what it is on, although others came in before it.
+            // The focus stays on its piece, even if others were added before it.
             let pieces = self.pieces();
             self.focus = before.and_then(|before| pieces.iter().position(|piece| *piece == before)).unwrap_or(0);
             if pieces.is_empty() {
@@ -429,45 +418,20 @@ impl App {
     }
 }
 
-/// With whether the picture is so wide that it would fill less than half of a card.
+/// With whether the picture is so flat that it would fill less than half of a card.
 fn measured(path: PathBuf) -> (PathBuf, bool) {
     let reader = image::ImageReader::open(&path).ok().and_then(|reader| reader.with_guessed_format().ok());
     let size = reader.and_then(|reader| reader.into_dimensions().ok());
     (path, size.is_some_and(|(width, height)| u64::from(width) > u64::from(height) * 4))
 }
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-/// A day in full, with its year when that is another one.
+/// A full date, with the year if it is another one.
 pub fn date(when: u64) -> String {
-    day(Date::of(when))
-}
-
-pub fn day(date: Date) -> String {
-    let today = Date::today();
-    let month = MONTHS[usize::from(date.month.clamp(1, 12)) - 1];
-    if date.year == today.year {
-        format!("{} {month}", date.day)
-    } else {
-        format!("{} {month} {}", date.day, date.year)
-    }
+    Date::of(when).text(Date::today())
 }
 
 /// 12345 as "12,345".
-fn grouped(number: u32) -> String {
+pub fn grouped(number: u32) -> String {
     let digits = number.to_string();
     let parts: Vec<_> = digits.as_bytes().rchunks(3).rev().map(String::from_utf8_lossy).collect();
     parts.join(",")
@@ -524,6 +488,7 @@ fn about_lines(about: &About) -> Vec<Line> {
 pub mod tests {
     use super::*;
     use crate::state::yours_tests;
+    pub use crate::testing::go;
     use onlauncher_core::achievements::Achievements;
 
     pub fn post(title: &str) -> News {
@@ -547,7 +512,7 @@ pub mod tests {
         }
     }
 
-    /// The fourth part of the page, with so many posts and add-ons.
+    /// The fourth part of the page, with this many posts and add-ons.
     pub fn page(news: Result<usize, String>, extras: u32) -> App {
         let mut app = yours_tests::page(Achievements::None, 0);
         let news = news.map(|count| (0..count).map(|at| post(&format!("Post {at}"))).collect());
@@ -565,11 +530,6 @@ pub mod tests {
             go(&mut app, &[Action::Down]);
         }
         app
-    }
-
-    pub fn go(app: &mut App, actions: &[Action]) {
-        let worker = Worker::default();
-        actions.iter().for_each(|action| app.act(*action, &worker));
     }
 
     #[test]
@@ -650,17 +610,17 @@ pub mod tests {
     }
 
     #[test]
-    fn what_is_missing_leaves_no_hole() {
+    fn missing_parts_leave_no_gap() {
         let app = page(Ok(0), 1);
         assert_eq!(app.piece(), Some(Piece::Facts));
         let mut app = page(Err("Offline.".into()), 0);
         assert_eq!(app.piece(), Some(Piece::Again));
-        // Trying again waits for the answer, and the focus goes to the news when they come.
+        // The focus moves to the news when they arrive.
         go(&mut app, &[Action::Accept]);
         assert_eq!(app.piece(), Some(Piece::Waiting));
         app.receive(Msg::More("steam:7".into(), Found::News(Ok(vec![post("Hello")]))));
         assert_eq!(app.piece(), Some(Piece::News(0)));
-        // Without anything to tell there is no such part.
+        // Without any content there is no such part.
         let mut app = yours_tests::page(Achievements::None, 0);
         app.receive(Msg::More("steam:7".into(), Found::News(Ok(vec![]))));
         app.receive(Msg::More("steam:7".into(), Found::About(Err("No.".into()))));

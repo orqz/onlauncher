@@ -1,4 +1,4 @@
-//! Steam's store data on a game as [`Facts`], and a way to ask only what was saved before.
+//! Steam's store data on a game as [`Facts`], and a way to use only what was saved before.
 use super::*;
 use crate::history::Date;
 use crate::library::facts::{Controller, Facts};
@@ -9,9 +9,9 @@ thread_local! {
     static REQUESTS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Runs `ask` with everything in this module answering from what was saved, however old it is.
+/// Runs `ask` with all requests of this module answered from the cache, however old it is.
 pub(crate) fn offline<T>(ask: impl FnOnce() -> T) -> T {
-    /// Also after a panic, as threads are used again.
+    /// Also restores the state after a panic, as threads are used again.
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -22,7 +22,7 @@ pub(crate) fn offline<T>(ask: impl FnOnce() -> T) -> T {
     ask()
 }
 
-/// Called before every request. An error means that nothing may be asked now.
+/// Called before every request. An error means that no request is allowed now.
 pub(super) fn may_ask() -> Result<(), String> {
     if OFFLINE.get() {
         return Err("Not looked up yet.".into());

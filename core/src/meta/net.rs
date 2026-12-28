@@ -1,4 +1,3 @@
-//! Requests, and reading what comes back.
 use super::*;
 
 pub(crate) fn agent() -> &'static ureq::Agent {
@@ -8,7 +7,7 @@ pub(crate) fn agent() -> &'static ureq::Agent {
             .https_only(true)
             .user_agent(concat!("onlauncher/", env!("CARGO_PKG_VERSION")))
             .timeout_global(Some(Duration::from_secs(12)))
-            // None of these addresses should move; a redirect is a refusal.
+            // None of these addresses should move, so a redirect is an error.
             .max_redirects(0)
             .build()
             .into()
@@ -37,7 +36,6 @@ pub(super) fn receive(
     body.map_err(|_| "The download was interrupted or too large.".into())
 }
 
-/// Percent-encodes a query value.
 pub(crate) fn encode(value: &str) -> String {
     let mut out = String::new();
     for b in value.bytes() {

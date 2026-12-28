@@ -26,8 +26,8 @@ mod agent {
     }
 
     /// macOS gives no way to read its own switch, so the user has to know about it.
-    pub fn note(_: &str) -> Option<String> {
-        Some("If onlauncher does not start, check that it is allowed under Login Items in System Settings.".into())
+    pub fn note() -> Option<String> {
+        Some("If onlauncher does not start, check that it is allowed under Login Items in System Settings".into())
     }
 
     pub fn read() -> io::Result<Option<String>> {

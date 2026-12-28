@@ -1,40 +1,41 @@
-//! The main button, which changes its words and width but never goes away, and the one next to it.
-use super::{BOTTOM, EDGE, Screen, put, words};
+//! The main button, which changes its label and width but always stays, and the one next to it.
+use super::{BOTTOM, EDGE, Screen, words};
 use crate::{
     input::Click,
-    motion::{Feel, Spring, Still, snap},
-    parts::{Fade, Flow, Icon, Line, Paint, Pose, Press, at, filling, icon, label, light_up, pill, second_button},
+    motion::{Feel, Spring, snap},
+    parts::{Fade, Flow, Icon, Line, Paint, Pose, Press, at, centered, filling, icon, label, pill, second_button},
     state::{Action, App},
     theme,
+    views::kit::Kit,
 };
 use bevy::prelude::*;
 
 const HEIGHT: f32 = 86.0;
 /// Left edge of the dark circle.
 const CIRCLE: f32 = 32.0;
-/// Left of the words, and right of them.
+/// Left of the label, and right of it.
 const BEFORE: f32 = CIRCLE + 44.0 + 18.0;
 const AFTER: f32 = 44.0;
-/// Seconds the button says that something was added.
+/// Seconds the button shows that something was added.
 const JOINED: f32 = 1.7;
-/// The ring around the button in focus.
+/// The gap to the ring around the button in focus.
 const GAP: f32 = 5.0;
 const RING: f32 = 3.0;
-/// Width the stretching parts are laid out with. They get their real width by scaling, which costs no new layout.
+/// Layout width of the stretched parts. They get their real width by scaling, which costs no new layout.
 const BASE: f32 = 300.0;
 
-/// A pill of any width: two round ends that keep their shape, and what is stretched between them.
+/// A pill of any width: two round ends that keep their shape, and a stretched middle.
 struct Pill {
     right: Entity,
     middles: Vec<Entity>,
 }
 
 impl Pill {
-    fn set(&self, width: f32, commands: &mut Commands, poses: &mut Query<&mut Pose>) {
+    fn set(&self, width: f32, kit: &mut Kit) {
         let inner = width - HEIGHT;
-        put(commands, poses, self.right, Vec2::new(inner, 0.0), Vec2::ONE, 0.0);
+        kit.put(self.right, Vec2::new(inner, 0.0), Vec2::ONE);
         for part in &self.middles {
-            put(commands, poses, *part, Vec2::new((inner - BASE) / 2.0, 0.0), Vec2::new(inner / BASE, 1.0), 0.0);
+            kit.put(*part, Vec2::new((inner - BASE) / 2.0, 0.0), Vec2::new(inner / BASE, 1.0));
         }
     }
 }
@@ -44,14 +45,14 @@ struct Parts {
     main: Entity,
     ring: Entity,
     pills: [Pill; 2],
-    /// Moves along with the end of the main button.
+    /// Moves with the end of the main button.
     beside: Entity,
 }
 
 #[derive(Default)]
 pub struct Memory {
     parts: Option<Parts>,
-    /// What the main button says, its words, and whether anything can be done with it.
+    /// The label and icon of the main button, and whether it can be used.
     main: Option<(String, Icon)>,
     label: Option<(Entity, Entity)>,
     second: Option<(String, Entity, Entity)>,
@@ -62,28 +63,20 @@ pub struct Memory {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     layout: Res<super::Layout>,
     screens: Query<(Entity, &Screen)>,
-    children: Query<&Children>,
     sizes: Query<&ComputedNode>,
     mut app: ResMut<App>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut paints: Query<&mut Paint>,
-    mut flows: Query<&mut Flow>,
-    mut presses: Query<&mut Press>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
     let memory = &mut *memory;
     let Some((screen, _)) = screens.iter().find(|(_, s)| **s == Screen::Add) else { return };
     let Some(parts) = &memory.parts else {
-        memory.parts = Some(spawn(&mut commands, screen));
+        memory.parts = Some(spawn(&mut kit.commands, screen));
         return;
     };
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let choices = app.choices();
     let joined = app
         .browse
@@ -91,59 +84,52 @@ pub fn update(
         .as_ref()
         .is_some_and(|joined| joined.at.elapsed().as_secs_f32() < JOINED && app.subject() == Some(&*joined.path));
 
-    // While the list runs the words stay, or they would only flicker.
+    // While the list is scrolled fast the label stays, or it would only flicker.
     let main = choices.first().map(|choice| match joined {
         true => ("Added".into(), Icon::Check),
         false => words::button(*choice),
     });
     if let Some((name, picture)) = main.clone()
         && memory.main != main
-        && (app.settle > 0.07 || memory.main.is_none())
+        && (app.settled() || memory.main.is_none())
     {
-        if let Some((_, old)) = memory.label
-            && let Ok(mut flow) = flows.get_mut(old)
-        {
-            flow.leave(0, Vec2::new(0.0, -26.0));
+        if let Some((_, old)) = memory.label {
+            kit.leave(old, 0, Vec2::new(0.0, -26.0));
         }
         let face = (filling(), Flow::arrive(1, Vec2::new(0.0, 26.0)), Pickable::IGNORE, ChildOf(parts.main));
-        let face = commands.spawn(face).id();
-        let circle = Node {
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            ..at(CIRCLE, 21.0, 44.0, 44.0)
-        };
-        commands.spawn((circle, Pickable::IGNORE, ChildOf(face))).with_child(icon(picture, 28.0, theme::WHITE));
+        let face = kit.commands.spawn(face).id();
+        let circle = centered(at(CIRCLE, 21.0, 44.0, 44.0));
+        kit.commands.spawn((circle, Pickable::IGNORE, ChildOf(face))).with_child(icon(picture, 28.0, theme::WHITE));
         let line = Node { align_items: AlignItems::Center, ..at(BEFORE, 0.0, 900.0, HEIGHT) };
-        let line = commands.spawn((line, Pickable::IGNORE, ChildOf(face))).id();
-        let words = commands.spawn((label(name, 30.0, 800, theme::DARK), ChildOf(line))).id();
+        let line = kit.commands.spawn((line, Pickable::IGNORE, ChildOf(face))).id();
+        let words = kit.commands.spawn((label(name, 30.0, 800, theme::DARK), ChildOf(line))).id();
         memory.label = Some((words, face));
         memory.main = main;
     }
     let measured = memory.label.and_then(|(words, _)| sizes.get(words).ok()).map(|node| node.size.x / layout.unit);
     if let Some(words) = measured.filter(|width| *width > 0.0) {
         let goal = BEFORE + words + AFTER;
-        memory.width.get_or_insert(Spring::rest(goal)).follow(goal, still.feel(Feel::QUICK), dt);
+        memory.width.get_or_insert(Spring::rest(goal)).follow(goal, kit.still.feel(Feel::QUICK), dt);
     }
     let width = snap(memory.width.map_or(BASE, |width| width.at), layout.unit);
     for pill in &parts.pills {
-        pill.set(width, &mut commands, &mut poses);
+        pill.set(width, &mut kit);
     }
 
     let second = choices.get(1).map(|choice| words::button(*choice));
-    if second.as_ref().map(|(words, _)| words) != memory.second.as_ref().map(|(words, ..)| words) && app.settle > 0.07 {
-        if let Some((_, old, _)) = memory.second.take()
-            && let Ok(mut flow) = flows.get_mut(old)
-        {
-            flow.leave(0, Vec2::new(0.0, -26.0));
+    if second.as_ref().map(|(words, _)| words) != memory.second.as_ref().map(|(words, ..)| words) && app.settled() {
+        if let Some((_, old, _)) = memory.second.take() {
+            kit.leave(old, 0, Vec2::new(0.0, -26.0));
         }
         memory.second = second.map(|(name, picture)| {
             let button = (second_button(&name, picture), Click(Action::Side(1)));
-            // Out of the flow, so that the old and the new one do not push each other.
+            // Absolute, so that the old and the new one do not push each other.
             let place = Node { height: px(66), align_items: AlignItems::Center, ..at(0.0, 10.0, 0.0, 66.0) };
-            let place = commands
+            let place = kit
+                .commands
                 .spawn((place, Flow::arrive(2, Vec2::new(0.0, 26.0)), Pickable::IGNORE, ChildOf(parts.beside)))
                 .id();
-            (name, place, commands.spawn((button, ChildOf(place))).id())
+            (name, place, kit.commands.spawn((button, ChildOf(place))).id())
         });
     }
 
@@ -151,29 +137,27 @@ pub fn update(
     memory.focus[0].follow((focus == Some(0)) as u8 as f32, Feel::POP, dt);
     memory.focus[1].follow((focus == Some(1)) as u8 as f32, Feel::QUICK, dt);
     memory.here.follow(!choices.is_empty() as u8 as f32, Feel::NORMAL, dt);
-    // It gives way when there is nothing it could do.
+    // Faint when it has no action.
     memory.strong.follow(if words::useless(&app) && !joined { 0.42 } else { 1.0 }, Feel::NORMAL, dt);
     for (part, seen) in [(parts.root, memory.here.at), (parts.main, memory.strong.at), (parts.ring, memory.focus[0].at)]
     {
-        if let Ok(mut fade) = fades.get_mut(part) {
-            fade.set_if_neq(Fade(seen));
-        }
+        kit.fade(part, seen);
     }
-    // Grows from its middle, which moves with its width.
+    // Grows from its centre, which moves with its width.
     let scale = 1.0 + 0.04 * memory.focus[0].at;
-    let press = poses.get(parts.main).map_or(1.0, |pose| pose.press);
+    let press = kit.press(parts.main);
     let middle = (width - HEIGHT) / 2.0;
-    put(&mut commands, &mut poses, parts.main, Vec2::new(middle * (1.0 - scale * press), 0.0), Vec2::splat(scale), 0.0);
-    put(&mut commands, &mut poses, parts.beside, Vec2::new(width + 14.0, 0.0), Vec2::ONE, 0.0);
+    kit.put(parts.main, Vec2::new(middle * (1.0 - scale * press), 0.0), Vec2::splat(scale));
+    kit.put(parts.beside, Vec2::new(width + 14.0, 0.0), Vec2::ONE);
     if let Some((_, _, second)) = memory.second {
-        light_up(second, memory.focus[1].at.clamp(0.0, 1.0), &mut paints, &children);
+        kit.light_up(second, memory.focus[1].at.clamp(0.0, 1.0));
     }
 
     if let Some(Some(button)) = app.browse.tap {
         app.bypass_change_detection().browse.tap = None;
         let pressed = if button == 0 { Some(parts.main) } else { memory.second.as_ref().map(|(_, _, second)| *second) };
-        if let Some(mut press) = pressed.and_then(|part| presses.get_mut(part).ok()) {
-            press.tap();
+        if let Some(part) = pressed {
+            kit.tap(part);
         }
     }
 }
@@ -207,7 +191,7 @@ fn spawn(commands: &mut Commands, screen: Entity) -> Parts {
     });
     let ring_pill = Pill { right, middles: edges.to_vec() };
 
-    // These take the pointer, and pass it on to the button around them.
+    // These catch the pointer, and pass it on to the button around them.
     commands.spawn((pill(at(0.0, 0.0, HEIGHT, HEIGHT), theme::WHITE), ChildOf(main)));
     let right = commands.spawn((pill(at(0.0, 0.0, HEIGHT, HEIGHT), theme::WHITE), ChildOf(main))).id();
     let middle =

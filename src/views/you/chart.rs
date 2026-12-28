@@ -1,31 +1,32 @@
 //! The chart: a bar for every day, or every month of a year. The white part at the bottom belongs to the selected game.
 //!
-//! Bars of another period grow out of those that were there: a month splits into its days, and days join into a month.
-use super::{BELOW, CHART, Layout, fade, leave, root};
+//! Bars of another period grow out of the current ones: a month splits into its days, and days join into a month.
+use super::{BELOW, CHART, Layout, root};
 use crate::{
     input::Click,
-    motion::{Feel, Spring, Still},
+    motion::{Feel, Spring},
     parts::{Fade, Flow, Paint, Pose, at, label, pill},
     state::{Action, App},
     theme,
-    views::{Screen, Slide, home},
+    views::{Screen, Slide, kit::Kit},
     you::{self, Report, View},
 };
 use bevy::prelude::*;
 use onlauncher_core::history::Date;
 
-/// How white the part of all other games is. Colours are mixed as light, so this looks like 0.36 in a drawing.
+/// Brightness of the part of all other games. Colours are mixed in linear light, so this looks like 0.36 in a design
+/// tool.
 pub const OTHER: f32 = 0.17;
-/// The space between two bars, compared to the way from one to the next.
+/// The space between two bars, relative to the distance from one to the next.
 const GAP: f32 = 0.34;
-/// Between the two parts of a bar.
+/// Space between the two parts of a bar.
 const SPLIT: f32 = 3.0;
 const LEAST: f32 = 8.0;
 const DOT: f32 = 8.0;
 /// Seconds between one bar and the next.
 const STEP: f32 = 0.012;
 const NOTE: f32 = 180.0;
-/// How much is seen of the other days while one of them is in focus.
+/// Opacity of the other days while one of them is in focus.
 const DIMMED: f32 = 0.5;
 
 struct Bar {
@@ -33,9 +34,9 @@ struct Bar {
     /// The day after its last one.
     to: Date,
     root: Entity,
-    /// The selected game's part, and that of the others.
+    /// The part of the selected game, and that of the others.
     parts: [Entity; 2],
-    /// Its place now, and the one it belongs to.
+    /// Its current place and its target.
     x: Spring,
     goal: f32,
     width: Spring,
@@ -53,8 +54,8 @@ impl Bar {
         }
     }
 
-    fn draw(&self, commands: &mut Commands, poses: &mut Query<&mut Pose>, nodes: &mut Query<&mut Node>) {
-        home::put(commands, poses, self.root, Vec2::new(self.x.at, 0.0), Vec2::ONE);
+    fn draw(&self, kit: &mut Kit, nodes: &mut Query<&mut Node>) {
+        kit.put(self.root, Vec2::new(self.x.at, 0.0), Vec2::ONE);
         let [own, other] = self.heights.map(|height| height.at.max(0.0));
         let split = SPLIT * (own.min(other) / LEAST).min(1.0);
         for (part, (bottom, height)) in self.parts.into_iter().zip([(0.0, own), (own + split, other)]) {
@@ -67,7 +68,7 @@ impl Bar {
     }
 }
 
-/// The days of a month on their way together. Its own bar takes their place when they have met.
+/// The days of a month that move together. The bar of the month replaces them when they have met.
 struct Joining {
     into: usize,
     bars: Vec<Bar>,
@@ -81,13 +82,13 @@ struct Note {
     y: Spring,
 }
 
-/// What the bars were made for.
+/// What the bars were built for.
 #[derive(Clone, Copy, PartialEq)]
 struct Shown {
     view: View,
     from: Date,
     now: usize,
-    /// On how many days something was played. The others have a dot.
+    /// The number of days on which something was played. The others have a dot.
     days: usize,
     layout: Layout,
     visit: u32,
@@ -104,13 +105,13 @@ pub struct Memory {
     note: Option<Note>,
 }
 
-/// From one bar to the next, and the width of one.
+/// The distance from one bar to the next, and the width of one.
 fn measures(width: f32, count: usize) -> (f32, f32) {
     let step = width / (count as f32 - GAP).max(1.0 - GAP);
     (step, step * (1.0 - GAP))
 }
 
-/// How high the two parts of a bar are when `most` fills the chart.
+/// The heights of the two parts of a bar when `most` fills the chart.
 fn heights(own: u64, all: u64, most: u64) -> [f32; 2] {
     let high = |seconds: u64| seconds as f32 / most.max(1) as f32 * CHART;
     let other = all.saturating_sub(own);
@@ -118,18 +119,18 @@ fn heights(own: u64, all: u64, most: u64) -> [f32; 2] {
     [if own > 0 { high(own).max(LEAST) } else { 0.0 }, if other > 0 { (high(other) - split).max(LEAST) } else { 0.0 }]
 }
 
-/// What stands below the bars: today, and enough others to count from.
+/// The labels below the bars: today, and enough others to count from.
 fn labels(report: &Report, view: View) -> Vec<(usize, String)> {
     let columns = report.columns.iter().enumerate();
     match view {
-        View::Year => columns.map(|(at, column)| (at, you::month(column.from).chars().take(3).collect())).collect(),
+        View::Year => columns.map(|(at, column)| (at, column.from.month_name().chars().take(3).collect())).collect(),
         View::Week => columns
             .map(|(at, column)| (at, if at == report.now { "Today".into() } else { you::weekday(column.from).into() }))
             .collect(),
         _ => columns
             .filter_map(|(at, column)| match column.from.day {
                 _ if at == report.now => Some((at, "Today".into())),
-                // Next to "Today" there is no room.
+                // There is no room next to "Today".
                 day @ (1 | 7 | 14 | 21) if at.abs_diff(report.now) > 1 => Some((at, day.to_string())),
                 _ => None,
             })
@@ -138,25 +139,20 @@ fn labels(report: &Report, view: View) -> Vec<(usize, String)> {
 }
 
 pub fn update(
-    time: Res<Time>,
     app: Res<App>,
-    still: Res<Still>,
     layout: Res<Layout>,
     screens: Query<(Entity, &Screen, &Slide)>,
     mut nodes: Query<&mut Node>,
-    mut flows: Query<&mut Flow>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
     mut texts: Query<&mut Text>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let you = &app.you;
     let Some(report) = &you.report else {
         if let Some(root) = memory.root.take() {
-            leave(&mut flows, root, 0, Vec2::new(0.0, 40.0));
+            kit.leave(root, 0, Vec2::new(0.0, 40.0));
         }
         *memory = default();
         return;
@@ -173,17 +169,17 @@ pub fn update(
         let Some(screen) = root(&screens) else { return };
         let same_visit = memory.shown.is_some_and(|old| old.visit == shown.visit && old.layout == shown.layout);
         if let Some(old) = memory.root.take() {
-            // The new bars start as the old ones, so nothing is missing for a moment.
-            commands.entity(old).despawn();
+            // The new bars start like the old ones, so nothing is missing for a moment.
+            kit.commands.entity(old).despawn();
         }
         let mut old = std::mem::take(&mut memory.bars);
         if let Some(joining) = memory.joining.take() {
             old.splice(joining.into..=joining.into, joining.bars);
         }
-        if !same_visit || still.0 {
+        if !same_visit || kit.still.0 {
             old.clear();
         }
-        spawn(&mut commands, memory, screen, report, you.view, &layout, &old);
+        spawn(&mut kit.commands, memory, screen, report, you.view, &layout, &old);
         memory.shown = Some(shown);
     }
 
@@ -191,14 +187,14 @@ pub fn update(
     let id = you.item().map_or("", |item| item.id.as_str());
     for (at, (bar, column)) in memory.bars.iter_mut().zip(&report.columns).enumerate() {
         bar.wait -= dt;
-        let feel = still.feel(Feel::NORMAL);
+        let feel = kit.still.feel(Feel::NORMAL);
         let goals = heights(column.of(id), column.seconds, most);
         if let Some(joining) = memory.joining.take_if(|joining| joining.into == at) {
             let width = memory.wide / joining.bars.len() as f32;
             let mut joining = joining;
             for part in &mut joining.bars {
                 part.follow(width, goals, feel, dt);
-                part.draw(&mut commands, &mut poses, &mut nodes);
+                part.draw(&mut kit, &mut nodes);
             }
             let met = joining.bars.iter().all(|part| {
                 let high = part.heights.iter().zip(goals).all(|(height, goal)| (height.at - goal).abs() < 0.5);
@@ -206,7 +202,7 @@ pub fn update(
             });
             if met {
                 bar.heights = goals.map(Spring::rest);
-                joining.bars.iter().for_each(|part| commands.entity(part.root).despawn());
+                joining.bars.iter().for_each(|part| kit.commands.entity(part.root).despawn());
             } else {
                 memory.joining = Some(joining);
             }
@@ -215,16 +211,16 @@ pub fn update(
         }
         let seen = if you.day.is_some_and(|day| day != at) { DIMMED } else { 1.0 };
         bar.seen.follow(seen, Feel::QUICK, dt);
-        fade(&mut commands, &mut fades, bar.root, bar.seen.at.clamp(0.0, 1.0));
-        bar.draw(&mut commands, &mut poses, &mut nodes);
+        kit.fade(bar.root, bar.seen.at);
+        bar.draw(&mut kit, &mut nodes);
     }
 
-    // The number belongs to the day in focus, or to the best one.
+    // The number belongs to the day in focus, or to the one with the most play.
     let Some(root) = memory.root else { return };
     let noted = you.day.or(report.best()).and_then(|at| Some((memory.bars.get(at)?, report.columns.get(at)?)));
     let Some((bar, column)) = noted else {
         if let Some(note) = memory.note.take() {
-            commands.entity(note.root).despawn();
+            kit.commands.entity(note.root).despawn();
         }
         return;
     };
@@ -236,8 +232,8 @@ pub fn update(
     let note = memory.note.get_or_insert_with(|| {
         let node = Node { justify_content: JustifyContent::Center, ..at(0.0, 0.0, NOTE, 26.0) };
         let node = Node { top: auto(), bottom: px(10), ..node };
-        let root = commands.spawn((node, Flow::arrive(6, Vec2::ZERO), Pickable::IGNORE, ChildOf(root))).id();
-        let text = commands.spawn((label(words.as_str(), 21.0, 700, theme::WHITE), ChildOf(root))).id();
+        let root = kit.commands.spawn((node, Flow::arrive(6, Vec2::ZERO), Pickable::IGNORE, ChildOf(root))).id();
+        let text = kit.commands.spawn((label(words.as_str(), 21.0, 700, theme::WHITE), ChildOf(root))).id();
         Note { root, text, words: words.clone(), x: Spring::rest(x), y: Spring::rest(high) }
     });
     if note.words != words
@@ -246,10 +242,10 @@ pub fn update(
         text.0 = crate::words::say(&words);
         note.words = words;
     }
-    note.x.follow(x, still.feel(Feel::QUICK), dt);
-    // It stays on a bar that grows, and glides from one bar to the next.
-    note.y.follow(high, still.feel(Feel::from(30.0)), dt);
-    home::put(&mut commands, &mut poses, note.root, Vec2::new(note.x.at, -note.y.at), Vec2::ONE);
+    note.x.follow(x, kit.still.feel(Feel::QUICK), dt);
+    // It stays on a bar that grows, and moves from one bar to the next.
+    note.y.follow(high, kit.still.feel(Feel::from(30.0)), dt);
+    kit.put(note.root, Vec2::new(note.x.at, -note.y.at), Vec2::ONE);
 }
 
 fn spawn(
@@ -319,7 +315,7 @@ fn spawn(
                 memory.joining = Some(Joining { into: at, bars: bars.collect() });
             }
         }
-        // It reaches from the middle of one gap to the next, and a little over the chart and the words below.
+        // It extends to the middle of the gaps, and a little beyond the chart and the labels below.
         let area = self::at(-(step - wide) / 2.0, -40.0, step, CHART + 78.0);
         let holder = self::at(0.0, 0.0, wide, CHART);
         bar.root = commands.spawn((holder, Pose::at(bar.x.at, 0.0), Fade(1.0), Pickable::IGNORE, ChildOf(root))).id();
@@ -343,7 +339,7 @@ fn spawn(
     }
 }
 
-/// The selected game's part of a bar, and that of the others.
+/// The part of the selected game, and that of the others.
 fn pieces(commands: &mut Commands, bar: Entity, radius: f32) -> [Entity; 2] {
     [theme::WHITE, theme::WHITE.with_alpha(OTHER)].map(|color| {
         let radius = BorderRadius::all(px(radius));
@@ -391,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn words_below_the_bars_never_touch() {
+    fn labels_below_the_bars_never_touch() {
         for day in 1..=31 {
             let report = Report::new(&History::default(), Period::Month, Date { year: 2026, month: 12, day });
             let labels = labels(&report, View::Month);

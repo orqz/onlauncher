@@ -4,13 +4,13 @@ use crate::history::Date;
 use crate::model::Game;
 use std::path::{Path, PathBuf};
 
-/// More than that is no gallery any more. The folder has them all.
+/// The folder has the rest.
 const MOST: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OwnShot {
     pub path: PathBuf,
-    /// When it was taken, as its name says.
+    /// The day in its name.
     pub day: Option<Date>,
 }
 

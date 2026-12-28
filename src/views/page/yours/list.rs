@@ -1,9 +1,6 @@
-//! All achievements, in cards that are built near the view only, and the filters above them.
+//! All achievements, in cards that are only built near the visible part, and the filters above them.
 use super::{
-    super::{
-        Focus, Motion, Nodes,
-        place::{EDGE, HEAD, RIGHT, TOP},
-    },
+    super::{Focus, Motion, Nodes},
     LISTED, Parts, RISE, Set,
     draw::{FAINT, FAINT_DARK, GLASS, Icons, framed, pixels},
     items,
@@ -12,45 +9,45 @@ use super::{
 };
 use crate::{
     input::{Click, Scroll},
-    motion::{Feel, ScrollView, Spring, Still, snap, stretch},
-    parts::{Covered, Fade, Flow, Paint, Pose, Press, at, dark_pill, filling, label, plate},
+    motion::{Feel, ScrollView, Spring, snap},
+    parts::{Cut, Fade, Paint, Pose, Press, at, label},
     state::{Action, App, Filter, Spot, Strip},
     theme,
-    views::parts::Cut,
+    views::kit::moved,
 };
 use bevy::prelude::*;
 use onlauncher_core::{achievements::Achievement, history::Date};
 
-/// New cards in one frame.
+/// New cards per frame.
 const AT_ONCE: usize = 4;
 const RADIUS: f32 = 26.0;
 /// Between the edge of a card and its picture, and the picture itself.
 const PADDING: f32 = 12.0;
 const ICON: f32 = CARD - 2.0 * PADDING;
-/// Room for how many players have it.
+/// Width of the share of players who have it.
 const SHARE: f32 = 110.0;
-/// Locked ones step back.
+/// Opacity of locked ones.
 const LOCKED: f32 = 0.42;
-/// A card is gone this far above its first place, so that it never lies under the filters.
+/// Distance above its first place at which a card is invisible, so that it is never behind the filters.
 const GONE: f32 = 40.0;
 
-/// Rows around the focus that the plate can reach soon. Only these have dark words.
+/// Rows around the focus that the plate can reach soon. Only these have dark text.
 const NEAR: usize = 2;
-/// How close the plate comes to a card before its dark words show. Less than the space between two cards.
+/// The distance of the plate from a card at which its dark text appears. Less than the space between two cards.
 const CLOSE: f32 = 12.0;
 
 struct Card {
-    /// Its place in the answer from Steam, and in the list.
+    /// Its index in the answer from Steam, and in the list.
     at: usize,
     slot: usize,
-    /// What it was made for.
+    /// The achievement it was built for.
     one: Option<Achievement>,
-    /// The card, the frame of its picture, and near the plate also the dark words.
+    /// The card, the frame of its picture, and near the plate also the dark text.
     copies: Vec<Entity>,
     picture: Entity,
     /// The line below the name, light and maybe dark.
     about: Vec<Entity>,
-    /// Way left to its place, and how much larger it still is.
+    /// Remaining distance to its place, and its extra scale.
     way: [Spring; 2],
     size: Spring,
     seen: Spring,
@@ -60,13 +57,13 @@ struct Card {
 pub struct Memory {
     cards: Vec<Card>,
     view: ScrollView,
-    /// What the cards were made for.
+    /// The game the cards were built for.
     game: String,
     plan: Option<Plan>,
     revision: u64,
 }
 
-/// The place that is in focus after the wheel moved the list: the same one while it can be seen, or the closest.
+/// The index in focus after the wheel scrolled the list: the same one while it is visible, or the closest.
 fn within(plan: &Plan, at: usize, count: usize, scroll: f32) -> usize {
     let columns = plan.columns();
     let row = plan.listed(0.0, (at / columns) as f32);
@@ -78,8 +75,6 @@ fn within(plan: &Plan, at: usize, count: usize, scroll: f32) -> usize {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     scroll: Res<Scroll>,
     nodes: Res<Nodes>,
     icons: Res<Icons>,
@@ -91,17 +86,17 @@ pub fn update(
 ) {
     let memory = &mut *memory;
     let set = nodes.yours.list;
-    let dt = time.delta_secs().min(0.05);
+    let dt = parts.kit.dt();
     let open = motion.open && app.listing();
     if !open {
         if motion.list.at > 0.01 && motion.game == memory.game {
-            // The cards stay as they are while they fade.
+            // The cards don't change while they fade.
             let at = Vec2::new(0.0, -memory.view.at() + motion.far * (1.0 - motion.list.at.clamp(0.0, 1.0)) * RISE);
-            set.all().into_iter().for_each(|layer| parts.put(layer, at));
+            set.all().into_iter().for_each(|layer| parts.kit.put(layer, at, Vec2::ONE));
             return;
         }
         for mut card in memory.cards.drain(..) {
-            card.copies.drain(..).for_each(|copy| parts.commands.entity(copy).despawn());
+            card.copies.drain(..).for_each(|copy| parts.kit.commands.entity(copy).despawn());
         }
         for layer in set.all() {
             parts.show(layer, Vec2::ZERO, 0.0);
@@ -115,7 +110,7 @@ pub fn update(
     let first = memory.plan.is_none();
     if memory.plan != Some(plan) || memory.game != motion.game {
         for mut card in memory.cards.drain(..) {
-            card.copies.drain(..).for_each(|copy| parts.commands.entity(copy).despawn());
+            card.copies.drain(..).for_each(|copy| parts.kit.commands.entity(copy).despawn());
         }
         memory.plan = Some(plan);
         memory.game.clone_from(&motion.game);
@@ -140,7 +135,7 @@ pub fn update(
         if near != chosen {
             chosen = near;
             app.follow_list(near);
-            // Pictures are fetched around the focus.
+            // Pictures are loaded around the focus.
             app.touch();
         }
         memory.view.stay(plan.scrolled((chosen / columns) as f32, count).1);
@@ -148,8 +143,8 @@ pub fn update(
     let last_row = count.saturating_sub(1) / columns;
     let row = ((chosen / columns) as f32 + lean.y).clamp(0.0, last_row as f32);
     let column = ((chosen % columns) as f32 + lean.x).clamp(0.0, (columns - 1) as f32);
-    memory.view.follow(plan.scrolled(row, count).1, still.feel(Feel::from(17.0)), dt);
-    // A shorter list ends earlier.
+    memory.view.follow(plan.scrolled(row, count).1, parts.kit.still.feel(Feel::from(17.0)), dt);
+    // A shorter list has another end.
     if memory.view.at() > end + 0.5 {
         memory.view.scroll(0.0, end);
     }
@@ -157,7 +152,7 @@ pub fn update(
     let rise = motion.far * (1.0 - motion.list.at.clamp(0.0, 1.0)) * RISE;
     let layer_at = Vec2::new(0.0, rise - view);
     for layer in set.all() {
-        parts.put(layer, layer_at);
+        parts.kit.put(layer, layer_at, Vec2::ONE);
         if let Ok(mut visibility) = parts.views.get_mut(layer) {
             visibility.set_if_neq(Visibility::Inherited);
         }
@@ -169,13 +164,13 @@ pub fn update(
     let rows = plan.rows(view);
     let wanted = (rows.start * columns).min(count)..(rows.end * columns).min(count);
 
-    // Another filter: what is still there goes to its new place.
-    // A new answer from Steam has other places, and a card that says something else is made again.
+    // Another filter: cards that remain move to their new places. After a new answer from Steam the indices differ, and
+    // cards with other content are built again.
     let all = app.achieved();
     memory.cards.retain_mut(|card| {
         if all.get(card.at) != card.one.as_ref() {
             let Some(at) = all.iter().position(|one| Some(one) == card.one.as_ref()) else {
-                card.copies.drain(..).for_each(|copy| parts.commands.entity(copy).despawn());
+                card.copies.drain(..).for_each(|copy| parts.kit.commands.entity(copy).despawn());
                 return false;
             };
             card.at = at;
@@ -183,17 +178,17 @@ pub fn update(
         if list.shown.get(card.slot) != Some(&card.at) {
             let Some(slot) = list.shown.iter().position(|at| *at == card.at).filter(|slot| wanted.contains(slot))
             else {
-                card.copies.drain(..).for_each(|copy| parts.commands.entity(copy).despawn());
+                card.copies.drain(..).for_each(|copy| parts.kit.commands.entity(copy).despawn());
                 return false;
             };
             let way = place(card.slot).min - place(slot).min;
             (card.way[0].at, card.way[1].at) = (card.way[0].at + way.x, card.way[1].at + way.y);
             card.slot = slot;
-            parts.commands.entity(card.copies[0]).insert(Click(Action::Yours(Spot::Listed(slot))));
+            parts.kit.commands.entity(card.copies[0]).insert(Click(Action::Yours(Spot::Listed(slot))));
         }
         let near = card.slot + columns >= wanted.start && card.slot < wanted.end + columns;
         if !near {
-            card.copies.drain(..).for_each(|copy| parts.commands.entity(copy).despawn());
+            card.copies.drain(..).for_each(|copy| parts.kit.commands.entity(copy).despawn());
         }
         near
     });
@@ -207,8 +202,8 @@ pub fn update(
         if memory.cards.iter().any(|card| card.at == at) {
             continue;
         }
-        let mut card = spawn(&mut parts.commands, set, app, at, slot, place(slot).size(), pixels(unit));
-        // The pictures that were on the page before come along.
+        let mut card = spawn(&mut parts.kit.commands, set, app, at, slot, place(slot).size(), pixels(unit));
+        // Pictures that were already on the page move here.
         if shown_before && let Some(from) = icons.0.get(&at) {
             let to = place(slot).min + PADDING + ICON / 2.0;
             let way = from.center() - to + Vec2::new(0.0, view);
@@ -219,10 +214,10 @@ pub fn update(
         made += 1;
     }
 
-    // Where the plate can be in this frame: on its way from where it was to where it goes.
+    // The area that the plate can cover in this frame, between its old place and its target.
     let goal = plan.listed(column, row);
-    let goal = Rect { min: goal.min + layer_at, max: goal.max + layer_at };
-    let seen = sizes.get(nodes.plate).ok().zip(parts.poses.get(nodes.plate).ok());
+    let goal = moved(goal, layer_at);
+    let seen = sizes.get(nodes.plate).ok().zip(parts.kit.poses.get(nodes.plate).ok());
     let seen = seen.map(|(node, pose)| Rect::from_corners(pose.at, pose.at + node.size * node.inverse_scale_factor));
     let reach = seen.filter(|seen| !seen.is_empty()).map_or(goal, |seen| seen.union(goal)).inflate(CLOSE);
     let mut darkened = 0;
@@ -231,8 +226,8 @@ pub fn update(
     let news = memory.revision != app.revision;
     memory.revision = app.revision;
     for card in &mut memory.cards {
-        card.way.iter_mut().for_each(|way| way.follow(0.0, still.feel(Feel::NORMAL), dt));
-        card.size.follow(1.0, still.feel(Feel::NORMAL), dt);
+        card.way.iter_mut().for_each(|way| way.follow(0.0, parts.kit.still.feel(Feel::NORMAL), dt));
+        card.size.follow(1.0, parts.kit.still.feel(Feel::NORMAL), dt);
         card.seen.follow(1.0, Feel::QUICK, dt);
         let to = place(card.slot).min;
         let way = Vec2::new(card.way[0].at, card.way[1].at);
@@ -242,30 +237,22 @@ pub fn update(
         let hidden = ((LIST - top) / GONE).clamp(0.0, 1.0);
         for (index, &copy) in card.copies.iter().enumerate() {
             let picture = index == 1;
-            // The frame is smaller than the card and lies in its corner.
+            // The frame is smaller than the card and in its corner.
             let corner = if picture { Vec2::splat(PADDING) } else { Vec2::ZERO };
             let wanted = to + corner + if picture || !flies { way } else { Vec2::ZERO };
-            if let Ok(mut pose) = parts.poses.get_mut(copy) {
-                let scale = Vec2::splat(if picture { card.size.at } else { 1.0 });
-                if pose.at != wanted || pose.scale != scale {
-                    (pose.at, pose.scale) = (wanted, scale);
-                }
-            }
-            parts.fade(copy, (1.0 - hidden) * if picture && flies { 1.0 } else { card.seen.at.clamp(0.0, 1.0) });
+            parts.kit.put(copy, wanted, Vec2::splat(if picture { card.size.at } else { 1.0 }));
+            parts.kit.fade(copy, (1.0 - hidden) * if picture && flies { 1.0 } else { card.seen.at.clamp(0.0, 1.0) });
         }
         let focused = card.slot == chosen && !above;
-        if focused
-            && app.page.tap
-            && let Ok(mut press) = parts.presses.get_mut(card.copies[0])
-        {
-            press.tap();
+        if focused && app.page.tap {
+            parts.kit.tap(card.copies[0]);
         }
         parts.give_way(&card.copies);
-        // Dark words show only on the plate, so elsewhere they would cost time for nothing.
+        // Dark text is only visible on the plate, so elsewhere it would only cost time.
         let near = (card.slot / columns).abs_diff(chosen / columns) <= NEAR;
         if let Some(&dark) = card.copies.get(2) {
             if !near {
-                parts.commands.entity(dark).despawn();
+                parts.kit.commands.entity(dark).despawn();
                 card.copies.truncate(2);
                 card.about.truncate(1);
             } else if let Ok(mut view) = parts.views.get_mut(dark) {
@@ -274,11 +261,11 @@ pub fn update(
                 view.set_if_neq(if touched { Visibility::Inherited } else { Visibility::Hidden });
             }
         } else if near && (focused || darkened < AT_ONCE) {
-            let (dark, about) = darken(&mut parts.commands, set, app, card.at, goal.size());
+            let (dark, about) = darken(&mut parts.kit.commands, set, app, card.at, goal.size());
             card.copies.push(dark);
             card.about.push(about);
             darkened += 1;
-            // The line below the name may say something else by now.
+            // The line below the name may be outdated.
             memory.revision = u64::MAX;
         }
         if news {
@@ -289,7 +276,7 @@ pub fn update(
             {
                 picture.set(path.cloned());
             }
-            // Among those that are all unlocked, the day tells more.
+            // If only unlocked ones are listed, the day says more.
             let day = one.when.filter(|_| focused && list.filter == Filter::Unlocked);
             let about = match day {
                 Some(when) => words::day(Date::of(when), today),
@@ -298,7 +285,7 @@ pub fn update(
             for &node in &card.about {
                 if parts.abouts.get(node).is_ok_and(|cut| cut.full() != about) {
                     parts.write(node, &about);
-                    parts.commands.entity(node).insert(Cut::new(about.as_str()));
+                    parts.kit.commands.entity(node).insert(Cut::new(about.as_str()));
                 }
             }
         }
@@ -306,12 +293,12 @@ pub fn update(
 
     motion.focus = (!above && count > 0).then(|| {
         let press = memory.cards.iter().find(|card| card.slot == chosen);
-        let press = press.and_then(|card| parts.poses.get(card.copies[0]).ok()).map_or(1.0, |pose| pose.press);
+        let press = press.map_or(1.0, |card| parts.kit.press(card.copies[0]));
         Focus { item: (Strip::Yours, LISTED + chosen), place: goal, radius: RADIUS, press }
     });
 }
 
-/// A node of the size of a card, with what is in it in the middle of its height.
+/// A node of the size of a card, with vertically centred content.
 fn body(size: Vec2) -> Node {
     Node {
         border_radius: BorderRadius::all(px(RADIUS)),
@@ -355,15 +342,15 @@ fn spawn(commands: &mut Commands, set: Set, app: &App, at: usize, slot: usize, s
     }
 }
 
-/// The words of a card for the white plate. Returns them, and their line below the name.
+/// The dark text of a card for the white plate. Returns it, and its line below the name.
 fn darken(commands: &mut Commands, set: Set, app: &App, at: usize, size: Vec2) -> (Entity, Entity) {
     let parts = (body(size), Pose::default(), Fade(0.0), Visibility::Hidden, Pickable::IGNORE, ChildOf(set.dark));
     let dark = commands.spawn(parts).id();
     (dark, write(commands, dark, app, at, [theme::DARK, FAINT_DARK, theme::DARK]))
 }
 
-/// Writes what a card says, in the colours of the name, the line below it, and how many players have it. Returns the
-/// line below the name.
+/// Writes the text of a card, in the colours of the name, the line below it, and the share of players. Returns the line
+/// below the name.
 fn write(
     commands: &mut Commands,
     card: Entity,
@@ -390,150 +377,6 @@ fn write(
     let end = Node { position_type: PositionType::Absolute, right: px(26), ..default() };
     commands.spawn((label(share, 24.0, 700, share_ink), end, ChildOf(card)));
     line
-}
-
-// ---- Filters ----
-
-const INSET: f32 = 6.0;
-const HEIGHT: f32 = HEAD - 2.0 * INSET;
-/// From the end of the logo to the filters.
-const BEHIND: f32 = 20.0;
-const ABOVE: Vec2 = Vec2::new(0.0, -150.0);
-/// Width of the profile in the upper right corner, and room for words beside the filters.
-const PROFILE: f32 = 356.0;
-const EXPLAINED: f32 = 330.0;
-
-#[derive(Default)]
-pub struct Filters {
-    /// The row, the plate, and the words behind the pill.
-    parts: Option<[Entity; 3]>,
-    items: Vec<Entity>,
-    counts: [usize; 3],
-    x: Spring,
-    width: Spring,
-    focus: Spring,
-    placed: bool,
-}
-
-pub fn filters(
-    time: Res<Time>,
-    app: Res<App>,
-    still: Res<Still>,
-    motion: Res<Motion>,
-    nodes: Res<Nodes>,
-    sizes: Query<&ComputedNode>,
-    mut shapes: Query<&mut Node>,
-    mut parts: Parts,
-    mut memory: Local<Filters>,
-) {
-    let memory = &mut *memory;
-    let dt = time.delta_secs().min(0.05);
-    let counts = app.list_counts();
-    let Some(list) = app.page.yours.list.as_ref().filter(|_| motion.open && app.listing()) else {
-        if let Some([root, ..]) = memory.parts.take() {
-            parts.leave(root, ABOVE);
-        }
-        *memory = default();
-        return;
-    };
-    let Some([root, plate, words]) = memory.parts.filter(|_| memory.counts == counts) else {
-        if let Some([old, ..]) = memory.parts.take() {
-            parts.commands.entity(old).despawn();
-        }
-        let (made, items) = spawn_filters(&mut parts.commands, nodes.window, counts);
-        (memory.parts, memory.items, memory.counts, memory.placed) = (Some(made), items, counts, false);
-        return;
-    };
-    let unit = motion.unit.max(0.01);
-    let mut x = 0.0;
-    let mut place = None;
-    for (item, filter) in memory.items.iter().zip(Filter::ALL) {
-        // Known one frame after the words were made.
-        let width = sizes.get(*item).map_or(0.0, |node| node.size.x) / unit;
-        if width <= 0.0 {
-            return;
-        }
-        if filter == list.filter {
-            place = Some((x, width));
-        }
-        x += width;
-    }
-    let Some((at, width)) = place else { return };
-    let feel = still.feel(if memory.placed { Feel::QUICK } else { Feel::from(f32::INFINITY) });
-    memory.placed = true;
-    memory.x.follow(at, feel, dt);
-    memory.width.follow(width, feel, dt);
-    memory.focus.follow((list.above && !app.menu) as u8 as f32, Feel::QUICK, dt);
-    if let Ok(mut node) = shapes.get_mut(plate)
-        && node.width != px(memory.width.at)
-    {
-        node.width = px(memory.width.at);
-    }
-    let left = motion.head.max(EDGE) + BEHIND;
-    if let Ok(mut node) = shapes.get_mut(root)
-        && node.left != px(left)
-    {
-        node.left = px(left);
-    }
-    // A long logo leaves no room for the explanation.
-    let room = motion.room.0.x - RIGHT - PROFILE - left - x - 2.0 * INSET;
-    if let Ok(mut view) = parts.views.get_mut(words) {
-        view.set_if_neq(if room > EXPLAINED { Visibility::Inherited } else { Visibility::Hidden });
-    }
-    let scale = stretch(memory.x.speed()).yx() * (1.0 + 0.05 * memory.focus.at);
-    if let Ok(mut pose) = parts.poses.get_mut(plate) {
-        let wanted = Pose { at: Vec2::new(memory.x.at, 0.0), scale, ..*pose };
-        pose.set_if_neq(wanted);
-    }
-}
-
-fn spawn_filters(commands: &mut Commands, window: Entity, counts: [usize; 3]) -> ([Entity; 3], Vec<Entity>) {
-    let row = Node {
-        position_type: PositionType::Absolute,
-        left: px(EDGE),
-        top: px(TOP),
-        height: px(HEAD),
-        column_gap: px(44),
-        align_items: AlignItems::Center,
-        ..default()
-    };
-    let root = commands.spawn((row, Flow::arrive(1, ABOVE), Pickable::IGNORE, ChildOf(window))).id();
-    let node = Node { height: px(HEAD), padding: px(INSET).all(), flex_shrink: 0.0, ..default() };
-    let pill = commands.spawn((dark_pill(node), ChildOf(root))).id();
-    let inner = commands.spawn((Node { height: px(HEIGHT), ..default() }, Pickable::IGNORE, ChildOf(pill))).id();
-    let mut items = vec![];
-    let mut layer = |commands: &mut Commands, parent: Entity, dark: bool| {
-        let color = if dark { theme::DARK } else { theme::MUTED };
-        for (index, (filter, count)) in Filter::ALL.iter().zip(counts).enumerate() {
-            let node = Node {
-                height: px(HEIGHT),
-                padding: px(26).horizontal(),
-                column_gap: px(12),
-                align_items: AlignItems::Center,
-                flex_shrink: 0.0,
-                ..default()
-            };
-            let words = children![
-                label(filter.name(), 23.0, 600, color),
-                label(count.to_string(), 19.0, 600, color.with_alpha(0.62))
-            ];
-            let mut item = commands.spawn((node, words, ChildOf(parent)));
-            if dark {
-                item.insert(Pickable::IGNORE);
-            } else {
-                item.insert((Click(Action::Filter(index)), Press::default()));
-                items.push(item.id());
-            }
-        }
-    };
-    layer(commands, inner, false);
-    let plate = commands.spawn((plate(at(0.0, 0.0, 0.0, HEIGHT), HEIGHT / 2.0), ChildOf(inner))).id();
-    let dark = Node { overflow: Overflow::clip(), ..filling() };
-    let dark = commands.spawn((dark, Covered(plate), Pickable::IGNORE, ChildOf(inner))).id();
-    layer(commands, dark, true);
-    let words =
-        commands.spawn((label("% of players who have it", 21.0, 600, FAINT), Visibility::Hidden, ChildOf(root))).id();
-    ([root, plate, words], items)
 }
 
 #[cfg(test)]

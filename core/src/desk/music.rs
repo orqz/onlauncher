@@ -8,14 +8,13 @@ const PREFIX: &str = "org.mpris.MediaPlayer2.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     Previous,
-    /// Pauses, or goes on.
     Pause,
     Next,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Song {
-    /// How the player is called on the bus.
+    /// Its name on the bus.
     pub player: String,
     pub title: String,
     pub artist: String,
@@ -35,7 +34,6 @@ pub enum Picture {
     Web(String),
 }
 
-/// The picture of a song as a file, downloaded if it has to be. Blocking.
 pub fn sleeve(picture: &Picture) -> Option<PathBuf> {
     match picture {
         Picture::File(path) => path.is_file().then(|| path.clone()),
@@ -47,7 +45,6 @@ pub fn sleeve(picture: &Picture) -> Option<PathBuf> {
     }
 }
 
-/// The players among all names on the bus.
 pub fn players(names: &[u8]) -> Vec<String> {
     let names: Value = serde_json::from_slice(names).unwrap_or_default();
     let names = names["data"][0].as_array().into_iter().flatten().filter_map(Value::as_str);
@@ -55,13 +52,13 @@ pub fn players(names: &[u8]) -> Vec<String> {
     names.filter(|name| is_player(name) && !name.ends_with(".playerctld")).take(8).map(String::from).collect()
 }
 
-/// It becomes an argument of a command.
+/// Checked because it becomes an argument of a command.
 pub fn is_player(name: &str) -> bool {
     let own = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
     name.len() < 256 && name.strip_prefix(PREFIX).is_some_and(|rest| !rest.is_empty() && rest.chars().all(own))
 }
 
-/// What one player says about itself. None when it has nothing on.
+/// None when it has nothing on.
 pub fn read(player: &str, properties: &[u8]) -> Option<Song> {
     let answer: Value = serde_json::from_slice(properties).ok()?;
     let all = &answer["data"][0];
@@ -84,7 +81,7 @@ pub fn read(player: &str, properties: &[u8]) -> Option<Song> {
     })
 }
 
-/// One that plays comes before one that is paused, and the one shown before stays if it can.
+/// One that plays comes first, then the one shown before.
 pub fn pick(songs: Vec<Song>, before: Option<&str>) -> Option<Song> {
     songs.into_iter().max_by_key(|song| (song.playing, Some(&*song.player) == before))
 }
@@ -161,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn what_plays_comes_first() {
+    fn running_games_come_first() {
         let song = |player: &str, playing| Song { player: player.into(), playing, ..Song::default() };
         let songs = vec![song("a", false), song("b", true), song("c", true)];
         assert_eq!(pick(songs.clone(), Some("a")).unwrap().player, "c");

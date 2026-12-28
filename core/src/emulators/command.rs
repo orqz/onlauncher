@@ -1,4 +1,3 @@
-//! A program and its arguments, put together but not started.
 use super::host::{Host, Os, bundle_program, extension, name_of};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -11,7 +10,7 @@ pub struct Invocation {
 }
 
 impl Invocation {
-    /// Starts a program in its own folder, through Proton or Wine when it is made for Windows.
+    /// Starts in the program's own folder, through Proton or Wine when it is made for Windows.
     pub fn program(path: &Path, args: Vec<OsString>, host: &Host) -> Result<Self, String> {
         let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_owned);
         if needs_wine(path, host) {

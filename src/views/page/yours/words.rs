@@ -13,7 +13,7 @@ pub fn day(date: Date, today: Date) -> String {
     }
 }
 
-/// Of one session.
+/// The length of one session.
 pub fn length(seconds: u64) -> String {
     let minutes = (seconds + 30) / 60;
     match (minutes / 60, minutes % 60) {
@@ -23,13 +23,13 @@ pub fn length(seconds: u64) -> String {
     }
 }
 
-/// Of all sessions. Minutes do not matter after the first hour.
+/// The length of all sessions. Minutes do not matter after the first hour.
 pub fn total(seconds: u64, sessions: usize) -> String {
     let time = if seconds < 3600 { length(seconds) } else { format!("{} h", seconds / 3600) };
-    format!("{time} in {sessions} session{}", if sessions == 1 { "" } else { "s" })
+    format!("{time} in {}", crate::words::many(sessions, "session", "sessions"))
 }
 
-/// How many players have an achievement. The rare ones differ only behind the point.
+/// The share of players who have an achievement. Rare ones only differ after the decimal point.
 pub fn percent(share: f32) -> String {
     match share {
         share if share >= 9.95 => format!("{share:.0}%"),

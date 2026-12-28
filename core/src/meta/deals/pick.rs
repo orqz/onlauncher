@@ -1,13 +1,12 @@
-//! Choosing from the deals: filters, orders, and rows of things worth a look.
+//! Filters, orders and rows for the deals.
 use super::*;
 use crate::files::hash;
 
 const DAY: u64 = 24 * 60 * 60;
 /// A row with fewer games is left out.
 const FEWEST: usize = 3;
-const LONGEST: usize = 24;
 
-/// Words from Steam that people look for, with Steam's numbers for them.
+/// Popular tags on Steam, with Steam's numbers for them.
 pub const GENRES: &[(&str, u32)] = &[
     ("Action", 19),
     ("Adventure", 21),
@@ -33,7 +32,7 @@ pub const GENRES: &[(&str, u32)] = &[
     ("Indie", 492),
 ];
 
-/// The games the user has, whatever store they are from.
+/// The games the user has, from any store.
 #[derive(Clone, Debug, Default)]
 pub struct Mine {
     ids: BTreeSet<u32>,
@@ -53,7 +52,7 @@ impl Mine {
 
     /// `games` are those installed and those only owned.
     pub fn games<'a>(games: impl IntoIterator<Item = &'a Game>) -> Self {
-        // An old console game is not the one sold for the PC.
+        // A console game is not the one sold for the PC.
         let games = games.into_iter().filter(|game| game.source != Source::Emulated);
         Self::of(games.map(|game| (game.original_title(), game.steam_appid)))
     }
@@ -69,7 +68,7 @@ impl Mine {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Order {
-    /// As the row has them.
+    /// In the order of the row.
     #[default]
     Best,
     Price,
@@ -79,15 +78,13 @@ pub enum Order {
     EndingSoon,
 }
 
-/// Nothing set lets everything through. A deal about which something is not known stays out while
-/// that is asked for.
+/// The default lets everything through. A deal without the needed facts does not pass a filter for them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Filter {
     /// Names of stores. Empty for all.
     pub stores: BTreeSet<String>,
     /// In hundredths of the user's own currency.
     pub most: Option<u64>,
-    /// Percent.
     pub least_saving: Option<u32>,
     pub least_rating: Option<u32>,
     pub hide_owned: bool,
@@ -95,7 +92,7 @@ pub struct Filter {
     pub controller: bool,
     /// Has a Linux version, or runs on the Steam Deck by Valve's own test.
     pub linux: bool,
-    /// Several people on one screen.
+    /// For several people on one screen.
     pub couch: bool,
     /// One of [`GENRES`].
     pub genre: Option<u32>,
@@ -103,7 +100,7 @@ pub struct Filter {
 }
 
 impl Filter {
-    /// How many filters are on. The order is not one.
+    /// Filters that are on. The order does not count.
     pub fn count(&self) -> usize {
         let switches = [self.hide_owned, self.hide_dlc, self.controller, self.linux, self.couch];
         let values = [!self.stores.is_empty(), self.most.is_some(), self.least_saving.is_some()];
@@ -136,7 +133,7 @@ fn runs_on_linux(facts: &StoreFacts) -> bool {
 pub fn arrange(deals: &[Deal], filter: &Filter, mine: &Mine) -> Vec<usize> {
     let mut places: Vec<usize> = (0..deals.len()).filter(|&at| filter.fits(&deals[at], mine)).collect();
     let released = |deal: &Deal| deal.facts.as_ref().and_then(|facts| facts.released).unwrap_or(0);
-    // Sorting keeps the order of equals, so the best stay in front.
+    // Sorting is stable, so the best stay in front.
     match filter.order {
         Order::Best => {}
         Order::Price => places.sort_by_key(|&at| match &deals[at] {
@@ -151,9 +148,7 @@ pub fn arrange(deals: &[Deal], filter: &Filter, mine: &Mine) -> Vec<usize> {
     places
 }
 
-// ---- What the user likes ----
-
-/// How much the user plays games with each of Steam's words, from 0 to 1.
+/// How much the user plays games with each of Steam's tags, from 0 to 1.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Taste(HashMap<u32, f32>);
 
@@ -174,7 +169,7 @@ impl Taste {
     fn of<'a>(played: impl Iterator<Item = (&'a StoreFacts, u32)>) -> Self {
         let mut weights: HashMap<u32, f32> = HashMap::new();
         for (facts, minutes) in played {
-            // A thousand hours in one game should not drown out all the others.
+            // A thousand hours in one game should not outweigh all the others.
             let weight = (minutes as f32).sqrt();
             for (place, tag) in facts.tags.iter().enumerate() {
                 *weights.entry(*tag).or_default() += weight / (1.0 + place as f32 * 0.2);
@@ -185,28 +180,33 @@ impl Taste {
         Self(weights)
     }
 
-    /// From 0 to 1.
     fn fit(&self, facts: &StoreFacts) -> f32 {
         let fits = facts.tags.iter().filter_map(|tag| self.0.get(tag)).sum::<f32>();
         fits / facts.tags.len().max(4) as f32
     }
 }
 
-// ---- Rows ----
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Topic {
+    /// Continues as this shelf of the store. The sale is sorted by the user's taste.
+    Store(Shelf),
+    /// Cheaper than onlauncher has ever seen them.
+    NewLow,
+    Friends,
+    /// Add-ons for the user's games.
+    Extras,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
+    pub topic: Topic,
     pub title: String,
-    /// Said near the row, when its title says more than onlauncher can know.
-    pub note: Option<&'static str>,
-    /// Places in the deals.
     pub deals: Vec<usize>,
 }
 
-/// What the rows are made with, besides the deals.
+/// Input for the rows, besides the deals.
 #[derive(Default)]
 pub struct Context {
-    /// Unix seconds.
     pub now: u64,
     pub mine: Mine,
     pub taste: Taste,
@@ -214,18 +214,18 @@ pub struct Context {
     pub friends: BTreeSet<u32>,
     /// See [`histories`].
     pub histories: HashMap<u32, History>,
-    /// [`more_for`] the games of the user, as places in the deals.
+    /// Places in the deals of what [`more_for`] found.
     pub extras: Vec<usize>,
 }
 
-/// Rows without at least a few games are left out.
+/// Leaves out rows with fewer than `FEWEST` games that can't continue in the store.
 pub fn rows(deals: &[Deal], with: &Context) -> Vec<Row> {
     let new = |deal: &&Deal| {
         let game = deal.facts.as_ref().is_none_or(|facts| facts.kind == Kind::Game);
         game && !with.mine.has(deal.steam_appid, &deal.title)
     };
-    // The best of those that `is` lets through: `points` decide.
-    let row = |title: &str, is: &dyn Fn(&Deal) -> bool, points: &dyn Fn(&Deal) -> f32| {
+    // The best games for which `is` holds, sorted by `points`.
+    let row = |topic: Topic, title: &str, is: &dyn Fn(&Deal) -> bool, points: &dyn Fn(&Deal) -> f32| {
         let mut found: Vec<(f32, usize)> = deals
             .iter()
             .enumerate()
@@ -233,53 +233,58 @@ pub fn rows(deals: &[Deal], with: &Context) -> Vec<Row> {
             .map(|(at, deal)| (points(deal), at))
             .collect();
         found.sort_by(|a, b| b.0.total_cmp(&a.0));
-        Row { title: title.into(), note: None, deals: found.into_iter().take(LONGEST).map(|(_, at)| at).collect() }
+        Row { topic, title: title.into(), deals: found.into_iter().map(|(_, at)| at).collect() }
     };
+    let store = |shelf: Shelf, title: &str| Row { topic: Topic::Store(shelf), title: title.into(), deals: Vec::new() };
     let rating = |deal: &Deal| deal.rating().unwrap_or(0) as f32;
     let reviews = |deal: &Deal| deal.facts.as_ref().map_or(0, |facts| facts.reviews);
     let good = |deal: &Deal| rating(deal) + deal.savings_percent as f32 * 0.5;
     let left = |deal: &Deal| deal.ends.and_then(|ends| ends.checked_sub(with.now)).filter(|left| *left > 0);
     let below = |units: u64| move |deal: &Deal| !deal.us_only && deal.now().cents < units * 100 && rating(deal) >= 75.0;
 
-    let mut rows = vec![row("For you", &|_| true, &|deal| {
+    let for_you = row(Topic::Store(Shelf::Sale), "For you", &|_| true, &|deal| {
         let fit = deal.facts.as_ref().map_or(0.0, |facts| with.taste.fit(facts));
         good(deal) * (0.4 + fit)
-    })];
-    let soon = |deal: &Deal| left(deal).is_some_and(|left| left < 2 * DAY);
-    rows.push(row("Ending soon", &soon, &|deal| -(left(deal).unwrap_or(0) as f32)));
-    rows.push(Row {
-        note: Some("Lowest since onlauncher first saw them"),
-        ..row("New lowest", &|deal| is_new_low(deal, with), &good)
     });
-    // Five of anything else can be next to nothing, or a lot.
+    let mut rows = vec![for_you, store(Shelf::All, "All games")];
+    let soon = |deal: &Deal| left(deal).is_some_and(|left| left < 2 * DAY);
+    rows.push(row(Topic::Store(Shelf::Ending), "Ending soon", &soon, &|deal| -(left(deal).unwrap_or(0) as f32)));
+    rows.push(row(Topic::NewLow, "New lowest", &|deal| is_new_low(deal, with), &good));
+    rows.push(store(Shelf::New, "New games"));
+    // Five units of another currency can be next to nothing, or a lot.
     if let Some(sign) = deals.iter().find(|deal| !deal.us_only).and_then(|deal| match deal.currency.as_str() {
         "EUR" => Some("€"),
         "USD" => Some("$"),
         "GBP" => Some("£"),
         _ => None,
     }) {
-        rows.push(row(&format!("Under {sign}5"), &below(5), &rating));
-        rows.push(row(&format!("Under {sign}10"), &below(10), &rating));
+        for units in [5, 10] {
+            let title = format!("Under {sign}{units}");
+            rows.push(row(Topic::Store(Shelf::Under(units)), &title, &below(units), &rating));
+        }
     }
     // A few reviews say little.
-    rows.push(row("Best rated", &|deal| reviews(deal) >= 500 && rating(deal) >= 90.0, &rating));
+    let best = |deal: &Deal| reviews(deal) >= 500 && rating(deal) >= 90.0;
+    rows.push(row(Topic::Store(Shelf::Rated), "Best rated", &best, &rating));
     let friends = |deal: &Deal| deal.steam_appid.is_some_and(|id| with.friends.contains(&id));
-    rows.push(row("Friends play these", &friends, &good));
+    rows.push(row(Topic::Friends, "Friends play these", &friends, &good));
     let couch = |deal: &Deal| deal.facts.as_ref().is_some_and(|facts| facts.couch) && rating(deal) >= 70.0;
-    rows.push(row("On one screen", &couch, &good));
+    rows.push(row(Topic::Store(Shelf::Couch), "On one screen", &couch, &good));
     let gem = |deal: &Deal| (50..3000).contains(&reviews(deal)) && rating(deal) >= 92.0;
-    rows.push(row("Hidden gems", &gem, &rating));
-    let extras = with.extras.iter().copied().filter(|&at| at < deals.len()).take(LONGEST).collect();
-    rows.push(Row { title: "More for your games".into(), note: None, deals: extras });
-    // One friend's game or one extra is still worth showing.
-    rows.retain(|row| {
-        let few = matches!(row.title.as_str(), "Friends play these" | "More for your games");
-        row.deals.len() >= if few { 1 } else { FEWEST }
+    rows.push(row(Topic::Store(Shelf::Gems), "Hidden gems", &gem, &rating));
+    let extras = with.extras.iter().copied().filter(|&at| at < deals.len()).collect();
+    rows.push(Row { topic: Topic::Extras, title: "More for your games".into(), deals: extras });
+    rows.push(store(Shelf::Coming, "Coming soon"));
+    // One game is enough for friends and extras.
+    rows.retain(|row| match row.topic {
+        Topic::Store(_) => true,
+        Topic::NewLow => row.deals.len() >= FEWEST,
+        Topic::Friends | Topic::Extras => !row.deals.is_empty(),
     });
     rows
 }
 
-/// Below everything seen in at least a month.
+/// Below every price seen in at least a month.
 fn is_new_low(deal: &Deal, with: &Context) -> bool {
     let known = deal.steam_appid.and_then(|id| with.histories.get(&id));
     known.is_some_and(|history| {
@@ -288,7 +293,7 @@ fn is_new_low(deal: &Deal, with: &Context) -> bool {
     })
 }
 
-/// A good game on a good sale that the user does not have, a different one for every `seed`.
+/// A good game on a good sale that the user does not have. Every `seed` gives another one.
 pub fn surprise(deals: &[Deal], mine: &Mine, seed: u64) -> Option<usize> {
     let filter = Filter {
         least_rating: Some(85),
@@ -302,7 +307,7 @@ pub fn surprise(deals: &[Deal], mine: &Mine, seed: u64) -> Option<usize> {
     places.get(at).copied()
 }
 
-/// Extras on sale for the games played most recently that the user does not have yet. Blocking.
+/// Add-ons on sale for the games played most recently that the user does not have yet. Blocking.
 pub fn more_for(games: &[Game], mine: &Mine, country: &str) -> Vec<Deal> {
     const GAMES: usize = 8;
     const EACH: usize = 12;
@@ -375,16 +380,19 @@ mod tests {
         deals[0].ends = Some(1_000 + DAY);
         let mut with =
             Context { now: 1_000, mine: Mine::of([("Game 6", None)]), friends: [4].into(), ..Context::default() };
-        let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
+        // Rows that continue in the store may have one game or none.
+        let ends = |rows: &[Row]| -> Vec<Topic> {
+            rows.iter().map(|row| row.topic).filter(|topic| !matches!(topic, Topic::Store(_))).collect()
+        };
         let found = rows(&deals, &with);
-        // One ending soon is no row, and only one costs less than five.
-        assert_eq!(titles(&found), ["For you", "Under €10", "Friends play these"]);
+        assert_eq!(ends(&found), [Topic::Friends]);
+        assert!(found.iter().any(|row| row.title == "Under €5" && row.deals.len() == 1));
         assert_eq!(found[0].deals, [4, 3, 2, 1, 0]);
 
         deals[1].facts = Some(StoreFacts { tags: vec![122], ..StoreFacts::default() });
         with.taste = Taste::of([(&StoreFacts { tags: vec![122], ..StoreFacts::default() }, 600)].into_iter());
         assert_eq!(rows(&deals, &with)[0].deals[0], 1);
-        assert!(rows(&[], &Context::default()).is_empty());
+        assert!(ends(&rows(&[], &Context::default())).is_empty());
     }
 
     #[test]
@@ -399,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_surprise_is_a_good_one() {
+    fn a_surprise_is_a_good_deal() {
         let deals = [deal(1, 100, 90, 60), deal(2, 100, 60, 90), deal(3, 100, 20, 95), deal(4, 100, 60, 95)];
         let found: BTreeSet<_> = (0..40).filter_map(|seed| surprise(&deals, &Mine::default(), seed)).collect();
         assert_eq!(found, [1, 3].into());

@@ -1,4 +1,3 @@
-//! Finds RetroArch's cores and its BIOS folder.
 use super::consoles::Console;
 use super::host::{Host, Os};
 use super::programs::Program;

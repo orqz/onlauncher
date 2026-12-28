@@ -1,4 +1,4 @@
-//! The year in review: a few pages with the games' own art, and a picture to keep. Drawn by `views::review`.
+//! The year in review: a few pages with art of the games, and a picture to save. Drawn by `views::review`.
 use crate::{
     sound::Cue,
     state::{Action, App},
@@ -17,7 +17,7 @@ pub enum Page {
     Picture,
 }
 
-/// Where the picture is on its way to a file.
+/// Progress of saving the picture.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Save {
     No,
@@ -27,14 +27,14 @@ pub enum Save {
 
 pub struct Review {
     pub year: Year,
-    /// Only those that have something to tell.
+    /// Only pages with content.
     pub pages: Vec<Page>,
     pub at: usize,
     /// The game behind each page, as an index into `App::games`. Empty when none of them is in the library.
     pub art: Vec<usize>,
-    /// The way the last page went, to the right or to the left.
+    /// The direction of the last page change.
     pub way: f32,
-    /// The button was pressed without a pointer.
+    /// Pressed without a pointer.
     pub tap: bool,
     pub save: Save,
     /// Goes up when the year or its art changed.
@@ -60,7 +60,7 @@ fn pages(year: &Year) -> Vec<Page> {
 }
 
 impl App {
-    /// The year that can be looked back on now, if there is enough to tell.
+    /// The latest year to review, if there is enough data.
     pub fn year_to_review(&self) -> Option<i32> {
         let today = Date::playing();
         let year = Year::due(today)?;
@@ -79,7 +79,7 @@ impl App {
         self.cue = Some(Cue::Open);
     }
 
-    /// Counts again, after the games or the hours changed.
+    /// Recounts after the games or the hours changed.
     pub fn refill_review(&mut self) {
         let Some(review) = &mut self.review else { return };
         let (page, now) = (review.page(), Year::new(&self.history, &self.config, review.year.year, Date::playing()));
@@ -106,7 +106,7 @@ impl App {
             };
             own.or(most)
         });
-        // Without the most played one, a page may have nothing behind it. Then none has.
+        // All pages have art, or none.
         let art = art.collect::<Option<Vec<_>>>().unwrap_or_default();
         if let Some(review) = self.review.as_mut().filter(|review| review.art != art) {
             review.art = art;
@@ -143,12 +143,12 @@ impl App {
             return;
         }
         review.way = if to > review.at { 1.0 } else { -1.0 };
-        // All of the art is loaded already, so it doesn't wait for a rest like that of a long list.
+        // All of the art is loaded already, so it does not have to wait for a rest.
         review.at = to;
         self.cue = Some(Cue::Move);
     }
 
-    pub fn hear_saved(&mut self, saved: Result<PathBuf, String>) {
+    pub fn receive_saved(&mut self, saved: Result<PathBuf, String>) {
         if let Some(review) = &mut self.review {
             review.save = Save::No;
         }
@@ -172,9 +172,9 @@ mod tests {
         history::{History, Part as Piece, PlaySession},
     };
 
-    /// Three evenings of this December, whatever day it is now.
+    /// Three evenings in December.
     pub fn played(app: &mut App) {
-        let now = crate::stock::now();
+        let now = onlauncher_core::history::now();
         let evening = |id: &str, ago: u64, hours: u64| PlaySession {
             id: id.into(),
             title: id.into(),
@@ -227,7 +227,7 @@ mod tests {
     fn it_survives_games_that_are_gone() {
         let mut app = app();
         played(&mut app);
-        app.config.put_on("d", Shelf::Finished, crate::stock::now());
+        app.config.put_on("d", Shelf::Finished, onlauncher_core::history::now());
         app.config.rate("d", Rating::from_halves(9));
         app.open_you();
         app.you.year = Some(Date::playing().year);

@@ -5,28 +5,27 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// A window as far as it matters here.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
     pub address: String,
     pub class: String,
     pub title: String,
     pub pid: u64,
-    /// Its name, as special ones have no number.
+    /// By name, as special ones have no number.
     pub workspace: String,
     /// 0 for not at all, 1 for a large window, 2 for the whole screen.
     pub fullscreen: u64,
-    /// How many windows had the focus since. 0 has it now.
+    pub floating: bool,
+    /// Its place in the order of the last focus. 0 has it now.
     pub rank: u64,
 }
 
-/// A monitor.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
     pub name: String,
-    /// The workspace that it shows.
+    /// The visible workspace.
     pub workspace: String,
-    /// The special one on top of that, without the word in front.
+    /// The visible special workspace, without its prefix.
     pub special: Option<String>,
 }
 
@@ -37,7 +36,7 @@ pub struct Hyprland {
 impl Hyprland {
     /// None on every other desktop.
     pub fn find() -> Option<Self> {
-        // A mistake in a test must not move the windows of whoever runs it.
+        // A mistake in a test must not move the windows of the user.
         if cfg!(any(test, feature = "throwaway-home")) {
             return None;
         }
@@ -46,7 +45,7 @@ impl Hyprland {
         folder.join(".socket2.sock").exists().then_some(Self { folder })
     }
 
-    /// Tells everything that happens, one line each.
+    /// Reports every event, one per line.
     pub fn listen(&self) -> Option<UnixStream> {
         UnixStream::connect(self.folder.join(".socket2.sock")).ok()
     }
@@ -62,7 +61,7 @@ impl Hyprland {
         String::from_utf8(answer).ok()
     }
 
-    /// Does the first of these that this version understands. The second is for one without Lua.
+    /// Runs the first command, or the second on a version without Lua.
     pub fn dispatch(&self, modern: &str, classic: &str) -> bool {
         [modern, classic].iter().any(|command| self.say(&format!("/dispatch {command}")).as_deref() == Some("ok"))
     }
@@ -82,10 +81,18 @@ impl Hyprland {
                 pid: window["pid"].as_u64()?,
                 workspace: window["workspace"]["name"].as_str()?.into(),
                 fullscreen: window["fullscreen"].as_u64().unwrap_or(0),
+                floating: window["floating"] == true,
                 rank: window["focusHistoryID"].as_u64()?,
             })
         };
         self.windows().into_iter().filter_map(known).collect()
+    }
+
+    /// The workspace on the screen with the focus.
+    pub fn active_workspace(&self) -> Option<String> {
+        let screens = self.monitors();
+        let screen = screens.iter().find(|screen| screen["focused"] == true)?;
+        screen["activeWorkspace"]["name"].as_str().filter(|name| is_plain(name)).map(str::to_owned)
     }
 
     pub fn focus(&self, address: &str) -> bool {
@@ -108,7 +115,7 @@ impl Hyprland {
             )
     }
 
-    /// Different every time the desktop starts, as addresses mean nothing after that.
+    /// Different for every session of the desktop, as addresses are only valid within one.
     pub fn session(&self) -> String {
         self.folder.file_name().unwrap_or_default().to_string_lossy().into_owned()
     }
@@ -128,7 +135,7 @@ impl Hyprland {
         self.monitors().into_iter().filter_map(known).collect()
     }
 
-    /// The name of the monitor that these programs have their window on.
+    /// The monitor with a window of these programs.
     pub fn screen_of(&self, programs: &[u32]) -> Option<String> {
         let windows = self.windows();
         let theirs = windows.iter().filter(|window| belongs(window, programs));
@@ -151,8 +158,8 @@ impl Hyprland {
         self.dispatch(&format!("hl.dsp.workspace.toggle_special('{name}')"), &format!("togglespecialworkspace {name}"))
     }
 
-    /// Closes the windows of these programs the way Alt+F4 does, so they can still ask or save something.
-    /// Returns how many there were.
+    /// Closes the windows of these programs like Alt+F4 does, so they can still ask or save something. Returns how many
+    /// there were.
     pub fn close_windows_of(&self, programs: &[u32]) -> usize {
         let windows = self.windows();
         let theirs = windows.iter().filter(|window| belongs(window, programs));
@@ -171,18 +178,18 @@ fn belongs(window: &Value, programs: &[u32]) -> bool {
     window["pid"].as_u64().is_some_and(|pid| programs.iter().any(|program| u64::from(*program) == pid))
 }
 
-/// How commands name a workspace: numbers as they are, others with a prefix.
+/// Commands name workspaces by number, or by name with a prefix.
 pub fn selector(name: &str) -> String {
     let known = name.starts_with("special") || name.parse::<i32>().is_ok();
     if known { name.to_owned() } else { format!("name:{name}") }
 }
 
-/// Names of workspaces go into commands, so nothing else may pass for one.
+/// Names of workspaces go into commands, so only plain ones are allowed.
 pub fn is_plain(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || " _-:.".contains(c))
 }
 
-/// The name after "special:". It goes into commands, so only plain ones count.
+/// The name after "special:". Only plain ones, as it goes into commands.
 fn special(workspace: &str) -> Option<String> {
     let name = workspace.strip_prefix("special:")?;
     let plain = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte));

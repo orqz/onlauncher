@@ -1,4 +1,4 @@
-//! The kid lock. It locks onlauncher and nothing else on the PC, and says so.
+//! The kid lock. It only locks onlauncher, not the rest of the PC, and tells the user so.
 use crate::{
     sheet::Page,
     sound::Cue,
@@ -6,10 +6,10 @@ use crate::{
 };
 use onlauncher_core::{Game, pad::Place};
 
-/// How many buttons open it.
+/// Buttons in a code.
 pub const CODE: usize = 4;
 
-/// Choosing and going back do their own job on that page, so a code has none of them.
+/// Accept and back keep their action on that page, so a code can't contain them.
 pub fn place(action: Action) -> Option<Place> {
     Some(match action {
         Action::Shelf => Place::Left,
@@ -28,13 +28,13 @@ impl App {
         comfort.locked && comfort.lock.len() == CODE
     }
 
-    /// Asks for the code when a screen is only for whoever knows it.
-    pub fn keeps_from(&mut self, tab: Tab) -> bool {
+    /// Asks for the code when a screen is locked. True if it is.
+    pub fn blocks_tab(&mut self, tab: Tab) -> bool {
         matches!(tab, Tab::Deals | Tab::Add | Tab::Settings) && self.asks_code()
     }
 
-    /// The same for starting or installing a game. Favourites are always fine.
-    pub fn keeps_from_playing(&mut self, game: &Game) -> bool {
+    /// The same for starting or installing a game. Favourites are always allowed.
+    pub fn blocks_game(&mut self, game: &Game) -> bool {
         !self.favourite(game) && self.asks_code()
     }
 
@@ -47,7 +47,7 @@ impl App {
         locked
     }
 
-    /// A whole code was pressed.
+    /// Called when a complete code was entered.
     pub fn take_code(&mut self, code: Vec<Place>) {
         let comfort = &mut self.config.comfort;
         if comfort.locked && comfort.lock != code {
@@ -60,7 +60,7 @@ impl App {
         self.save();
         self.close_sheet();
         if locked {
-            self.open_at_home();
+            self.open_unlocked();
         }
         self.cue = Some(Cue::Toggle);
         self.say(if locked { "Locked. Favourites can be played" } else { "Unlocked" });
@@ -94,7 +94,7 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_code_locks_nobody_out() {
+    fn a_broken_code_unlocks_everything() {
         let mut app = App { config: Default::default(), ..Default::default() };
         app.config.comfort.locked = true;
         assert!(!app.is_locked());

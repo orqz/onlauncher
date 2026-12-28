@@ -1,7 +1,7 @@
 //! What was played through onlauncher and when.
 //!
-//! `history.jsonl` in [`data_dir`] has one session per line and only ever grows, so nothing that is
-//! in it can get lost by writing to it. `playing.json` has the sessions that are still going on.
+//! `history.jsonl` in [`data_dir`] has one session per line and only grows, so writing to it can't lose anything.
+//! `playing.json` has the sessions that are still going on.
 use crate::model::saved;
 use crate::model::{Config, Game, Shelf, Source, data_dir};
 use serde::{Deserialize, Serialize};
@@ -20,18 +20,18 @@ mod year;
 pub use calendar::{Date, Period, time_of_day};
 pub use record::{Recorder, record};
 pub use summary::Summary;
-pub use year::{Sitting, Year, keep_picture};
+pub use year::{LongSession, Year, keep_picture};
 
 const HISTORY: &str = "history.jsonl";
 const PLAYING: &str = "playing.json";
 
-/// No computer runs one game for longer without a break, so anything above is damage.
+/// Longer sessions are taken for damage.
 const LONGEST: u64 = 31 * 24 * 60 * 60;
 /// The year 5138.
 const LATEST: u64 = 100_000_000_000;
 
 /// Unix seconds.
-pub(crate) fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
@@ -48,18 +48,15 @@ pub struct PlaySession {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Part {
-    /// Unix seconds.
     pub start: u64,
     pub seconds: u64,
 }
 
 impl PlaySession {
-    /// Unix seconds.
     pub fn start(&self) -> u64 {
         self.parts.first().map_or(0, |part| part.start)
     }
 
-    /// Unix seconds.
     pub fn end(&self) -> u64 {
         self.parts.last().map_or(0, |part| part.start + part.seconds)
     }
@@ -76,15 +73,12 @@ impl PlaySession {
     }
 }
 
-/// Time played in one day, week, month or year.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Played {
-    /// The first day of it.
     pub from: Date,
     pub seconds: u64,
 }
 
-/// Time spent with one game.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Total {
     pub id: String,
@@ -92,7 +86,7 @@ pub struct Total {
     pub seconds: u64,
 }
 
-/// Everything played through onlauncher. Holds nothing about time spent in games started elsewhere.
+/// Everything played through onlauncher. Time spent in games started elsewhere is not in it.
 #[derive(Clone, Debug, Default)]
 pub struct History {
     /// Oldest first.
@@ -115,7 +109,7 @@ impl History {
         Self::of(done.chain(playing))
     }
 
-    /// Made of these sessions, for tests and for showing examples.
+    /// For tests.
     pub fn of(sessions: impl IntoIterator<Item = PlaySession>) -> Self {
         Self::new(sessions, calendar::evening)
     }
@@ -162,8 +156,6 @@ impl History {
         self.days.first().map(|(day, ..)| Date::from_number(*day))
     }
 
-    // ---- One game ----
-
     /// Newest first.
     pub fn sessions(&self, id: &str) -> Vec<&PlaySession> {
         self.sessions.iter().rev().filter(|session| session.id == id).collect()
@@ -175,7 +167,6 @@ impl History {
         self.sessions(id).iter().map(|session| session.seconds()).sum()
     }
 
-    /// Unix seconds.
     pub fn last_played(&self, id: &str) -> Option<u64> {
         self.sessions(id).iter().map(|session| session.end()).max()
     }
@@ -202,8 +193,6 @@ impl History {
         }
     }
 
-    // ---- All games ----
-
     /// Time played in each of the last `count` periods, oldest first. The last one contains `today`.
     /// Periods without any play are there too.
     pub fn per(&self, period: Period, count: usize, today: Date) -> Vec<Played> {
@@ -227,7 +216,7 @@ impl History {
             let PlaySession { id, title, .. } = &self.sessions[at];
             let total = totals.entry(id).or_insert_with(|| Total { id: id.clone(), title: String::new(), seconds: 0 });
             total.seconds += seconds;
-            // The newest title, should it have changed.
+            // The newest title, if it changed.
             total.title.clone_from(title);
         }
         let mut totals: Vec<_> = totals.into_values().collect();
@@ -269,7 +258,7 @@ fn append(path: &Path, sessions: &[PlaySession]) -> std::io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(path)?;
     let mut lines = vec![];
-    // Half a line, left behind by a power cut, must not take the next one with it.
+    // Half a line, left by a power cut, must not damage the next one.
     if file.metadata()?.len() > 0 {
         let mut last = [0];
         file.seek(SeekFrom::End(-1))?;
@@ -295,7 +284,7 @@ mod tests {
     /// A Wednesday, 6 January 2027.
     const TODAY: Date = Date { year: 2027, month: 1, day: 6 };
 
-    /// Starts so many days before today, at this hour.
+    /// Starts so many days before `TODAY`, at this hour.
     fn session(id: &str, ago: u64, hour: u64, minutes: u64) -> PlaySession {
         let start = (TODAY.number() as u64 - ago) * DAY + hour * 3600;
         PlaySession { id: id.into(), title: id.to_uppercase(), parts: vec![Part { start, seconds: minutes * 60 }] }
@@ -306,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_line_costs_only_itself() {
+    fn a_damaged_line_does_not_affect_the_others() {
         let dir = TempDir::new("history-damaged");
         let path = dir.0.join(HISTORY);
         append(&path, &[session("a", 3, 1, 10)]).unwrap();

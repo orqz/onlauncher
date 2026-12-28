@@ -1,6 +1,6 @@
-//! The page with everything about the price of one game: every place that sells it, whether now is a good time, and
-//! a price to wait for. It opens on top of whatever screen it was asked for on, and goes back there.
-use super::{Action, App, Stage, Trailer};
+//! The page about the price of a game: every place that sells it, whether now is a good time to buy, and a price to
+//! wait for. It opens on top of the current screen, and goes back there.
+use super::{Action, App, Trailer};
 use crate::{
     aside::{Phase, Trip},
     friends::Friends,
@@ -10,13 +10,10 @@ use crate::{
 use bevy::prelude::*;
 use onlauncher_core::{
     Deal, Details, Game, LaunchTarget, Source,
-    history::Date,
+    history::now,
     meta::{
         self,
-        deals::{
-            self, KEY_SITES_NOTE, Mine, Money, Notice, Prices, Set, Shops, Wish, Wishes,
-            shops::{self, By, Works, same_shop},
-        },
+        deals::{self, Mine, Money, Notice, Prices, Set, Shops, Wish, Wishes},
         trailer::ffmpeg,
     },
 };
@@ -29,36 +26,39 @@ use std::{
     },
 };
 
+mod offers;
+
+pub use offers::{Entry, Offer};
+use offers::{entries, saving};
+
 pub enum News {
     Wishes(Wishes),
-    /// The number of the page that asked comes with every answer.
+    /// The first value of these answers is the number of the page that asked.
     Prices(u64, Result<Box<Prices>, String>),
-    /// What shops ask for a key. None if the source does not have the game.
+    /// Prices of keys. None if the source does not have the game.
     Shops(u64, Result<Option<Box<Shops>>, String>),
     Details(u64, Result<Box<Details>, String>),
-    /// The bundles of Steam it is in, weighed against buying apart.
+    /// The bundles on Steam with this game, compared to buying the games one by one.
     Sets(u64, Vec<Set>),
-    /// What a quiet look at the stores brought, and the wishes it left behind.
+    /// The results of a background check, and the updated wishes.
     Checked(Vec<Notice>, Wishes),
 }
 
 #[derive(Default)]
 pub struct Shop {
-    /// None until they are read.
+    /// None until they are loaded.
     pub wishes: Option<Wishes>,
     pub sheet: Option<Sheet>,
-    /// A script brings the prices, so nobody is asked.
-    pub made_up: bool,
     /// Counts the pages, so that late answers can be told apart.
     opened: u64,
-    /// The page that is open now, for those who are about to ask something for it.
+    /// The page that is open now, for threads that are about to send a request for it.
     open: Arc<AtomicU64>,
     notices: VecDeque<String>,
     /// The offer that was opened last, which may have been bought.
     visited: Option<Deal>,
     /// The game in the library that went under the wished price, and that price.
     tagged: Option<(String, Money)>,
-    /// Seconds since the last time it was asked whether a look is due.
+    /// Seconds since the last test whether a check is due.
     age: f32,
 }
 
@@ -71,82 +71,66 @@ pub enum Buy {
     Trailer,
     /// Only after the page of a store was opened.
     Bought,
-    /// Goes from the prices so far to what the game is about, and back.
+    /// Switches between the price history and the description of the game.
     More,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Part {
+    #[default]
     Buttons,
     Shops,
     Chart,
 }
 
-/// What stands on the right side.
-#[derive(Clone, PartialEq, Debug)]
-pub enum Entry {
-    Shop(Offer),
-    /// Starts a group, and says what to know about it.
-    Head(&'static str, &'static str),
-    Note(String),
-}
-
-#[derive(Clone, PartialEq, Debug)]
-pub struct Offer {
-    pub name: String,
-    pub note: String,
-    /// What people give the shop, such as "4.4" out of 5.
-    pub score: Option<String>,
-    /// A second line below the note.
-    pub hint: String,
-    /// "about" or "from" goes in front of it.
-    pub before: &'static str,
-    /// None where nobody gives the price, so there is only a page to open.
-    pub price: Option<String>,
-    pub saving: u32,
-    pub url: String,
-}
-
+#[derive(Default)]
 pub struct Sheet {
     pub number: u64,
     pub title: String,
     pub appid: Option<u32>,
-    /// What was known when it opened.
+    /// The deal that opened the page.
     pub deal: Deal,
-    /// Art of a game in the library, and the id it is known by to the backdrop.
+    /// Art of a game in the library, and its id for the backdrop.
     pub game: Option<(String, Option<PathBuf>)>,
     pub logo: Option<PathBuf>,
-    /// None until they are there.
+    /// None until they are loaded.
     pub prices: Option<Result<Box<Prices>, String>>,
-    /// Prices of keys. None until they are there.
+    /// Prices of keys. None until they are loaded.
     pub shops: Option<Result<Option<Box<Shops>>, String>>,
-    /// Somebody was asked for them.
+    /// The prices of keys were requested.
     asks_shops: bool,
-    /// The cheapest key, when it costs less than every official offer, and the code for it.
+    /// The cheapest key with its code, if it costs less than every official offer.
     pub key: Option<(Deal, Option<String>)>,
     pub details: Option<Box<Details>>,
     pub sets: Vec<Set>,
     pub list: Vec<Entry>,
-    /// The offer whose page was opened, when it saves something here.
+    /// The offer whose page was opened, if it saves something here.
     visited: Option<Deal>,
-    /// It was bought, and this was its place on the wishlist.
+    /// It was bought. Contains its former place on the wishlist.
     pub bought: Option<Option<(usize, Wish)>>,
     pub part: Part,
     pub button: usize,
-    /// Counts only what can be opened.
+    /// Counts only entries that can be opened.
     pub row: usize,
-    /// What is chosen on the chart.
+    /// The selected point on the chart.
     pub point: usize,
     /// The wished price while it is being changed.
     pub wished: Option<Money>,
-    /// It says what the game is about, not what it has cost.
+    /// Shows the description of the game, not its price history.
     pub about: bool,
-    /// Something was pressed without a pointer.
+    /// Pressed without a pointer.
     pub tap: bool,
     pub since: f32,
 }
 
-/// A line of prices says something after so many seconds.
+impl Shop {
+    /// The page with this number, if it is still open.
+    fn page(&mut self, number: u64) -> Option<&mut Sheet> {
+        self.sheet.as_mut().filter(|sheet| sheet.number == number)
+    }
+}
+
+/// A chart is useful once it covers this many seconds.
 const CHART: u64 = 7 * 24 * 60 * 60;
 
 impl Sheet {
@@ -159,7 +143,7 @@ impl Sheet {
         self.key.as_ref().map(|(deal, _)| deal).or(self.official())
     }
 
-    /// The best official offer: one that can be paid here, else the best from the United States.
+    /// The best official offer: one that can be paid here, or else the best from the United States.
     pub fn official(&self) -> Option<&Deal> {
         let known = self.known().and_then(|prices| prices.best().or(prices.offers.first()));
         let first = Some(&self.deal).filter(|deal| !deal.url.is_empty() && !deal.currency.is_empty());
@@ -170,12 +154,12 @@ impl Sheet {
         self.list.iter().filter_map(|entry| if let Entry::Shop(offer) = entry { Some(offer) } else { None })
     }
 
-    /// The keys that were found, if any.
+    /// The keys, if any were found.
     pub fn found(&self) -> Option<&Shops> {
         self.shops.as_ref()?.as_ref().ok()?.as_deref()
     }
 
-    /// Finds out whether a key is the cheapest way to have the game. Prices in another currency never are.
+    /// Finds out whether a key is the cheapest offer. Prices in another currency never are.
     fn weigh(&mut self) {
         let official = self.official().filter(|deal| !deal.us_only).cloned();
         let first = self.found().and_then(|shops| shops.keys.iter().find(|key| key.about.is_none())).cloned();
@@ -205,12 +189,12 @@ impl Sheet {
         points.first().zip(points.last()).is_some_and(|(first, last)| last.until.saturating_sub(first.from) >= CHART)
     }
 
-    /// The chart is what is shown at the bottom.
+    /// Whether the chart is visible at the bottom.
     pub fn charts(&self) -> bool {
         self.has_chart() && !self.about
     }
 
-    /// Prices are only watched on Steam, in the currency that is paid there.
+    /// Only prices on Steam are watched, in the user's currency.
     fn local(&self) -> Option<Money> {
         self.appid?;
         let best = self.official().filter(|deal| !deal.us_only && deal.price > 0.0)?;
@@ -245,233 +229,7 @@ impl Sheet {
     }
 }
 
-fn saving(price: f32, normal: f32) -> u32 {
-    if normal > price { ((1.0 - price / normal) * 100.0).floor() as u32 } else { 0 }
-}
-
-/// A key or a gift. `normal` is the full price in the same currency.
-fn key_offer(offer: &shops::Offer, gift: bool, normal: f32) -> Offer {
-    let platform = crate::words::name(&offer.platform);
-    let note = match (&offer.works, gift) {
-        (Works::Everywhere, false) => format!("{platform} key, worldwide"),
-        (Works::Europe, false) => format!("{platform} key for Europe"),
-        (Works::In(place), false) => format!("{platform} key: {place}"),
-        (Works::Everywhere, true) => "Gift, worldwide".into(),
-        (Works::Europe, true) => "Gift for Europe".into(),
-        (Works::In(place), true) => format!("Gift: {place}"),
-    };
-    let code = offer.code.as_ref().map(|code| crate::words::name(code));
-    let hint = match (code, offer.by) {
-        (Some(code), None) => format!("Code {code}"),
-        (Some(code), Some(By::Card)) => format!("Code {code}, by card"),
-        (Some(code), Some(By::PayPal)) => format!("Code {code}, with PayPal"),
-        (None, _) if offer.official => "Official shop".into(),
-        (None, Some(By::Card)) => "Pay by card".into(),
-        (None, Some(By::PayPal)) => "Pay with PayPal".into(),
-        (None, None) => String::new(),
-    };
-    let price = offer.about.as_ref().unwrap_or(&offer.price);
-    Offer {
-        name: offer.shop.clone(),
-        // The real price goes first where the big one is only about right.
-        note: if offer.about.is_some() { format!("{} there", offer.price) } else { note },
-        score: offer.score.map(|score| format!("{score:.1}")),
-        hint,
-        before: if offer.about.is_some() { "about" } else { "" },
-        price: Some(price.to_string()),
-        saving: if offer.about.is_some() { 0 } else { saving(offer.price.units(), normal) },
-        url: offer.url.clone(),
-    }
-}
-
-/// Official offers and keys in one list, cheapest first. What is only about right comes last.
-fn priced(prices: &Prices, shops: Option<&Shops>) -> Vec<Entry> {
-    let keys = || shops.into_iter().flat_map(|shops| &shops.keys);
-    let normal = prices.best().map_or(0.0, |deal| deal.normal_price);
-    let (mut real, mut rough) = (vec![], vec![]);
-    for deal in &prices.offers {
-        let until = deal.ends.map(|ends| format!("until {}", deals::day(ends)));
-        let (note, before, price) = match &deal.about {
-            Some(about) if deal.us_only => (format!("{} in the US", deal.now()), "about", about.to_string()),
-            _ if deal.us_only => ("US price".into(), "", deal.now().to_string()),
-            _ => (until.unwrap_or_default(), "", deal.now().to_string()),
-        };
-        let offer = Offer {
-            name: deal.store.clone(),
-            note,
-            score: None,
-            hint: String::new(),
-            before,
-            price: Some(price),
-            saving: deal.savings_percent,
-            url: deal.url.clone(),
-        };
-        // What a shop asks here is better than what it asks in the United States.
-        let better = keys().any(|key| key.about.is_none() && same_shop(&key.shop, &deal.store));
-        match deal.us_only {
-            true if !better => rough.push((deal.about.as_ref().map_or(u64::MAX, |about| about.cents), offer)),
-            true => {}
-            false => real.push((deal.now().cents, offer)),
-        }
-    }
-    for key in keys() {
-        if prices.offers.iter().any(|deal| !deal.us_only && same_shop(&key.shop, &deal.store)) {
-            continue;
-        }
-        let list = if key.about.is_some() { &mut rough } else { &mut real };
-        list.push((key.about.as_ref().unwrap_or(&key.price).cents, key_offer(key, false, normal)));
-    }
-    real.sort_by_key(|(cents, _)| *cents);
-    rough.sort_by_key(|(cents, _)| *cents);
-    real.into_iter().chain(rough).map(|(_, offer)| Entry::Shop(offer)).collect()
-}
-
-/// Gifts and larger editions, each in a group of their own.
-fn more_keys(shops: &Shops, normal: f32) -> Vec<Entry> {
-    /// More than these are never the better choice.
-    const MOST: usize = 4;
-    let mut list = vec![];
-    if !shops.gifts.is_empty() {
-        list.push(Entry::Head("Gifts", "Not a key: a seller adds you on Steam and sends you the game there."));
-        list.extend(shops.gifts.iter().take(MOST).map(|gift| Entry::Shop(key_offer(gift, true, normal))));
-    }
-    if !shops.editions.is_empty() {
-        list.push(Entry::Head("Keys for other editions", "The cheapest shop for each."));
-        list.extend(shops.editions.iter().take(MOST).map(|key| {
-            let offer = key_offer(key, false, 0.0);
-            let name = key.edition.clone().unwrap_or_default();
-            Entry::Shop(Offer {
-                name,
-                note: format!("{} key from {}", crate::words::name(&key.platform), crate::words::name(&key.shop)),
-                ..offer
-            })
-        }));
-    }
-    list
-}
-
-/// What to say about the prices of keys.
-fn about_keys(shops: &Result<Option<Box<Shops>>, String>) -> String {
-    match shops {
-        Err(problem) => problem.clone(),
-        Ok(None) => "No key prices found for this game on AllKeyShop.".into(),
-        Ok(Some(shops)) if shops.keys.is_empty() => "No shop on AllKeyShop has a key that works here right now.".into(),
-        Ok(Some(shops)) => {
-            let from =
-                format!("Prices of keys come from AllKeyShop, {}, with all fees.", deals::age(shops.seen, now()));
-            format!("{from} They change often. Most key shops are resellers and decide about refunds themselves.")
-        }
-    }
-}
-
-/// Everything there is to open, best first, and what has to be said about it.
-fn entries(prices: &Prices, sheet: &Sheet, mine: &Mine) -> Vec<Entry> {
-    let (title, appid) = (sheet.title.as_str(), sheet.appid);
-    let shop = |name: &str, note: String, before, price: Option<String>, url: &str| {
-        Entry::Shop(Offer {
-            name: name.into(),
-            note,
-            score: None,
-            hint: String::new(),
-            before,
-            price,
-            saving: 0,
-            url: url.into(),
-        })
-    };
-    let found = sheet.found();
-    let mut list = priced(prices, found);
-    match &sheet.shops {
-        Some(shops) => list.push(Entry::Note(about_keys(shops))),
-        None if sheet.asks_shops => list.push(Entry::Note("Asking key shops…".into())),
-        None => {}
-    }
-    list.extend(
-        found.into_iter().flat_map(|shops| more_keys(shops, prices.best().map_or(0.0, |deal| deal.normal_price))),
-    );
-    for bundle in &prices.bundles {
-        let price = bundle.tiers.first().map(|tier| tier.price.to_string());
-        let until = bundle.ends.map(|ends| format!(", until {}", deals::day(ends))).unwrap_or_default();
-        let new = match bundle.new_games(mine).first() {
-            Some((new, _)) if bundle.tiers[0].games.len() > *new => format!(", {new} new to you"),
-            _ => String::new(),
-        };
-        list.push(shop(&bundle.shop, format!("In a bundle{new}{until}"), "from", price, &bundle.url));
-    }
-    let links = prices
-        .links
-        .iter()
-        .filter(|link| !found.is_some_and(|shops| shops.keys.iter().any(|key| same_shop(&key.shop, link.name))));
-    list.extend(links.map(|link| shop(link.name, "Look for the price there".into(), "", None, &link.url)));
-    for page in deals::bundle_pages() {
-        list.push(shop(page.name, "Bundles of today".into(), "", None, &page.url));
-    }
-    list.extend(choices(prices, title, appid, &sheet.sets));
-    if let Some(sites) = &prices.key_sites {
-        if let Some((price, page)) = sites.best.as_ref().zip(sites.page.as_ref()) {
-            list.push(Entry::Head("Key sites", KEY_SITES_NOTE));
-            list.push(shop("GG.deals", "Lowest on key sites".into(), "from", Some(price.to_string()), page));
-        }
-        list.extend(sites.problem.clone().map(Entry::Note));
-    }
-    let seen = prices
-        .offers
-        .iter()
-        .filter_map(|deal| deal.seen)
-        .min()
-        .map(|seen| format!("Prices are from {}.", deals::age(seen, now())));
-    let abroad = prices.offers.iter().any(|deal| deal.us_only).then(|| "US prices come from CheapShark.".to_owned());
-    // The advice may have said it already.
-    let sale = deals::running(Date::today()).or_else(|| deals::next_sale(Date::today())).filter(|_| appid.is_some());
-    let sale = sale.filter(|sale| prices.advice.as_ref().is_none_or(|advice| !advice.reason.contains(sale.name)));
-    let sale = sale.map(|sale| format!("The {}.", sale.words()));
-    let words: Vec<String> =
-        [sale, seen, abroad, prices.rates_note.clone(), prices.problem.clone()].into_iter().flatten().collect();
-    list.extend((!words.is_empty()).then(|| Entry::Note(words.join(" "))));
-    list
-}
-
-/// Larger editions and bundles of the same store.
-fn choices(prices: &Prices, title: &str, appid: Option<u32>, sets: &[Set]) -> Vec<Entry> {
-    /// More than these is a wall of names.
-    const MOST: usize = 5;
-    let Some(appid) = appid else { return vec![] };
-    let plain = |name: &str| name.trim().eq_ignore_ascii_case(title.trim());
-    let more = prices
-        .choices
-        .iter()
-        .filter(|choice| !choice.title.is_empty() && (choice.bundle.is_some() || !plain(&choice.title)));
-    let mut offers: Vec<Entry> = more
-        .take(MOST)
-        .map(|choice| {
-            let page = choice.bundle.map(|id| format!("https://store.steampowered.com/bundle/{id}/"));
-            let url = page.unwrap_or_else(|| format!("https://store.steampowered.com/app/{appid}/"));
-            let note = match sets.iter().find(|set| set.url == url) {
-                Some(set) => set.note(),
-                None if choice.bundle.is_some() && choice.games > 1 => format!("Bundle of {} on Steam", choice.games),
-                None if choice.bundle.is_some() => "Bundle on Steam".into(),
-                None => "On Steam".into(),
-            };
-            let (price, saving) = (Some(choice.price.now.to_string()), choice.price.percent);
-            Entry::Shop(Offer {
-                name: choice.title.clone(),
-                note,
-                score: None,
-                hint: String::new(),
-                before: "",
-                price,
-                saving,
-                url,
-            })
-        })
-        .collect();
-    if !offers.is_empty() {
-        offers.insert(0, Entry::Head("Editions and bundles", "More than the plain game, on Steam."));
-    }
-    offers
-}
-
-/// How far one press takes the wished price, in hundredths. Some currencies have far larger numbers.
+/// The step for changing the wished price, in hundredths. Some currencies have far larger numbers.
 fn step(normal: u64) -> u64 {
     match normal {
         ..15_000 => 100,
@@ -481,7 +239,7 @@ fn step(normal: u64) -> u64 {
 }
 
 impl App {
-    /// Reads the wishes, once.
+    /// Loads the wishes, once.
     pub fn read_wishes(&mut self, worker: &Worker) {
         if self.shop.wishes.is_none() && !cfg!(test) {
             worker.run(|| Msg::Shop(News::Wishes(Wishes::load())));
@@ -493,36 +251,9 @@ impl App {
         self.shop.opened += 1;
         let (number, title, appid) = (self.shop.opened, deal.title.clone(), deal.steam_appid);
         self.saw_news(&title, appid);
-        self.shop.sheet = Some(Sheet {
-            number,
-            title: title.clone(),
-            appid,
-            deal,
-            game: None,
-            logo: None,
-            prices: None,
-            shops: None,
-            asks_shops: false,
-            key: None,
-            details: None,
-            sets: vec![],
-            list: vec![],
-            visited: None,
-            bought: None,
-            part: Part::Buttons,
-            button: 0,
-            row: 0,
-            point: 0,
-            wished: None,
-            about: false,
-            tap: false,
-            since: 0.0,
-        });
-        if let Some(sheet) = &mut self.shop.sheet {
-            sheet.visited =
-                self.shop.visited.clone().filter(|deal| deal.title == sheet.title && deal.steam_appid == appid);
-        }
-        // Tests ask nobody.
+        let visited = self.shop.visited.clone().filter(|deal| deal.title == title && deal.steam_appid == appid);
+        self.shop.sheet = Some(Sheet { number, title: title.clone(), appid, deal, visited, ..default() });
+        // Tests send no requests.
         if cfg!(test) {
             return;
         }
@@ -530,26 +261,21 @@ impl App {
         let name = title.clone();
         self.shop.open.store(number, Ordering::Relaxed);
         self.ask_shops(number, title.clone(), appid, worker);
-        if !self.shop.made_up {
-            worker.run(move || Msg::Shop(News::Prices(number, deals::prices_of(&name, appid, &config).map(Box::new))));
-        }
+        worker.run(move || Msg::Shop(News::Prices(number, deals::prices_of(&name, appid, &config).map(Box::new))));
         if let Some(appid) = appid {
-            worker.run(move || Msg::Shop(News::Details(number, meta::details(&stranger(title, appid)).map(Box::new))));
+            worker.run(move || {
+                Msg::Shop(News::Details(number, meta::details(&unowned_game(title, appid)).map(Box::new)))
+            });
             let (config, owned) = (self.config.clone(), Mine::games(&self.games));
-            if !self.shop.made_up {
-                worker.run(move || {
-                    Msg::Shop(News::Sets(
-                        number,
-                        deals::sets_with(appid, owned.steam_ids(), &config).unwrap_or_default(),
-                    ))
-                });
-            }
+            worker.run(move || {
+                Msg::Shop(News::Sets(number, deals::sets_with(appid, owned.steam_ids(), &config).unwrap_or_default()))
+            });
         }
     }
 
-    /// Asks what a key costs, for the page that is open and for no other game.
+    /// Requests prices of keys, only for the page that is open.
     fn ask_shops(&mut self, number: u64, title: String, appid: Option<u32>, worker: &Worker) {
-        let Some(sheet) = self.shop.sheet.as_mut().filter(|_| !self.config.hide_key_sites && !self.shop.made_up) else {
+        let Some(sheet) = self.shop.sheet.as_mut().filter(|_| !self.config.hide_key_sites) else {
             return;
         };
         sheet.asks_shops = true;
@@ -560,7 +286,7 @@ impl App {
         });
     }
 
-    /// The prices of the selected game.
+    /// Opens the prices of the selected game.
     pub(super) fn open_own_prices(&mut self, worker: &Worker) {
         let Some(game) = self.game().cloned() else { return };
         let known = self.offers(&game).first().cloned().unwrap_or_default();
@@ -577,6 +303,11 @@ impl App {
         }
     }
 
+    /// Shows a message once no other one is visible and the user is back from a game.
+    pub fn say_later(&mut self, words: String) {
+        self.shop.notices.push_back(words);
+    }
+
     pub fn close_prices(&mut self) {
         if self.shop.sheet.take().is_some() {
             self.shop.open.store(0, Ordering::Relaxed);
@@ -585,7 +316,7 @@ impl App {
         }
     }
 
-    pub fn hear_shop(&mut self, news: News) {
+    pub fn receive_shop(&mut self, news: News) {
         let shop = &mut self.shop;
         match news {
             News::Wishes(wishes) => {
@@ -593,9 +324,9 @@ impl App {
                 self.sort_market(false);
             }
             News::Prices(number, prices) => {
-                let Some(sheet) = shop.sheet.as_mut().filter(|sheet| sheet.number == number) else { return };
+                let Some(sheet) = shop.page(number) else { return };
                 let focus = sheet.focused();
-                // Without prices there are still places to look.
+                // Without prices there are still links to shops.
                 sheet.point = prices.as_ref().map_or(0, |prices| prices.history.points.len().saturating_sub(1));
                 sheet.prices = Some(prices);
                 sheet.weigh();
@@ -603,7 +334,7 @@ impl App {
                 self.list_shops();
             }
             News::Shops(number, shops) => {
-                let Some(sheet) = shop.sheet.as_mut().filter(|sheet| sheet.number == number) else { return };
+                let Some(sheet) = shop.page(number) else { return };
                 let focus = sheet.focused();
                 sheet.shops = Some(shops);
                 sheet.weigh();
@@ -612,12 +343,12 @@ impl App {
                 self.tell_wished_key();
             }
             News::Sets(number, sets) => {
-                let Some(sheet) = shop.sheet.as_mut().filter(|sheet| sheet.number == number) else { return };
+                let Some(sheet) = shop.page(number) else { return };
                 sheet.sets = sets;
                 self.list_shops();
             }
             News::Details(number, details) => {
-                let Some(sheet) = shop.sheet.as_mut().filter(|sheet| sheet.number == number) else { return };
+                let Some(sheet) = shop.page(number) else { return };
                 sheet.details = details.ok();
             }
             News::Checked(notices, checked) => {
@@ -633,7 +364,7 @@ impl App {
                         wish.news = Some((price.clone(), now()));
                     }
                 }
-                // Only this is changed by a look. The user may have changed the rest in the meantime.
+                // A check changes only this. The user may have changed the rest in the meantime.
                 for wish in shop.wishes.iter_mut().flat_map(|wishes| &mut wishes.list) {
                     if let Some(now) = checked.find(&wish.title, wish.steam_appid) {
                         wish.waiting = now.waiting;
@@ -646,7 +377,7 @@ impl App {
         }
     }
 
-    /// Works out what stands on the right side.
+    /// Builds the list on the right side.
     fn list_shops(&mut self) {
         let mine = Mine::games(&self.games);
         let Some(sheet) = &mut self.shop.sheet else { return };
@@ -655,13 +386,13 @@ impl App {
             Some(Ok(prices)) => entries(prices, sheet, &mine),
             Some(Err(_)) => entries(&deals::places(&sheet.title), sheet, &mine),
         };
-        // Whoever looks at a shop still does when others come in above it.
+        // The selected shop stays selected when others are added above it.
         let url = sheet.offers().nth(sheet.row).filter(|_| sheet.part == Part::Shops).map(|offer| offer.url.clone());
         sheet.list = list;
         sheet.row = url.and_then(|url| sheet.offers().position(|offer| offer.url == url)).unwrap_or(sheet.row);
     }
 
-    /// The look in the background asks Steam alone, so this is said when the page is opened.
+    /// The background check only asks Steam, so a key under the wished price is reported when the page opens.
     fn tell_wished_key(&mut self) {
         let Some(sheet) = &self.shop.sheet else { return };
         let target = self.wish(&sheet.title, sheet.appid).and_then(|wish| wish.target.as_ref());
@@ -674,7 +405,7 @@ impl App {
         }
     }
 
-    /// Whoever looks at a game knows its price.
+    /// Clears the news about a price once the user has seen the game.
     pub(super) fn saw_news(&mut self, title: &str, appid: Option<u32>) {
         let mut list = self.shop.wishes.iter_mut().flat_map(|wishes| &mut wishes.list);
         if list.find(|wish| wish.is(title, appid)).is_some_and(|wish| wish.news.take().is_some()) {
@@ -682,7 +413,7 @@ impl App {
         }
     }
 
-    /// "€6.24 now", for one game at a time. A price from yesterday may be gone.
+    /// Such as "€6.24 now", for one game at a time. Prices from yesterday may be out of date.
     fn tag_news(&mut self) {
         const FRESH: u64 = 24 * 60 * 60;
         let time = now();
@@ -700,12 +431,12 @@ impl App {
         }
     }
 
-    /// What is new about the price of this game.
+    /// News about the price of this game.
     pub(super) fn price_news(&self, game: &Game) -> Option<String> {
         self.shop.tagged.as_ref().filter(|(id, _)| *id == game.id).map(|(_, price)| format!("{price} now"))
     }
 
-    /// What the user has saved so far, by their own word.
+    /// The total saved on games that the user marked as bought.
     pub fn saved(&self) -> Option<String> {
         let sums = self.shop.wishes.as_ref()?.saved();
         // Amounts in several currencies are never added up.
@@ -738,9 +469,6 @@ impl App {
     }
 
     pub(super) fn act_prices(&mut self, action: Action) {
-        if self.trailer.is_some() {
-            return self.act_film(action);
-        }
         let Some(sheet) = &mut self.shop.sheet else { return };
         if sheet.wished.is_some() {
             return self.act_target(action);
@@ -807,7 +535,8 @@ impl App {
         self.open_url(&url);
     }
 
-    /// Remembers what may be bought now. An American price is not what is paid here.
+    /// Remembers the opened offer as a possible purchase. Prices from the United States don't count, as they are not
+    /// paid here.
     fn visit_store(&mut self, deal: Option<Deal>) {
         let Some(sheet) = &mut self.shop.sheet else { return };
         if let Some(deal) =
@@ -819,14 +548,14 @@ impl App {
         }
     }
 
-    /// Says that the game was bought at the price that was opened, or takes that back.
+    /// Marks the game as bought at the opened price, or undoes that.
     fn press_bought(&mut self) {
         let shop = &mut self.shop;
         let (Some(sheet), Some(wishes)) = (&mut shop.sheet, &mut shop.wishes) else { return };
         let Some(deal) = sheet.visited.clone() else { return };
         let words = match sheet.bought.take() {
             Some(wish) => {
-                wishes.unbuy(&deal);
+                wishes.undo_buy(&deal);
                 wish.into_iter().for_each(|wish| wishes.put_back(wish));
                 shop.visited = Some(deal);
                 "Taken back".to_owned()
@@ -864,7 +593,7 @@ impl App {
                 let wish = self.shop.wishes.as_ref().and_then(|wishes| wishes.find(&sheet.title, sheet.appid));
                 let before =
                     wish.and_then(|wish| wish.target.clone()).filter(|target| target.currency == price.currency);
-                // A quarter less than now, in round numbers.
+                // A quarter less than now, rounded.
                 let step = step(price.cents);
                 let usual = Money { cents: (price.cents * 3 / 4 / step).max(1) * step, ..price };
                 sheet.wished = Some(before.unwrap_or(usual));
@@ -879,7 +608,7 @@ impl App {
         }
     }
 
-    /// While the wished price is being changed.
+    /// Controls while the wished price is being changed.
     fn act_target(&mut self, action: Action) {
         let Some(sheet) = &mut self.shop.sheet else { return };
         let Some(wished) = &mut sheet.wished else { return };
@@ -901,7 +630,7 @@ impl App {
                 let (title, appid) = (sheet.title.clone(), sheet.appid);
                 if let Some(wishes) = &mut self.shop.wishes {
                     if target.is_some() || wishes.find(&title, appid).is_some() {
-                        wishes.wait_for(&title, appid, target.clone());
+                        wishes.set_target(&title, appid, target.clone());
                     }
                     self.cue = Some(Cue::Shelf);
                     self.say(match target {
@@ -919,7 +648,7 @@ impl App {
         }
     }
 
-    fn show_film(&mut self, plays_here: bool) {
+    pub(super) fn show_film(&mut self, plays_here: bool) {
         let Some((number, details)) = self.shop.sheet.as_ref().and_then(|s| Some((s.number, s.details.as_ref()?)))
         else {
             return;
@@ -931,21 +660,7 @@ impl App {
         }
     }
 
-    fn act_film(&mut self, action: Action) {
-        let Some(trailer) = &mut self.trailer else { return };
-        trailer.presses += 1;
-        match action {
-            Action::Back => self.trailer = None,
-            Action::Accept | Action::Trailer if trailer.stage == Stage::Failed => {
-                self.trailer = None;
-                self.show_film(false);
-            }
-            Action::Accept | Action::Trailer => trailer.paused = !trailer.paused,
-            _ => {}
-        }
-    }
-
-    /// The trailer that plays belongs to this page.
+    /// Whether the trailer that plays belongs to this page.
     pub(super) fn is_film(&self, game: &str) -> bool {
         self.shop.sheet.as_ref().is_some_and(|sheet| film(sheet.number) == game)
     }
@@ -955,35 +670,14 @@ fn film(number: u64) -> String {
     format!("prices:{number}")
 }
 
-/// A game that is not in the library, to ask about.
-fn stranger(title: String, appid: u32) -> Game {
-    Game {
-        id: format!("deal:{appid}"),
-        title,
-        source: Source::Steam,
-        platform: "PC".into(),
-        launch: LaunchTarget::Uri(String::new()),
-        install_dir: None,
-        steam_appid: Some(appid),
-        cover: None,
-        hero: None,
-        logo: None,
-        playtime: None,
-        last_played: None,
-        original: None,
-    }
+/// A game that is not in the library, for lookups.
+fn unowned_game(title: String, appid: u32) -> Game {
+    let nowhere = LaunchTarget::Uri(String::new());
+    Game { steam_appid: Some(appid), ..Game::new(format!("deal:{appid}"), title, Source::Steam, nowhere) }
 }
 
-impl App {
-    /// Says something once nothing else is said, and the user is back from a game.
-    pub fn say_later(&mut self, words: String) {
-        self.shop.notices.push_back(words);
-    }
-}
-
-/// Looks at the wishlist now and then, and says what is new, one thing at a time. Never while a game runs or
-/// onlauncher has stepped aside.
-pub fn tend(
+/// Checks the wishlist regularly and shows the news, one at a time. Never while a game runs or onlauncher is hidden.
+pub fn update(
     time: Res<Time>,
     trip: Res<Trip>,
     window: Option<Single<&Window>>,
@@ -992,7 +686,7 @@ pub fn tend(
     mut app: ResMut<App>,
     mut asked: Local<bool>,
 ) {
-    /// Seconds from the start to the first look, and between two questions whether one is due.
+    /// Seconds from the start to the first check, and between two tests whether one is due.
     const FIRST: f32 = 60.0;
     const PAUSE: f32 = 300.0;
     let here = trip.phase == Phase::Home && app.playing.is_none() && window.is_some_and(|window| window.focused);
@@ -1009,8 +703,8 @@ pub fn tend(
     }
     state.tag_news();
     state.friends_play(friends.list.iter().filter_map(|friend| friend.playing.as_ref()?.steam_appid));
-    state.tend_market(time.delta_secs(), &worker);
-    if state.shop.age > FIRST && !scripted() {
+    state.update_market(time.delta_secs(), &worker);
+    if state.shop.age > FIRST {
         state.shop.age = FIRST - PAUSE;
         let config = state.config.clone();
         worker.run(move || {
@@ -1027,20 +721,11 @@ pub fn tend(
     }
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
-}
-
-/// A script takes pictures, and should not wait for the net.
-fn scripted() -> bool {
-    std::env::var_os("ONLAUNCHER_SHOTS").is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::Tab;
-    use deals::{Advice, KeySites, Verdict};
+    use crate::{state::Tab, testing::go};
+    use deals::{Advice, KeySites, Verdict, shops};
 
     pub fn deal(store: &str, price: f32, us_only: bool) -> Deal {
         Deal {
@@ -1066,7 +751,7 @@ mod tests {
         };
         app.shop.wishes = Some(Wishes::default());
         app.act(Action::Accept, &Worker::default());
-        app.hear_shop(News::Prices(1, Ok(Box::new(prices))));
+        app.receive_shop(News::Prices(1, Ok(Box::new(prices))));
         app
     }
 
@@ -1083,19 +768,15 @@ mod tests {
         }
     }
 
-    fn act(app: &mut App, actions: &[Action]) {
-        actions.iter().for_each(|action| app.act(*action, &Worker::default()));
-    }
-
     #[test]
     fn a_deal_opens_its_prices_and_back_returns_to_it() {
         let mut app = open(some());
         assert!(app.shop.sheet.is_some() && app.shop.sheet.as_ref().unwrap().focused() == Some(Buy::Open));
         assert_eq!(app.cue.take(), Some(Cue::Open));
-        act(&mut app, &[Action::Back]);
-        assert!(!app.shop.sheet.is_some() && app.tab == Tab::Deals && app.cue == Some(Cue::Back));
-        act(&mut app, &[Action::Trailer, Action::TabStep(1)]);
-        assert!(!app.shop.sheet.is_some() && app.tab == Tab::Add);
+        go(&mut app, &[Action::Back]);
+        assert!(app.shop.sheet.is_none() && app.tab == Tab::Deals && app.cue == Some(Cue::Back));
+        go(&mut app, &[Action::Trailer, Action::TabStep(1)]);
+        assert!(app.shop.sheet.is_none() && app.tab == Tab::Add);
     }
 
     #[test]
@@ -1127,20 +808,20 @@ mod tests {
     #[test]
     fn a_cheaper_key_is_the_best_price() {
         let mut app = open(Prices { offers: vec![deal("Steam", 10.0, false), deal("Fanatical", 6.0, true)], ..some() });
-        app.shop.wishes.as_mut().unwrap().wait_for("Cake", Some(7), Some(Money::new(500, "EUR")));
-        act(&mut app, &[Action::Right, Action::Right, Action::Right]);
+        app.shop.wishes.as_mut().unwrap().set_target("Cake", Some(7), Some(Money::new(500, "EUR")));
+        go(&mut app, &[Action::Right, Action::Right, Action::Right]);
         let keys = vec![
             shops::Offer { code: Some("CAKE".into()), ..key("K4G", 450) },
             key("Fanatical", 900),
             key("Gog", 1200),
         ];
         let gifts = vec![key("G2A", 100)];
-        app.hear_shop(News::Shops(1, Ok(Some(Box::new(Shops { keys, gifts, ..Shops::default() })))));
-        // The price that is paid here takes the place of the one from the United States, and a gift is no key.
+        app.receive_shop(News::Shops(1, Ok(Some(Box::new(Shops { keys, gifts, ..Shops::default() })))));
+        // The local price replaces the one from the United States, and a gift is not a key.
         assert_eq!(names(&app)[..5], ["K4G", "Fanatical", "Steam", "Gog", "G2A"]);
         let sheet = app.shop.sheet.as_ref().unwrap();
         assert_eq!((sheet.best().unwrap().store.as_str(), sheet.best().unwrap().savings_percent), ("K4G", 77));
-        // The shop that was in focus still is.
+        // The same shop is still in focus.
         assert_eq!((sheet.part, sheet.row), (Part::Shops, 2));
         assert!(app.toast.as_ref().is_some_and(|toast| format!("{toast:?}").contains("€4.50")));
         // The wished price is still about Steam.
@@ -1151,7 +832,7 @@ mod tests {
     fn keys_never_win_unfairly() {
         let of = |keys| {
             let mut app = open(some());
-            app.hear_shop(News::Shops(1, Ok(Some(Box::new(Shops { keys, ..Shops::default() })))));
+            app.receive_shop(News::Shops(1, Ok(Some(Box::new(Shops { keys, ..Shops::default() })))));
             app.shop.sheet.unwrap().best().unwrap().store.clone()
         };
         assert_eq!(of(vec![key("K4G", 1000)]), "Steam");
@@ -1160,7 +841,7 @@ mod tests {
         for answer in [Ok(None), Err("AllKeyShop does not answer right now.".to_owned())] {
             let mut app = open(some());
             let before = names(&app).len();
-            app.hear_shop(News::Shops(1, answer));
+            app.receive_shop(News::Shops(1, answer));
             assert_eq!(names(&app).len(), before);
             let notes = app
                 .shop
@@ -1185,30 +866,30 @@ mod tests {
     #[test]
     fn every_shop_can_be_reached() {
         let mut app = open(some());
-        act(&mut app, &[Action::Right, Action::Right, Action::Right]);
+        go(&mut app, &[Action::Right, Action::Right, Action::Right]);
         assert_eq!(app.shop.sheet.as_ref().unwrap().part, Part::Shops);
-        act(&mut app, &[Action::Down; 30]);
+        go(&mut app, &[Action::Down; 30]);
         let sheet = app.shop.sheet.as_ref().unwrap();
         assert_eq!(sheet.row + 1, sheet.offers().count());
-        act(&mut app, &[Action::Left]);
+        go(&mut app, &[Action::Left]);
         assert_eq!(app.shop.sheet.as_ref().unwrap().focused(), Some(Buy::Target));
     }
 
     #[test]
     fn a_wished_price_puts_the_game_on_the_list() {
         let mut app = open(some());
-        act(&mut app, &[Action::Trailer]);
+        go(&mut app, &[Action::Trailer]);
         assert_eq!(app.shop.sheet.as_ref().unwrap().wished, Some(Money::new(700, "EUR")));
-        act(&mut app, &[Action::Right, Action::Down, Action::Back]);
+        go(&mut app, &[Action::Right, Action::Down, Action::Back]);
         assert!(app.wish("Cake", Some(7)).is_none());
-        act(&mut app, &[Action::Accept, Action::Right, Action::Up, Action::Up, Action::Up, Action::Up]);
-        // Never above the normal price, never nothing.
+        go(&mut app, &[Action::Accept, Action::Right, Action::Up, Action::Up, Action::Up, Action::Up]);
+        // Never above the normal price, and never zero.
         assert_eq!(app.shop.sheet.as_ref().unwrap().wished, Some(Money::new(2000, "EUR")));
-        act(&mut app, &[Action::Down, Action::Down, Action::Down, Action::Down, Action::Down, Action::Accept]);
+        go(&mut app, &[Action::Down, Action::Down, Action::Down, Action::Down, Action::Down, Action::Accept]);
         assert_eq!(app.wish("Cake", Some(7)).unwrap().target, Some(Money::new(100, "EUR")));
-        act(&mut app, &[Action::Accept, Action::Shelf]);
+        go(&mut app, &[Action::Accept, Action::Shelf]);
         assert_eq!(app.wish("Cake", Some(7)).unwrap().target, None);
-        act(&mut app, &[Action::Shelf]);
+        go(&mut app, &[Action::Shelf]);
         assert!(app.wish("Cake", Some(7)).is_none());
     }
 
@@ -1242,35 +923,35 @@ mod tests {
             missing,
             owned: 0,
         };
-        app.hear_shop(News::Sets(1, vec![set.clone()]));
+        app.receive_shop(News::Sets(1, vec![set.clone()]));
         assert_eq!(names(&app), both("3 games, €9.00 less than apart"));
-        app.hear_shop(News::Sets(1, vec![Set { games: money(1200), ..set }]));
+        app.receive_shop(News::Sets(1, vec![Set { games: money(1200), ..set }]));
         assert_eq!(names(&app), both("3 games apart: only €12.00"));
     }
 
     #[test]
     fn only_what_was_bought_counts_as_saved() {
         let mut app = open(some());
-        act(&mut app, &[Action::Shelf]);
+        go(&mut app, &[Action::Shelf]);
         assert!(!app.shop.sheet.as_ref().unwrap().buttons().contains(&Buy::Bought));
         app.shop.sheet.as_mut().unwrap().focus(Buy::Open);
-        act(&mut app, &[Action::Accept]);
+        go(&mut app, &[Action::Accept]);
         let at = app.shop.sheet.as_ref().unwrap().buttons().iter().position(|button| *button == Buy::Bought).unwrap();
-        act(&mut app, &[Action::Side(at)]);
+        go(&mut app, &[Action::Side(at)]);
         assert!(app.wish("Cake", Some(7)).is_none() && app.saved().as_deref() == Some("€10.00"));
-        // A second press takes it back, with the wish.
-        act(&mut app, &[Action::Side(at)]);
+        // A second press undoes it and restores the wish.
+        go(&mut app, &[Action::Side(at)]);
         assert!(app.wish("Cake", Some(7)).is_some() && app.saved().is_none());
-        // Dollars are not what is paid here.
+        // Dollars are not the user's currency.
         let mut app = open(some());
-        act(&mut app, &[Action::Pick(1)]);
+        go(&mut app, &[Action::Pick(1)]);
         assert!(!app.shop.sheet.as_ref().unwrap().buttons().contains(&Buy::Bought));
     }
 
     #[test]
     fn a_wished_price_is_told_once_at_home() {
         let mut app = open(some());
-        act(&mut app, &[Action::Back]);
+        go(&mut app, &[Action::Back]);
         app.games = vec![crate::state::tests::game("Cake", 0, 0), crate::state::tests::game("Tea", 0, 0)];
         let mut wishes = Wishes::default();
         for (title, id) in [("Bread", 3), ("Cake", 7), ("Tea", 8)] {
@@ -1282,35 +963,35 @@ mod tests {
             steam_appid,
             price: Money::new(624, "EUR"),
         };
-        app.hear_shop(News::Checked(vec![under("Bread", 3), under("Cake", 7), under("Tea", 8)], wishes));
+        app.receive_shop(News::Checked(vec![under("Bread", 3), under("Cake", 7), under("Tea", 8)], wishes));
         app.tag_news();
         let tags = |app: &App| [0, 1].map(|at| app.price_news(&app.games[at]));
         assert_eq!(tags(&app), [Some("€6.24 now".to_owned()), None]);
         app.saw_news("Cake", Some(7));
         app.tag_news();
         assert_eq!(tags(&app), [None, Some("€6.24 now".to_owned())]);
-        // Nobody knows whether yesterday's price still holds.
+        // Yesterday's price may be out of date.
         app.shop.wishes.as_mut().unwrap().list[2].news.as_mut().unwrap().1 -= 90_000;
         app.tag_news();
         assert_eq!(tags(&app), [None, None]);
     }
 
     #[test]
-    fn late_and_failed_answers_do_no_harm() {
+    fn late_and_failed_answers_change_nothing() {
         let mut app = open(some());
-        app.hear_shop(News::Prices(99, Err("late".into())));
+        app.receive_shop(News::Prices(99, Err("late".into())));
         assert!(app.shop.sheet.as_ref().unwrap().known().is_some());
-        app.hear_shop(News::Prices(1, Err("No internet".into())));
+        app.receive_shop(News::Prices(1, Err("No internet".into())));
         let sheet = app.shop.sheet.as_ref().unwrap();
-        // What was known when it opened is still there.
+        // The deal that opened the page is still there.
         assert_eq!((sheet.best().unwrap().store.as_str(), sheet.offers().count()), ("Steam", 3));
-        act(
+        go(
             &mut app,
             &[Action::Right, Action::Right, Action::Right, Action::Down, Action::PageStep(1), Action::Pick(3)],
         );
         let mut app = open(Prices::default());
         assert_eq!(app.shop.sheet.as_ref().unwrap().focused(), Some(Buy::Wish));
-        act(&mut app, &[Action::Accept]);
+        go(&mut app, &[Action::Accept]);
         assert!(app.wish("Cake", Some(7)).is_some());
     }
 }

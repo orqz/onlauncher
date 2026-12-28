@@ -1,6 +1,6 @@
-//! Writing a line of text, on any screen: with real keys, or with a controller on a keyboard on screen. No drawing here.
+//! Writing a line of text on any screen, with a real keyboard or with a controller on a keyboard on screen.
 //!
-//! `App::write_text` is all a screen needs. The words come back when the user is done, and nothing comes back when they
+//! Screens only need `App::write_text`. The callback gets the text when the user is done, and is not called when they
 //! leave.
 use crate::{
     sound::Cue,
@@ -12,15 +12,15 @@ use onlauncher_core::{
     pad::Place,
 };
 
-/// What is to be written.
+/// A text to be written.
 pub struct Blank {
-    /// Stands above the text, such as "Your note".
+    /// The label above the text, such as "Your note".
     pub name: String,
-    /// What is there already.
+    /// The text at the start.
     pub text: String,
-    /// The most letters that are of use.
+    /// The largest number of letters.
     pub longest: usize,
-    /// It is never shown.
+    /// The text is hidden, as for a password or key.
     pub secret: bool,
 }
 
@@ -35,23 +35,23 @@ type Done = Box<dyn FnOnce(&mut App, String) + Send + Sync>;
 pub struct Writing {
     pub name: String,
     pub typist: Typist,
-    /// The keyboard on screen is shown. A real key puts it away.
+    /// The keyboard on screen is shown. A real key hides it.
     pub keys: bool,
-    /// The words go to another program at once, so they are not shown here.
+    /// The text goes directly to another program, so it is not shown here.
     pub live: bool,
-    /// How often a letter came from the keyboard on screen.
+    /// The number of letters typed on the keyboard on screen.
     pub sent: u32,
     done: Done,
     /// A button that was pressed here and may still be held.
     held: Option<Place>,
 }
 
-/// Seconds a button is held until its other job starts, and from one deleted letter to the next.
+/// Seconds a button is held until its second function starts, and from one deleted letter to the next.
 const HOLD: f32 = 0.4;
 const RUN: f32 = 0.055;
 
 impl App {
-    /// Lets the user write. `done` gets the text, without spaces around it. It may be empty.
+    /// Lets the user write. `done` gets the text without spaces around it. It may be empty.
     pub fn write_text(&mut self, blank: Blank, done: impl FnOnce(&mut App, String) + Send + Sync + 'static) {
         let typist = Typist::new(self.layout, &blank.text, blank.longest, blank.secret);
         let keys = self.gamepad;
@@ -61,7 +61,7 @@ impl App {
         self.touch();
     }
 
-    /// Shows the keyboard for another program. Whoever asks for it presses the keys on it.
+    /// Shows the keyboard for another program. The caller sends the keys to it.
     #[cfg(target_os = "linux")]
     pub fn write_elsewhere(&mut self) {
         // Starts with something in it, or the first letter would be a capital.
@@ -131,7 +131,7 @@ impl App {
             }
             _ => return,
         });
-        // Moving through other forms of a letter goes on while the button is held.
+        // Moving through other forms of a letter continues while the button is held.
         if let Some(writing) = &mut self.writing
             && writing.typist.choice.is_some()
         {
@@ -155,7 +155,7 @@ impl App {
         self.touch();
     }
 
-    /// Takes back a letter, or a whole word.
+    /// Deletes a letter, or a whole word.
     pub fn rub_out(&mut self, word: bool) {
         let Some(writing) = &mut self.writing else { return };
         writing.keys = false;
@@ -167,12 +167,12 @@ impl App {
         self.touch();
     }
 
-    /// `down` is how long the button that was pressed last is held.
+    /// `down` is how long the last pressed button has been held.
     fn hold_key(&mut self, down: f32, dt: f32) {
         let Some(writing) = &mut self.writing else { return };
         let typist = &mut writing.typist;
         match writing.held {
-            // The form in focus when the button comes up is the one.
+            // Releasing the button chooses the form in focus.
             Some(_) if down == 0.0 => {
                 writing.held = None;
                 if typist.choice.is_some() {
@@ -201,8 +201,8 @@ impl App {
     }
 }
 
-/// Follows the button that is held.
-pub fn tend(time: Res<Time>, mut app: ResMut<App>) {
+/// Updates the button that is held.
+pub fn update(time: Res<Time>, mut app: ResMut<App>) {
     let Some(held) = app.writing.as_ref().and_then(|writing| writing.held) else { return };
     let down = app.down[held as usize];
     app.hold_key(down, time.delta_secs().min(0.05));
@@ -211,7 +211,7 @@ pub fn tend(time: Res<Time>, mut app: ResMut<App>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::Worker;
+    use crate::testing::go;
     use onlauncher_core::Config;
 
     fn open(text: &str) -> App {
@@ -219,11 +219,6 @@ mod tests {
         let blank = Blank { text: text.into(), longest: 12, ..Blank::new("Your note") };
         app.write_text(blank, |app, text| app.say(text));
         app
-    }
-
-    fn go(app: &mut App, actions: &[Action]) {
-        let worker = Worker::default();
-        actions.iter().for_each(|action| app.act(*action, &worker));
     }
 
     fn text(app: &App) -> String {
@@ -256,12 +251,12 @@ mod tests {
         assert_eq!(text(&app), "One more run");
         app.erase(true);
         assert_eq!(text(&app), "One more ");
-        // Now the arrows move through the text, and Enter is done.
+        // Now the arrows move through the text, and Enter finishes.
         go(&mut app, &[Action::Left, Action::Left, Action::Left]);
         app.typed("m");
         go(&mut app, &[Action::Accept]);
         assert_eq!(app.toast.take().map(|toast| toast.0).as_deref(), Some("One momre"));
-        // A click on a key leaves it there.
+        // A click on a key keeps the keyboard.
         app.gamepad = true;
         app.write_text(Blank::new("Name"), |_, _| {});
         app.gamepad = false;
@@ -283,12 +278,12 @@ mod tests {
         app.hold_key(0.8, 0.01);
         app.hold_key(0.0, 0.01);
         assert_eq!(text(&app), "É");
-        // Letting go right away changes nothing.
+        // Releasing it right away changes nothing.
         go(&mut app, &[Action::Accept]);
         app.hold_key(0.5, 0.01);
         app.hold_key(0.0, 0.01);
         assert_eq!(text(&app), "Ée");
-        // The button that opened the keyboard may still be down.
+        // The button that opened the keyboard may still be held.
         go(&mut app, &[Action::Down]);
         app.hold_key(0.5, 0.01);
         assert_eq!(text(&app), "Ée");

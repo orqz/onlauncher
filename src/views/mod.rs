@@ -1,14 +1,19 @@
-//! Everything drawn over the backdrop. This file moves the screens; `shell.rs` has what stays on all of them.
+//! Everything drawn on top of the background. This file moves the screens; `shell.rs` has the parts that are on all of
+//! them.
 mod add;
+mod bar;
+mod cards;
 mod choices;
+mod control;
 mod deals;
 mod games;
 pub mod home;
+mod kit;
 pub mod launch;
+mod list;
 mod marks;
 mod options;
 mod page;
-pub mod parts;
 mod picker;
 mod portal;
 pub mod quick;
@@ -17,14 +22,16 @@ mod rows;
 mod saver;
 mod settings;
 mod sheet;
-mod shell;
+pub mod shell;
+#[cfg(test)]
+mod testing;
 mod toast;
 pub mod writing;
 mod you;
 
 use crate::{
     backdrop::{Boot, Stage},
-    motion::{Feel, Spring, Still},
+    motion::{Feel, Spring, Still, passed},
     parts::{Fade, Pose},
     state::{App, Tab},
 };
@@ -35,19 +42,19 @@ pub use portal::Portal;
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Draw;
 
-/// The root node of one screen. Each screen fills its own root and is hidden when not in use.
+/// The root node of a screen. Each screen fills its own root, and is hidden when not in use.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Library,
-    /// The selected game on the left. It belongs to the home screen and to the game's page, so that opening the page
+    /// The selected game on the left. It belongs to the home screen and to the page of the game, so opening the page
     /// moves nothing there.
     Front,
     Page,
-    /// Those of one game.
+    /// The options of one game.
     Options,
     Search,
     Deals,
-    /// Everything about the price of one game.
+    /// The prices of one game.
     Price,
     Add,
     Settings,
@@ -89,7 +96,7 @@ impl Screen {
         }
     }
 
-    /// Place in the menu, from top to bottom. The profile is above it.
+    /// Position in the menu, from top to bottom. The profile is above it.
     pub fn order(self) -> i32 {
         match self {
             Screen::You | Screen::Review => -1,
@@ -101,7 +108,7 @@ impl Screen {
         }
     }
 
-    /// Whether this one is shown while `current` is open.
+    /// Whether this one is visible while `current` is open.
     fn shown_on(self, current: Screen) -> bool {
         self == current || self == Screen::Front && matches!(current, Screen::Library | Screen::Page | Screen::Options)
     }
@@ -110,15 +117,15 @@ impl Screen {
 /// The button that starts the selected game. There is only one.
 #[derive(Component, Default)]
 pub struct PlayButton {
-    /// How far the dark has filled it, from 0 to 1, while a game takes over.
+    /// How far the dark has filled it, from 0 to 1, while a game starts.
     pub filled: f32,
 }
 
-/// The logo of the selected game, or its title when it has none. Those of games just left fade out next to it.
+/// The logo of the selected game, or its title without one. Those of previous games fade out next to it.
 #[derive(Component)]
 pub struct GameLogo;
 
-/// Where a screen is on its way in or out. `seen` goes from 0 to 1.
+/// The animation of a screen. `seen` goes from 0 to 1.
 #[derive(Component, Default)]
 pub struct Slide {
     place: [Spring; 2],
@@ -144,7 +151,6 @@ pub fn plugin(app: &mut bevy::app::App) {
         add::plugin,
         settings::plugin,
         options::plugin,
-        parts::plugin,
     ))
     .add_plugins((
         shell::plugin,
@@ -159,11 +165,25 @@ pub fn plugin(app: &mut bevy::app::App) {
     .add_plugins((picker::plugin, choices::plugin, review::plugin))
     .add_systems(Startup, setup)
     .init_resource::<Portal>()
-    .add_systems(Update, (portal::advance, switch, power_on, marks::mark).chain().in_set(Draw));
+    .add_systems(Update, (portal::advance, switch, power_on, marks::mark, kit::tidy).chain().in_set(Draw));
 }
 
-/// True when a value is not what it was the last time. Compare what is shown, so that a tree of nodes
-/// is only built again when it would look different.
+/// Nothing is built before the window has opened.
+fn booted(boot: Res<Boot>) -> bool {
+    boot.ready()
+}
+
+/// Whether a screen has to be drawn: also while it leaves, and once more after that to clean up.
+fn drawn(screen: Screen) -> impl FnMut(Res<Boot>, Res<App>, Query<(&Screen, &Slide)>, Local<bool>) -> bool + Clone {
+    move |boot, app, screens, mut last| {
+        let leaving = screens.iter().any(|(one, slide)| *one == screen && slide.seen() > 0.0);
+        let now = boot.ready() && (leaving || screen.shown_on(Screen::of(&app)));
+        std::mem::replace(&mut *last, now) || now
+    }
+}
+
+/// True when a value has changed since the last call. Compare what is visible, so that nodes are only built again when
+/// they would look different.
 pub fn differs<T: PartialEq>(shown: &mut Option<T>, now: T) -> bool {
     let differs = shown.as_ref() != Some(&now);
     if differs {
@@ -191,7 +211,7 @@ fn setup(mut commands: Commands) {
     }
 }
 
-/// Screens slide and fade past each other in menu order. They keep their speed when the user changes their mind.
+/// Screens slide and fade past each other in menu order. They keep their speed when the direction changes.
 fn switch(
     time: Res<Time>,
     app: Res<App>,
@@ -200,9 +220,9 @@ fn switch(
     portal: Res<Portal>,
     mut screens: Query<(&Screen, &mut Slide, &mut Node, &mut Pose, &mut Fade, &mut GlobalZIndex)>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     let current = Screen::of(&app);
-    // How much of the home screen was here a moment ago.
+    // The opacity of the home screen in the last frame.
     let home =
         screens.iter().find(|(screen, ..)| **screen == Screen::Library).map_or(0.0, |(_, slide, ..)| slide.seen());
     for (&screen, mut slide, mut node, mut pose, mut fade, mut layer) in &mut screens {
@@ -210,13 +230,12 @@ fn switch(
         let on = screen.shown_on(current);
         let wanted = match (screen, current) {
             _ if still.0 || on => Vec2::ZERO,
-            // The home screen makes way for the game that opens on top of it.
+            // The home screen moves aside for the game that opens on top of it.
             (Screen::Library, Screen::Page | Screen::Options) => Vec2::new(460.0, 0.0),
-            // It opens on top of them.
             (Screen::Page | Screen::Front | Screen::Library, Screen::Price) | (Screen::Price, Screen::Page) => {
                 Vec2::ZERO
             }
-            // Here the covers do all the moving.
+            // Here only the covers move.
             (Screen::Library | Screen::Front, Screen::Search)
             | (Screen::Search, Screen::Library | Screen::Page | Screen::Options) => Vec2::ZERO,
             (Screen::You, Screen::Page | Screen::Options) => Vec2::ZERO,
@@ -225,7 +244,7 @@ fn switch(
         let feel = Feel::from(16.0);
         slide.place[0].follow(wanted.x, still.feel(feel), dt);
         slide.place[1].follow(wanted.y, still.feel(feel), dt);
-        // All games stays for the flight of its covers, which are never see-through on the way.
+        // All games stays while its covers fly, as they are never transparent on the way.
         let flying = screen == Screen::Search && current == Screen::Library;
         if on && screen == Screen::Search && home > 0.02 {
             slide.seen = Spring::rest(1.0);
@@ -236,7 +255,7 @@ fn switch(
             _ => Feel::GONE,
         };
         slide.seen.follow(on as u8 as f32, feel, dt);
-        // A game that opens pushes the screen it is on aside, and what belongs to the game comes on top of it.
+        // A game that opens pushes the screen it is on aside, and the page of the game is on top.
         if let Some((around, seen)) = portal.around() {
             if screen == around {
                 *slide = Slide { place: default(), seen: Spring::rest(seen) };

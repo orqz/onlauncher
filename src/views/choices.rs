@@ -1,18 +1,19 @@
-//! Draws the list over everything else, see `crate::choices`.
+//! Draws the list on top of everything else, see `crate::choices`.
 use super::{
     Draw,
-    parts::Cut,
-    rows::{End, Kit, Row, Rows, whole},
+    kit::Kit,
+    rows::{End, Row, Rows, whole},
     unit,
 };
 use crate::{
-    backdrop::{Boot, INSET},
+    backdrop::INSET,
     choices::Mark,
     input::Click,
     motion::{Feel, Spring},
-    parts::{Fade, Flow, Paint, at, filling, label, panel},
+    parts::{Cut, Fade, Flow, Paint, at, filling, label, panel},
     state::{Action, App},
     theme,
+    views::booted,
 };
 use bevy::prelude::*;
 
@@ -22,7 +23,7 @@ const TITLE: f32 = 76.0;
 const ROW: f32 = 72.0;
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.add_systems(Update, update.in_set(Draw).run_if(|boot: Res<Boot>| boot.ready()));
+    app.add_systems(Update, update.in_set(Draw).run_if(booted));
 }
 
 struct Parts {
@@ -37,7 +38,7 @@ struct Parts {
 #[derive(Default)]
 struct Memory {
     parts: Option<Parts>,
-    /// Kept while it fades.
+    /// Kept while it fades out.
     old: Option<Entity>,
     rows: Rows,
     seen: Spring,
@@ -57,9 +58,7 @@ fn update(app: Res<App>, window: Single<&Window>, scale: Res<UiScale>, mut kit: 
     }
     let Some(choices) = &app.choices else {
         if let Some(parts) = memory.parts.take() {
-            if let Ok(mut flow) = kit.flows.get_mut(parts.root) {
-                flow.leave(0, below);
-            }
+            kit.leave(parts.root, 0, below);
             kit.commands.entity(parts.dark).insert(Pickable::IGNORE);
             memory.old = Some(parts.dark);
             memory.rows = default();
@@ -68,6 +67,7 @@ fn update(app: Res<App>, window: Single<&Window>, scale: Res<UiScale>, mut kit: 
     };
     let rows = choices.entries.iter().enumerate().map(|(index, entry)| Row {
         icon: Some(entry.icon),
+        picture: entry.picture.clone(),
         words: entry.words.clone(),
         note: String::new(),
         more: String::new(),
@@ -81,13 +81,13 @@ fn update(app: Res<App>, window: Single<&Window>, scale: Res<UiScale>, mut kit: 
     let same = memory.parts.as_ref().is_some_and(|parts| parts.title == choices.title && parts.height == height);
     if !same {
         let old = memory.parts.take();
-        if let Some(mut flow) = old.as_ref().and_then(|old| kit.flows.get_mut(old.root).ok()) {
-            flow.leave(0, Vec2::new(-90.0, 0.0));
+        if let Some(old) = &old {
+            kit.leave(old.root, 0, Vec2::new(-90.0, 0.0));
         }
         if let Some(old) = memory.old.take() {
             kit.commands.entity(old).despawn();
         }
-        // A list that follows another comes from the side, like everything that lies deeper.
+        // A list that follows another comes from the side, like everything that is a level deeper.
         let from = if old.is_some() { Vec2::new(90.0, 0.0) } else { below };
         let dark = old.map_or_else(
             || {
@@ -96,13 +96,17 @@ fn update(app: Res<App>, window: Single<&Window>, scale: Res<UiScale>, mut kit: 
             },
             |old| old.dark,
         );
-        let size = Vec2::new(WIDTH, height + TITLE + 2.0 * PADDING);
+        // A question has to be fully visible. Names of games and collections may be cut off.
+        let letters = crate::words::say(&choices.title).chars().count() as f32;
+        let wide =
+            if choices.games.is_empty() { (letters * 13.5 + 2.0 * PADDING + 60.0).clamp(WIDTH, 800.0) } else { WIDTH };
+        let size = Vec2::new(wide, height + TITLE + 2.0 * PADDING);
         let corner = (screen - size) / 2.0;
         let node = Node { border_radius: BorderRadius::all(px(44)), ..at(corner.x, corner.y, size.x, size.y) };
         let root = kit.commands.spawn((panel(node), Flow::arrive(0, from), GlobalZIndex(22))).id();
-        // Words may lie right below it, and even the usual pill lets white ones through.
+        // There may be text right below it, and even the usual pill lets white text through.
         kit.commands.entity(root).insert(Paint(theme::PILL.with_alpha(1.0)));
-        let inner = WIDTH - 2.0 * PADDING;
+        let inner = wide - 2.0 * PADDING;
         let node = Node {
             align_items: AlignItems::Center,
             overflow: Overflow::clip(),

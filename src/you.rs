@@ -1,7 +1,7 @@
-//! The You screen: hours played, the games they went to, and the shelves. Drawn by `views::you`.
+//! The You screen: hours played, their games, and the shelves. Drawn by `views::you`.
 //!
-//! Hours for a week, month or year are those of games started here, which is all that is known day by day. What Steam
-//! counted by itself is only ever shown as a total.
+//! Hours for a week, month or year are those of games started here, as only these are known by day. Hours counted by
+//! Steam are only shown as a total.
 use crate::{
     state::{Action, App, Tab},
     worker::Worker,
@@ -62,7 +62,7 @@ impl View {
     }
 }
 
-/// What is in focus.
+/// The part in focus.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Part {
     Bar,
@@ -81,9 +81,9 @@ pub enum Part {
 pub struct Item {
     pub id: String,
     pub title: String,
-    /// Its place in `App::games`. None when it has left the library since it was played.
+    /// Its index in `App::games`. None when it is no longer in the library.
     pub game: Option<usize>,
-    /// Played in the time that is shown. 0 on shelves.
+    /// Time played in the chosen period. 0 on shelves.
     pub seconds: u64,
     pub finished: Option<Date>,
 }
@@ -94,12 +94,12 @@ pub struct Column {
     pub from: Date,
     pub games: Vec<Total>,
     pub seconds: u64,
-    /// Still ahead.
+    /// In the future.
     pub coming: bool,
 }
 
 impl Column {
-    /// What a game has of it.
+    /// The time of one game.
     pub fn of(&self, id: &str) -> u64 {
         self.games.iter().find(|total| total.id == id).map_or(0, |total| total.seconds)
     }
@@ -111,22 +111,22 @@ pub struct Report {
     pub from: Date,
     pub today: Date,
     pub columns: Vec<Column>,
-    /// The column that today is in.
+    /// The column that contains today.
     pub now: usize,
     pub seconds: u64,
     /// Longest first.
     pub games: Vec<Total>,
     /// The longest session that began in this time.
     pub longest: u64,
-    /// On how many days anything was played.
+    /// The number of days on which anything was played.
     pub days: usize,
-    /// Played in the period before, if that was counted from its first day on.
+    /// Time played in the period before, if all of that was counted.
     pub before: Option<u64>,
     /// The first day that was counted, if that is in this period and not at its start.
     pub since: Option<Date>,
     /// Nothing was ever played.
     pub never: bool,
-    /// Hours Steam knows of that were not played through onlauncher.
+    /// Hours counted by Steam that were not played through onlauncher.
     pub steam: Option<u64>,
 }
 
@@ -179,12 +179,12 @@ impl Report {
     /// The column with the most play.
     pub fn best(&self) -> Option<usize> {
         let played = self.columns.iter().enumerate().filter(|(_, column)| column.seconds > 0);
-        // The first one, should there be two.
+        // The first one, if there are two.
         played.min_by_key(|(_, column)| Reverse(column.seconds)).map(|(at, _)| at)
     }
 }
 
-/// What an action can change here, to tell which sound it gets.
+/// What an action can change here, which decides its sound.
 #[derive(PartialEq)]
 pub struct Spot(View, Part, usize, Option<usize>);
 
@@ -202,15 +202,15 @@ pub struct You {
     /// the end when the selected game is not in the library. Without any items it is the game that was played last.
     pub shown: Vec<usize>,
     pub place: usize,
-    /// How many games are on each shelf, in the order of `View::ALL`.
+    /// The number of games on each shelf, in the order of `View::ALL`.
     pub counts: [usize; 3],
-    /// The year that can be looked back on.
+    /// The year for the year in review.
     pub year: Option<i32>,
-    /// Goes up whenever the screen opens.
+    /// Increased whenever the screen opens.
     pub visits: u32,
     /// Something was pressed without a pointer.
     pub tap: bool,
-    /// Where going back leads: a screen, and the game whose page was open.
+    /// The target of going back: a screen, and the game whose page was open.
     from: Option<(Tab, Option<String>)>,
 }
 
@@ -260,11 +260,11 @@ impl App {
         let (tab, page) = self.you.from.take().unwrap_or((Tab::Library, None));
         self.tab = tab;
         self.settle = 0.0;
-        // Unless that game is gone, or another one is selected by now.
+        // Unless that game is gone, or another one is selected now.
         self.page_open = page.is_some() && self.game().map(|game| &game.id) == page.as_ref();
     }
 
-    /// Counts everything again. The selection stays on its game.
+    /// Calculates everything again. The selection stays on its game.
     pub fn fill_you(&mut self) {
         if self.tab != Tab::You {
             return;
@@ -287,7 +287,7 @@ impl App {
         self.list_you(keep);
     }
 
-    /// Whole hours. None without a Steam key, as the total would have gaps then.
+    /// Whole hours. None without a Steam key, as the total would be incomplete.
     fn steam_before(&self) -> Option<u64> {
         if !owned::steam_ready(&self.config) {
             return None;
@@ -298,7 +298,7 @@ impl App {
         Some(minutes.sum::<u64>() / 60).filter(|hours| *hours > 0)
     }
 
-    /// Decides which games are listed. The selection goes to `keep` if it is among them.
+    /// Sets the listed games. `keep` stays selected if it is among them.
     fn list_you(&mut self, keep: Option<String>) {
         let mut items = match (&self.you.report, self.you.view.shelf()) {
             (Some(report), _) => {
@@ -343,7 +343,7 @@ impl App {
     fn item_of(&self, total: &Total) -> Item {
         let game = self.games.iter().position(|game| game.id == total.id);
         let title = game.map_or(&total.title, |at| &self.games[at].title);
-        // Titles are missing in the oldest lines at most.
+        // Only the oldest lines may have no title.
         let title = if title.is_empty() { &total.id } else { title };
         Item { id: total.id.clone(), title: title.clone(), game, seconds: total.seconds, finished: None }
     }
@@ -358,7 +358,7 @@ impl App {
         let finished = |game: &Game| self.config.finished_on(&game.id);
         found.sort_by_cached_key(|&at| self.games[at].title.to_lowercase());
         match shelf {
-            // What has no date comes last.
+            // Those without a date come last.
             Shelf::Finished => found.sort_by_key(|&at| Reverse(finished(&self.games[at]))),
             Shelf::Playing => found.sort_by_key(|&at| Reverse(self.games[at].last_played)),
             _ => {}
@@ -476,34 +476,10 @@ impl App {
     }
 }
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-pub fn month(date: Date) -> &'static str {
-    MONTHS[(date.month as usize).clamp(1, 12) - 1]
-}
 
 pub fn weekday(date: Date) -> &'static str {
     DAYS[date.weekday() as usize % 7]
-}
-
-/// Such as "12 December", with the year when that is not this one.
-pub fn day(date: Date, today: Date) -> String {
-    let words = format!("{} {}", date.day, month(date));
-    if date.year == today.year { words } else { format!("{words} {}", date.year) }
 }
 
 /// Such as "3 h 40". Anything played is at least a minute.
@@ -520,33 +496,24 @@ pub fn time(seconds: u64) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::{friends::tests::people, sound::Cue, worker::Msg};
+    use crate::{
+        friends::tests::people,
+        sound::Cue,
+        testing::{self, go},
+        worker::Msg,
+    };
     use onlauncher_core::{
-        Config, LaunchTarget, Rating,
+        Config, Rating,
         history::{Part as Stretch, PlaySession},
     };
 
     pub fn game(id: &str) -> Game {
-        Game {
-            id: id.into(),
-            title: id.to_uppercase(),
-            source: Source::Local,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: None,
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        }
+        testing::game(id, &id.to_uppercase(), Source::Local)
     }
 
-    /// So many days ago, at a time with some hours before and after it on the same day of play, wherever this runs.
+    /// This many days ago, at a time with some hours before and after it on the same day of play, in any time zone.
     fn noon(ago: u64) -> u64 {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let now = onlauncher_core::history::now();
         let same = |time: u64| Date::of_play(time) == Date::of_play(now);
         let mut hours = (0..48).map(|hour| now - 86_400 + hour * 3600);
         hours.find(|&time| same(time - 2 * 3600) && same(time + 5 * 3600)).unwrap() - ago * 86_400
@@ -556,7 +523,7 @@ pub mod tests {
         PlaySession { id: id.into(), title: id.to_uppercase(), parts: vec![Stretch { start, seconds: minutes * 60 }] }
     }
 
-    /// Two games that were played, one of them no longer there, and three on shelves.
+    /// Two games that were played, one of them no longer in the library, and three on shelves.
     pub fn app() -> App {
         let mut app = App { config: Config::default(), ..App::default() };
         for (id, shelf, at) in [("c", Shelf::Finished, 400), ("d", Shelf::Finished, 9), ("e", Shelf::Backlog, 1)] {
@@ -570,11 +537,6 @@ pub mod tests {
         ])));
         app.receive(Msg::Library(["a", "b", "c", "d", "e"].map(game).into()));
         app
-    }
-
-    fn go(app: &mut App, actions: &[Action]) {
-        let worker = Worker::default();
-        actions.iter().for_each(|&action| app.act(action, &worker));
     }
 
     fn ids(app: &App) -> Vec<&str> {
@@ -643,14 +605,16 @@ pub mod tests {
         assert!(app.tab == Tab::You && !app.page_open);
         go(&mut app, &[Action::You]);
         assert_eq!((app.tab, app.page_open, app.game().map(|game| game.id.clone())), (Tab::Search, true, open));
-        // From the profile at home, and back onto it.
+        // From the profile on the home screen, and back to it.
         go(&mut app, &[Action::Open(Tab::Library), Action::Up, Action::Accept]);
         assert_eq!(app.tab, Tab::You);
         go(&mut app, &[Action::Back]);
         assert_eq!((app.tab, app.zone), (Tab::Library, crate::state::Zone::Profile));
         go(&mut app, &[Action::You, Action::TabStep(1)]);
         assert_eq!(app.tab, Tab::Library);
-        go(&mut app, &[Action::You, Action::Menu, Action::Accept]);
+        go(&mut app, &[Action::You]);
+        app.menu = true;
+        go(&mut app, &[Action::Accept]);
         assert_eq!((app.tab, app.menu), (Tab::Library, false));
     }
 
@@ -662,14 +626,14 @@ pub mod tests {
         let now = app.you.report.as_ref().unwrap().now;
         go(&mut app, &[Action::Left]);
         assert_eq!((app.you.part, app.you.day), (Part::Days, Some(now)));
-        // Past the last one is the list again.
+        // After the last one comes the list again.
         go(&mut app, &[Action::Right]);
         assert_eq!((app.you.part, app.you.day), (Part::Games, None));
         go(&mut app, &[Action::Day(now), Action::Accept, Action::Back]);
         assert_eq!((app.you.part, app.you.day), (Part::Days, Some(now)));
         go(&mut app, &[Action::Back]);
         assert_eq!((app.you.part, app.you.day, app.you.items.len()), (Part::Games, None, 2));
-        // Days that are still ahead can't be chosen.
+        // Days in the future can't be chosen.
         go(&mut app, &[Action::Day(now + 1)]);
         assert_eq!(app.you.day, None);
         go(&mut app, &[Action::Day(0)]);
@@ -685,7 +649,7 @@ pub mod tests {
         assert!(app.you.items.iter().all(|item| item.finished.is_some()));
         go(&mut app, &[Action::Right, Action::Shelf]);
         assert_eq!((ids(&app), app.you.selected, app.you.counts), (vec!["d"], 0, [0, 1, 1]));
-        // On its page a game stays, whatever its shelf.
+        // A game stays on its page, whatever its shelf.
         go(&mut app, &[Action::Accept, Action::Shelf]);
         assert_eq!((app.page_open, app.game().map(|game| game.id.as_str())), (true, Some("d")));
         go(&mut app, &[Action::Back]);
@@ -695,7 +659,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_game_that_is_gone_takes_its_page_along() {
+    fn the_page_closes_with_its_game() {
         let mut app = app();
         go(&mut app, &[Action::You, Action::Accept]);
         app.receive(Msg::Library(["b"].map(game).into()));
@@ -732,7 +696,7 @@ pub mod tests {
         let said = [0, 20, 59 * 60, 3600, 3 * 3600 + 40 * 60 + 59, 26 * 3600 + 300].map(time);
         assert_eq!(said, ["0 h", "1 min", "59 min", "1 h", "3 h 40", "26 h 05"]);
         let date = Date { year: 2026, month: 12, day: 6 };
-        assert_eq!((day(date, date), weekday(date)), ("6 December".into(), "Sun"));
-        assert_eq!(day(date, Date { year: 2027, ..date }), "6 December 2026");
+        assert_eq!((date.text(date), weekday(date)), ("6 December".into(), "Sun"));
+        assert_eq!(date.text(Date { year: 2027, ..date }), "6 December 2026");
     }
 }

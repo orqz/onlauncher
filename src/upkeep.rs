@@ -1,12 +1,13 @@
-//! Looking after the library, from the settings: what is missing or broken, backups, and lists for other programs.
-//! The choices are lists of `crate::choices`.
+//! The page "Look after your library" in the settings: missing or broken entries, backups, and lists for other
+//! programs. The choices are lists of `crate::choices`.
 use crate::{
-    choices::{Entry, Job, apart, entry},
+    choices::{Entry, Job, MOST, apart, entry},
     clock,
     parts::Icon,
     sound::Cue,
     state::App,
     words,
+    worker::{Msg, Worker},
 };
 use onlauncher_core::{
     history::Date,
@@ -17,14 +18,12 @@ use onlauncher_core::{
         own_art::{self, Slot},
         places, table,
     },
+    meta::pictures::{self, Alike},
 };
 use std::{
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
-
-/// A longer list is no help.
-const MOST: usize = 60;
 
 /// The name of a file without its ending.
 fn name(path: &Path) -> String {
@@ -32,7 +31,7 @@ fn name(path: &Path) -> String {
 }
 
 impl App {
-    /// Everything there is to do here.
+    /// Lists all actions.
     pub fn offer_upkeep(&mut self) {
         let entries = vec![
             entry("Games without a cover", Icon::View, Job::Coverless),
@@ -46,9 +45,9 @@ impl App {
         self.open_choices("Your library".into(), entries, vec![]);
     }
 
-    /// The games without a cover, to give them one.
+    /// Lists the games without a cover.
     pub fn offer_coverless(&mut self) {
-        let bare = self.games.iter().filter(|game| self.cover(game).is_none());
+        let bare = self.games.iter().filter(|game| self.found_cover(game).is_none());
         let entries: Vec<Entry> = bare
             .take(MOST)
             .map(|game| entry(words::name(&game.title), Icon::View, Job::Pictures(game.id.clone(), Slot::Cover)))
@@ -78,8 +77,56 @@ impl App {
         self.open_choices(title, entries, vec![id.to_owned()]);
     }
 
+    /// Searches Steam for games with a similar title.
+    pub fn look_for_pictures(&mut self, id: String, worker: &Worker) {
+        let Some(game) = self.games.iter().find(|game| game.id == id).cloned() else { return };
+        self.say("Looking on Steam");
+        worker.run(move || Msg::Alike(id, pictures::alike(&game)));
+    }
+
+    pub fn offer_alike(&mut self, id: &str, found: Result<Vec<Alike>, String>) {
+        // A user who has moved on is not interrupted.
+        if self.choices.is_some() || self.covered() || self.game().is_none_or(|game| game.id != id) {
+            return;
+        }
+        let found = match found {
+            Ok(found) if found.is_empty() => return self.say("Nothing on Steam has a name like this"),
+            Ok(found) => found,
+            Err(error) => return self.fail(error),
+        };
+        let mut entries: Vec<Entry> = found
+            .into_iter()
+            .map(|one| Entry { picture: one.cover, ..entry(words::name(&one.title), Icon::View, Job::Same(one.appid)) })
+            .collect();
+        entries.push(apart(entry("None of these", Icon::Close, Job::Same(0))));
+        self.open_choices("Which game is it?".into(), entries, vec![id.to_owned()]);
+        self.touch();
+    }
+
+    /// Uses the pictures of this game on Steam from now on, or generated ones for 0.
+    pub fn is_same(&mut self, id: &str, appid: u32, worker: &Worker) {
+        let Some(mut game) = self.games.iter().find(|game| game.id == id).cloned() else { return };
+        self.config.library.on_steam.insert(id.to_owned(), appid);
+        self.save();
+        let (id, config) = (id.to_owned(), self.config.clone());
+        worker.run(move || Msg::Same(id, pictures::find(&mut game, &config)));
+    }
+
+    pub fn receive_same(&mut self, id: &str, done: Result<(), String>) {
+        if let Err(error) = done {
+            return self.fail(error);
+        }
+        let appid = self.config.library.on_steam.get(id).copied().filter(|appid| *appid > 0);
+        for game in self.stock.installed.iter_mut().chain(&mut self.games).filter(|game| game.id == id) {
+            game.steam_appid = appid;
+        }
+        self.sharp.remove(id);
+        self.details.remove(id);
+        self.scan_again();
+    }
+
     pub fn use_picture(&mut self, id: &str, slot: Slot, picture: Option<&Path>) {
-        // It looks at the written settings to know which pictures are still needed.
+        // It reads the saved settings to know which pictures are still needed.
         self.saver.finish();
         match own_art::set(id, slot, picture, &mut self.config) {
             Ok(()) => {
@@ -113,7 +160,7 @@ impl App {
         self.open_choices(broken.problem, entries, vec![]);
     }
 
-    /// Only the entry goes, never a file.
+    /// Removes only the entry, never a file.
     pub fn forget_entry(&mut self, path: &Path) {
         if forget(path, &mut self.config) {
             self.save();
@@ -162,7 +209,7 @@ impl App {
             ];
             return self.open_choices("What you have now is backed up first".into(), entries, vec![]);
         }
-        // What is there now is kept first, so that even this can be taken back.
+        // The current state is backed up first, so that even this can be undone.
         match backup::back_up(&self.config, Some(&path)) {
             Ok(_) => {
                 backup.restore(&mut self.config);
@@ -196,7 +243,7 @@ impl App {
         self.open_choices("Ratings from".into(), entries, vec![]);
     }
 
-    /// Ratings of the user's own are only replaced if they say so.
+    /// The user's own ratings are only replaced after a question.
     pub fn take_ratings(&mut self, path: PathBuf, replace: Option<bool>) {
         let ratings = match table::read_ratings(&path, &self.games, &self.config) {
             Ok(ratings) => ratings,
@@ -224,7 +271,7 @@ impl App {
         self.say(if count == 1 { "1 game is rated".into() } else { format!("{count} games are rated") });
     }
 
-    /// The letters the games start with, while they are sorted by name.
+    /// The first letters of the games, while they are sorted by name.
     pub fn offer_letters(&mut self) {
         let letters = self.all().letters(&self.grid.shown);
         let entries =
@@ -239,7 +286,6 @@ mod tests {
     use crate::{
         grid::Filter,
         state::{Action, tests::game},
-        worker::{Msg, Worker},
     };
     use onlauncher_core::{Config, Rating, Shelf, Sort};
 
@@ -270,7 +316,7 @@ mod tests {
         press(&mut app, 0);
         assert_eq!(app.config.shelves.get(&id), Some(&Shelf::Playing));
         assert_eq!(backup::backups().len(), before + 1);
-        // The newest one is what there was a moment ago.
+        // The newest one is the state from a moment ago.
         let undo = backup::backups().remove(0);
         app.restore(undo.clone(), true);
         assert_eq!(app.config.shelves.get(&id), Some(&Shelf::Finished));

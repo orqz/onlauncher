@@ -1,4 +1,4 @@
-//! What to say when a game closes.
+//! Facts about the session that just ended.
 use super::{Date, History, Period, PlaySession};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -12,7 +12,6 @@ pub struct Summary {
     pub sessions: usize,
     /// Longer than every session before it, of which there are at least two.
     pub longest: bool,
-    /// Whole days since the session before.
     pub away: Option<u64>,
 }
 

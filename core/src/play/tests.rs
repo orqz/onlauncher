@@ -32,7 +32,7 @@ fn follows_a_launcher_that_hands_over() {
     let mut watch = child(10);
     watch.look(at(0), true, &[process(10, 1, "launcher")]);
     watch.look(at(1), true, &[process(10, 1, "launcher"), process(11, 10, "middle"), process(12, 11, "cake")]);
-    // The launcher is gone, and what it started was adopted by the system.
+    // The launcher has closed, and the system adopted what it started.
     assert_eq!(watch.look(at(100), false, &[process(12, 1, "cake")]), Stage::Running);
     assert_eq!(watch.look(at(104), false, &[]), Stage::Ended(at(100)));
 }
@@ -66,6 +66,32 @@ fn a_failed_start_is_told_soon() {
 }
 
 #[test]
+fn waits_for_the_window_of_a_program_that_ran_already() {
+    let mut watch = child(10);
+    watch.window = Some(false);
+    watch.look(at(0), true, &[process(10, 1, "cake")]);
+    assert_eq!(watch.look(at(8), false, &[]), Stage::Running);
+    // Its window opens, and closes later.
+    assert_eq!(watch.look(at(9), true, &[]), Stage::Running);
+    watch.window = Some(true);
+    assert_eq!(watch.look(at(70), true, &[]), Stage::Running);
+    assert!(watch.unchanged(at(71), true, |_, _| false));
+    assert_eq!(watch.look(at(75), false, &[]), Stage::Ended(at(71)));
+
+    let mut unknown = Watch::new(Signs::default(), &[]);
+    unknown.window = Some(false);
+    assert_eq!(unknown.look(at(1), false, &[]), Stage::Starting);
+}
+
+#[test]
+fn is_back_soon_after_the_window_was_closed() {
+    let mut watch = child(10);
+    watch.window = Some(true);
+    watch.look(at(4), true, &[process(10, 1, "cake")]);
+    assert_eq!(watch.look(at(5), false, &[]), Stage::Ended(at(4)));
+}
+
+#[test]
 fn a_program_can_be_gone_before_the_first_look() {
     assert_eq!(child(10).look(at(3), false, &[]), Stage::Ended(at(0)));
 }
@@ -75,11 +101,11 @@ fn looks_at_everything_only_when_needed() {
     let mut watch = child(10);
     let cake = [process(10, 1, "cake")];
     watch.look(at(0), true, &cake);
-    assert!(!watch.unchanged(at(5), |_, _| true), "it may still hand over");
+    assert!(!watch.unchanged(at(5), false, |_, _| true), "it may still hand over");
     watch.look(at(40), true, &cake);
-    assert!(watch.unchanged(at(45), |pid, started| (pid, started) == (10, 10)));
-    assert!(!watch.unchanged(at(46), |_, _| false));
-    assert!(!watch.unchanged(at(51), |_, _| true), "a full look is due");
+    assert!(watch.unchanged(at(45), false, |pid, started| (pid, started) == (10, 10)));
+    assert!(!watch.unchanged(at(46), false, |_, _| false));
+    assert!(!watch.unchanged(at(51), false, |_, _| true), "a full look is due");
     assert_eq!(watch.look(at(47), false, &[]), Stage::Running);
     assert_eq!(watch.look(at(48), false, &[]), Stage::Ended(at(45)));
 }
@@ -94,7 +120,7 @@ fn a_browser_left_open_is_not_the_game() {
 }
 
 #[test]
-fn a_reused_number_has_no_heirs() {
+fn a_reused_process_id_has_no_children() {
     let mut watch = child(10);
     watch.look(at(0), true, &[process(10, 1, "cake")]);
     let other = [Process { started: 500, ..process(10, 1, "other") }, Process { started: 501, ..process(11, 10, "x") }];
@@ -122,7 +148,7 @@ fn waits_for_a_store_that_updates_first() {
     assert_eq!(watch.look(at(5), false, std::slice::from_ref(&store)), Stage::Starting);
     assert_eq!(watch.look(at(100), false, std::slice::from_ref(&store)), Stage::Slow);
     assert_eq!(watch.look(at(300), false, &[store.clone(), setup]), Stage::Running);
-    // Gone after a moment, so it may only have been a step on the way.
+    // It ended after a moment, so it may only have been a step on the way.
     assert_eq!(watch.look(at(308), false, std::slice::from_ref(&store)), Stage::Running);
     assert_eq!(watch.look(at(313), false, &[store]), Stage::Ended(at(0)));
 }
@@ -174,7 +200,7 @@ fn gives_up_on_a_game_that_never_appears() {
 }
 
 #[test]
-fn the_registry_is_enough() {
+fn steam_games_are_recognised_without_processes() {
     let mut watch = Watch::new(Signs { steam: Some(620), ..Signs::default() }, &[]);
     assert_eq!(watch.look(at(20), true, &[]), Stage::Running);
     assert_eq!(watch.look(at(60), true, &[]), Stage::Running);
@@ -211,10 +237,10 @@ fn signs_depend_on_the_store() {
     assert!(known(Source::Lutris, "lutris:rungameid/1", None));
     assert!(known(Source::Epic, "heroic://launch/legendary/Quail", Some("/games/epic/Quail")));
     assert!(!known(Source::Epic, "heroic://launch/legendary/Quail", None));
-    // Far too much runs from here.
+    // Far too many programs run from here.
     assert!(!known(Source::Ubisoft, "uplay://launch/1/0", Some("/")));
 
-    // Shortcuts in Steam can name a folder of the system.
+    // Shortcuts in Steam can name a system folder.
     for shared in ["C:/Windows", "C:/Windows/System32", "D:/WINDOWS/System32/", "/usr/bin"] {
         let signs = uri(Source::Ubisoft, "uplay://launch/1/0", Some(shared));
         assert_eq!(signs, Signs::default(), "{shared}");
@@ -237,12 +263,12 @@ fn lutris_names_its_wrapper_after_the_game() {
     assert_eq!(watch.look(at(2), false, &[process(5, 1, "lutris-wrapper: Cake")]), Stage::Running);
 }
 
-/// Real programs, but ones that only wait.
+/// Uses real programs that only wait.
 #[cfg(target_os = "linux")]
 #[test]
-fn follows_a_real_program_to_its_heir() {
+fn follows_a_real_program_to_its_child() {
     use std::process::Command;
-    // The first program ends at once, and leaves another one behind for a moment.
+    // The first program ends at once, and leaves another one running for a moment.
     let mut command = Command::new("sh");
     command.args(["-c", "sleep 0.7 & exit 0"]);
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -256,6 +282,24 @@ fn follows_a_real_program_to_its_heir() {
     std::thread::sleep(Duration::from_millis(900));
     assert_eq!(session.look(), Stage::Running, "still in the short wait for a restart");
     assert_eq!(session.watch.seen.unwrap().1, seen);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn is_over_once_it_was_stopped() {
+    let dir = crate::testing::TempDir::new("stopped");
+    let script = dir.program("cake.sh");
+    std::fs::write(&script, "#!/bin/sh\nsleep 5\ntouch \"$0.done\"\n").unwrap();
+    let game = game(Source::Local, LaunchTarget::Exe { path: script.clone(), args: vec![] }, None);
+    let mut command = std::process::Command::new(&script);
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let before = Before::now(&game);
+    let mut session = Session::new(&game, command.spawn().unwrap(), before, None);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(session.look(), Stage::Running);
+    assert_eq!(session.stopper().ask(), Ok(1));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(matches!(session.look(), Stage::Ended(_)), "its timer still runs");
 }
 
 #[test]
@@ -277,11 +321,39 @@ fn finds_minecraft_behind_its_launcher() {
 fn sees_games_that_were_started_elsewhere() {
     let exe = |path: &str| LaunchTarget::Exe { path: path.into(), args: vec![] };
     let own = game(Source::Local, exe("/games/Cake.exe"), Some("/games"));
-    assert!(is_among(&own, &[process(5, 1, "Z:\\games\\cake.exe")]));
-    assert!(is_among(&own, &[process(5, 1, "wine|/games/Cake.exe")]));
-    assert!(!is_among(&own, &[process(5, 1, "/games/other"), process(0, 0, "")]));
+    assert!(runs_among(&own, &[process(5, 1, "Z:\\games\\cake.exe")]));
+    assert!(runs_among(&own, &[process(5, 1, "wine|/games/Cake.exe")]));
+    assert!(!runs_among(&own, &[process(5, 1, "/games/other"), process(0, 0, "")]));
     let steam = game(Source::Steam, LaunchTarget::Uri("steam://rungameid/10".into()), Some("/steam/common/Cake"));
-    assert!(!is_among(&steam, &[process(5, 1, "bash")]));
+    assert!(!runs_among(&steam, &[process(5, 1, "bash")]));
     #[cfg(target_os = "linux")]
-    assert!(is_among(&steam, &[process(5, 1, "reaper|SteamLaunch|AppId=10")]));
+    assert!(runs_among(&steam, &[process(5, 1, "reaper|SteamLaunch|AppId=10")]));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn says_what_the_store_does_and_waits_for_it() {
+    let start = Start::default();
+    start.follow(true, true);
+    start.tell(Wait::Shaders(None));
+    assert_eq!(waits(Stage::Missing, &start, true), Stage::Waiting(Wait::Shaders(None)));
+    start.tell(Wait::Question);
+    assert_eq!(waits(Stage::Slow, &start, true), Stage::Waiting(Wait::Question));
+    start.tell(Wait::Steam);
+    assert_eq!(waits(Stage::Missing, &start, true), Stage::Missing);
+    assert_eq!(waits(Stage::Slow, &start, true), Stage::Slow);
+    // The game runs before its window is there.
+    assert_eq!(waits(Stage::Running, &start, true), Stage::Opening);
+    assert_eq!(waits(Stage::Running, &start, false), Stage::Running);
+    let ended = Stage::Ended(Duration::from_secs(70));
+    assert_eq!((waits(ended, &start, true), waits(ended, &start, false)), (Stage::Missing, ended));
+    // Without a watch for the window.
+    start.stop_looking();
+    assert_eq!(waits(Stage::Running, &start, true), Stage::Running);
+    start.window_seen();
+    assert_eq!(waits(ended, &start, true), ended);
+    assert!(start.went_well());
+    start.fail();
+    assert!(!start.went_well());
+    assert_eq!(waits(Stage::Starting, &start, true), Stage::Missing);
 }

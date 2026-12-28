@@ -1,33 +1,34 @@
-//! The question: three lines with a word to change in each, and the button.
+//! The question: three lines with one word to change in each, and the button.
 use super::{
-    super::{Screen, differs, home},
+    super::{Screen, differs},
     row,
 };
 use crate::{
     input::Click,
-    motion::{Feel, Spring, Still},
-    parts::{Fade, Flow, Icon, Inside, Line, Paint, Pose, Press, Word, at, icon, label, main_button, pill},
+    motion::{Feel, Spring},
+    parts::{Fade, Flow, Icon, Inside, Line, Press, Word, at, icon, label, main_button, pill, wrapped},
     picker::{LINES, Step},
     state::{Action, App},
     theme,
+    views::kit::Kit,
 };
 use bevy::prelude::*;
 use onlauncher_core::{Company, Mood, SpareTime};
 
 const LEADS: [&str; LINES] = ["I have", "to play", "and want"];
-/// Middle of the lines and of the button, on a screen that is 1080 high.
+/// Centres of the lines and of the button, on a screen that is 1080 high.
 const MIDDLES: [f32; LINES + 1] = [332.0, 474.0, 616.0, 774.0];
 const PILL: f32 = 112.0;
 /// Between the first words of a line and the pill, and from its edge to the word in it.
 const GAP: f32 = 26.0;
 const PADDING: f32 = 44.0;
 const EDGE: f32 = 2.5;
-/// Letters of the lines, and what stays free in front of the covers.
+/// Sizes of the letters, and the free space before the covers.
 const SIZES: [f32; 4] = [76.0, 66.0, 56.0, 50.0];
 const FREE: f32 = 24.0;
-/// Bold letters this large stand closer than the usual estimate.
+/// Bold letters of this size are narrower than the usual estimate.
 const BOLD: f32 = 0.92;
-/// Width of the signs that the word can be changed.
+/// Width of the arrows that show that the word can be changed.
 const SIGNS: f32 = 50.0;
 
 struct Parts {
@@ -47,32 +48,23 @@ pub struct Memory {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     app: Res<App>,
     window: Single<&Window>,
     scale: Res<UiScale>,
     screens: Query<(Entity, &Screen)>,
-    children: Query<&Children>,
-    mut flows: Query<&mut Flow>,
-    mut paints: Query<&mut Paint>,
     mut lines: Query<&mut Line>,
-    mut fades: Query<&mut Fade>,
     mut words: Query<&mut Word>,
     mut nodes: Query<&mut Node>,
-    mut buttons: Query<(&mut Pose, &mut Outline)>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let picker = app.picker.as_ref().filter(|picker| picker.step == Step::Ask);
     let Some(picker) = picker else {
         if let Some(parts) = memory.parts.take() {
             for (order, row) in parts.rows.into_iter().enumerate() {
-                if let Ok(mut flow) = flows.get_mut(row) {
-                    flow.leave(order, Vec2::new(-120.0, 0.0));
-                }
+                kit.leave(row, order, Vec2::new(-120.0, 0.0));
             }
         }
         *memory = default();
@@ -80,7 +72,8 @@ pub fn update(
     };
     if memory.parts.is_none() {
         let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Picker) else { return };
-        memory.parts = Some(spawn(&mut commands, screen, app.answer_words(), picker.count(), window.size() / scale.0));
+        memory.parts =
+            Some(spawn(&mut kit.commands, screen, app.answer_words(), picker.count(), window.size() / scale.0));
         memory.lit[picker.line.min(LINES)] = Spring::rest(1.0);
     }
     let Some(parts) = &memory.parts else { return };
@@ -99,45 +92,27 @@ pub fn update(
     }
     for index in 0..LINES {
         let on = picker.line == index && !app.menu;
-        memory.lit[index].follow(on as u8 as f32, still.feel(Feel::QUICK), dt);
+        memory.lit[index].follow(on as u8 as f32, kit.still.feel(Feel::QUICK), dt);
         let light = memory.lit[index].at.clamp(0.0, 1.0);
         let pill = parts.pills[index];
-        if let Ok(mut fill) = paints.get_mut(pill) {
-            fill.set_if_neq(Paint(theme::WHITE.with_alpha(light)));
-        }
         if let Ok(mut line) = lines.get_mut(pill) {
             line.set_if_neq(Line(theme::OUTLINE.with_alpha(0.7 + 0.3 * light)));
         }
-        for part in children.iter_descendants(pill) {
-            if let Ok(mut paint) = paints.get_mut(part) {
-                paint.set_if_neq(Paint(theme::WHITE.mix(&theme::DARK, light)));
-            }
-        }
+        kit.light_up(pill, light);
         let width = px((SIGNS * light).round());
         if let Ok(mut node) = nodes.get_mut(parts.signs[index])
             && node.width != width
         {
             node.width = width;
         }
-        if let Ok(mut fade) = fades.get_mut(parts.signs[index]) {
-            fade.set_if_neq(Fade(light));
-        }
+        kit.fade(parts.signs[index], light);
     }
     let on = picker.line == LINES && !app.menu;
     memory.lit[LINES].follow(on as u8 as f32, Feel::POP, dt);
     let light = memory.lit[LINES].at;
     let possible = if picker.count() == 0 { 0.4 } else { 1.0 };
-    if let Ok((mut pose, mut ring)) = buttons.get_mut(parts.button) {
-        let wanted = Pose { scale: Vec2::splat(1.0 + 0.04 * light), ..*pose };
-        pose.set_if_neq(wanted);
-        let color = theme::WHITE.with_alpha(light.clamp(0.0, 1.0) * possible);
-        if ring.color != color {
-            ring.color = color;
-        }
-    }
-    if let Ok(mut fade) = fades.get_mut(parts.button) {
-        fade.set_if_neq(Fade(possible));
-    }
+    kit.ring(parts.button, light, possible);
+    kit.fade(parts.button, possible);
 }
 
 fn fitting(count: usize) -> String {
@@ -148,14 +123,14 @@ fn fitting(count: usize) -> String {
     }
 }
 
-/// Where the longest line ends that can be chosen, in the words that `say` finds.
+/// The end of the longest possible line, in the language of `say`.
 fn end(size: f32, say: impl Fn(&str) -> String) -> f32 {
     let answers = [
         SpareTime::ALL.map(|one| one.label()).to_vec(),
         Company::ALL.map(|one| one.label()).to_vec(),
         Mood::ALL.map(|one| one.label()).to_vec(),
     ];
-    let wide = |words: &str| home::wrapped(&say(words), size, f32::INFINITY).map_or(0.0, |(width, _)| width * BOLD);
+    let wide = |words: &str| wrapped(&say(words), size, f32::INFINITY).map_or(0.0, |(width, _)| width * BOLD);
     let lines =
         LEADS.iter().zip(&answers).map(|(lead, all)| wide(lead) + all.iter().map(|one| wide(one)).fold(0.0, f32::max));
     theme::EDGE + lines.fold(0.0, f32::max) + GAP + 2.0 * (PADDING * size / SIZES[0] + EDGE) + SIGNS
@@ -208,8 +183,7 @@ fn spawn(commands: &mut Commands, screen: Entity, answers: [&'static str; LINES]
             commands.spawn(((icon(sign, 32.0, theme::DARK), Inside), ChildOf(signs[index])));
         }
     }
-    let ring = Outline { width: px(3), offset: px(5), color: Color::NONE };
-    let button = (main_button("Pick a game", Icon::Dice), ring, Fade(1.0), Click(Action::Play), ChildOf(rows[LINES]));
+    let button = (main_button("Pick a game", Icon::Dice), Fade(1.0), Click(Action::Play), ChildOf(rows[LINES]));
     let button = commands.spawn(button).id();
     let node = Node { margin: px(14).left(), ..default() };
     let count = commands.spawn((Word::new(fitting(count), 26.0, 600), node, ChildOf(rows[LINES]))).id();
@@ -224,7 +198,7 @@ mod tests {
     fn no_line_reaches_the_covers_in_any_language() {
         for language in 0..6 {
             let say = |words: &str| crate::words::say_in(words, language);
-            // From the narrowest screen on.
+            // Starting with the narrowest screen.
             for width in [1500.0, 1728.0, 1920.0, 2580.0] {
                 let size = fitting_size(width, say);
                 assert!(end(size, say) + FREE <= row::fan_from(width), "language {language} at {width}");

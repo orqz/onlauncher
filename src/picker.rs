@@ -1,26 +1,26 @@
 //! "What should I play?": three answers, then one game. Drawn by `views::picker`.
 //!
-//! The game is chosen before anything moves. The drawing says when the covers have come to rest.
+//! The game is chosen before the animation starts. The drawing reports when the covers have stopped.
 use crate::{
     sound::Cue,
     state::{Action, App},
-    stock::now,
     worker::Worker,
 };
 use onlauncher_core::{
     Company, Game, Mood, SpareTime,
+    history::now,
     library::suggest::{pick, wheel},
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Lines of the question, and then the button.
 pub const LINES: usize = 3;
-/// Covers that lie next to the question.
+/// Covers next to the question.
 pub const FAN: usize = 5;
-/// Covers that go by until the winner, and those that follow it so that the row never ends.
+/// Covers that pass before the winner, and those after it so that the row does not end.
 const STOPS: usize = 26;
 const AFTER: usize = 5;
-/// Other games to choose from in the end.
+/// Alternatives next to the result.
 const OTHERS: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,37 +34,37 @@ pub struct Picker {
     pub step: Step,
     /// The line in focus, or the button.
     pub line: usize,
-    /// Games that fit the answers, as indices into `App::games`, and how likely each is.
+    /// Games that fit the answers, as indices into `App::games`, and their weights.
     chances: Vec<(usize, u32)>,
-    /// The first of them, for the fan.
+    /// The first of them, for the covers next to the question.
     pub fan: Vec<usize>,
-    /// The row that goes by. It starts with the fan.
+    /// The covers that pass. It starts with the fan.
     pub row: Vec<usize>,
-    /// The place in it where the winner is.
+    /// The place of the winner in it.
     pub stop: usize,
-    /// The winner once it is known to the user, so that everything else can treat it like a selected game.
+    /// The winner once it is visible, so that other code can treat it like a selected game.
     won: Vec<usize>,
     pub others: Vec<usize>,
-    /// Shown before, so they do not come again.
+    /// Results so far, which do not come again.
     before: Vec<usize>,
-    /// What is in focus on the result: the two buttons, then the other games.
+    /// The focus on the result: the two buttons, then the alternatives.
     pub at: usize,
-    /// The user does not want to wait.
+    /// The user skipped the animation.
     pub hurry: bool,
-    /// How many times it was asked, to tell one spin from the next.
+    /// Counts the spins, to tell one from the next.
     pub round: u32,
-    /// The answers as they were for this result.
+    /// The answers that led to this result.
     pub tag: String,
-    /// Up to two sentences on why this game.
+    /// Up to two sentences on the reasons for this game.
     pub reasons: Vec<String>,
 }
 
-/// What a [`Picker`] was about by id, while the games around it change.
+/// The content of a [`Picker`] by id, for when the list of games changes.
 pub struct Names {
     won: Option<String>,
     others: Vec<String>,
     before: Vec<String>,
-    /// Every place of the row, also those of games that are gone.
+    /// Every place of the row, including games that are gone.
     row: Vec<String>,
 }
 
@@ -85,9 +85,9 @@ impl Picker {
     }
 }
 
-fn seed() -> u64 {
-    // A script has to see the same thing every time.
-    if onlauncher_core::desk::is_scripted() || cfg!(test) {
+pub fn seed() -> u64 {
+    // Tests need the same result every time.
+    if cfg!(test) {
         return 7;
     }
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |time| time.as_nanos() as u64)
@@ -137,13 +137,13 @@ impl App {
         }
         let mut chances = self.all().answers(&self.config.library.ask, &self.history, now());
         chances.sort_by_key(|(_, chance)| std::cmp::Reverse(*chance));
-        // Those with a cover make the better fan.
+        // Games with a cover come first in the fan.
         let mut fan: Vec<usize> = chances.iter().map(|(at, _)| *at).collect();
         fan.sort_by_key(|&at| self.cover(&self.games[at]).is_none());
         fan.truncate(FAN);
         let Some(picker) = &mut self.picker else { return };
         picker.fan = fan;
-        // The likeliest lies on top, in the middle.
+        // The most likely one is on top, in the centre.
         for (from, to) in [(0, 2), (1, 3)] {
             if to < picker.fan.len() {
                 picker.fan.swap(from, to);
@@ -153,19 +153,19 @@ impl App {
         self.touch();
     }
 
-    /// The list of games was made anew.
+    /// Called after the list of games was rebuilt.
     pub fn refill_picker(&mut self, names: Names) {
         let find = |id: &String| self.games.iter().position(|game| game.id == *id);
         let all = |ids: &[String]| ids.iter().filter_map(find).collect::<Vec<_>>();
         let (won, others, before) = (names.won.as_ref().and_then(find), all(&names.others), all(&names.before));
-        // The winner stands in for games that are gone, so that all others keep their places.
+        // The winner replaces games that are gone, so that all others keep their places.
         let row = won.map(|won| names.row.iter().map(|id| find(id).unwrap_or(won)).collect::<Vec<_>>());
         let Some(picker) = &mut self.picker else { return };
         (picker.others, picker.before) = (others, before);
         picker.at = picker.at.min(1 + picker.others.len());
         match won.zip(row) {
             Some((won, row)) if picker.step == Step::Result => (picker.won, picker.row) = (vec![won], row),
-            // Nothing in the row is where it was.
+            // The row is no longer valid.
             _ => (picker.step, picker.row, picker.stop) = (Step::Ask, vec![], 0),
         }
         self.count_chances();
@@ -255,7 +255,7 @@ impl App {
             self.cue = Some(Cue::Edge);
             return;
         };
-        // It goes on from the cover that is in the middle.
+        // It continues from the cover in the centre.
         let mut row = match picker.step {
             Step::Result => picker.won.clone(),
             _ => picker.fan.clone(),
@@ -285,7 +285,7 @@ impl App {
         self.touch();
     }
 
-    /// The covers have come to rest.
+    /// Called when the covers have stopped.
     pub fn land_picker(&mut self) {
         let [time, company, mood] = self.answer_words();
         let Some(won) = self.picker.as_ref().and_then(|picker| picker.won.first().copied()) else { return };
@@ -320,6 +320,7 @@ mod tests {
     use super::*;
     use crate::{
         state::{Tab, tests::game},
+        testing::go,
         worker::Msg,
     };
     use onlauncher_core::Config;
@@ -329,10 +330,6 @@ mod tests {
         app.receive(Msg::Library((0..count).map(|n| game(&n.to_string(), n as u32 * 60, n)).collect()));
         app.act(Action::Picker, &Worker::default());
         app
-    }
-
-    fn go(app: &mut App, actions: &[Action]) {
-        actions.iter().for_each(|&action| app.act(action, &Worker::default()));
     }
 
     fn picker(app: &App) -> &Picker {
@@ -400,7 +397,7 @@ mod tests {
         assert!(now.step == Step::Result && now.row.iter().all(|at| *at < app.games.len()));
         assert_eq!((id(&app, now.row[now.stop]), id(&app, now.won()[0])), (won.clone(), won));
         assert_eq!((now.others.iter().map(|&at| id(&app, at)).collect::<Vec<_>>(), now.at), (vec![other], 2));
-        // Without the winner it asks again.
+        // Without the winner it returns to the question.
         app.receive(Msg::Library(vec![game("new", 0, 0)]));
         assert!(picker(&app).step == Step::Ask && picker(&app).row.is_empty() && picker(&app).fan == [0]);
     }

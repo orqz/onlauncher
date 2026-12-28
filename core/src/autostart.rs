@@ -38,7 +38,7 @@ pub(crate) fn desktop_quote(argument: &str) -> String {
 /// Passed to onlauncher when the system starts it, so that it can tell this from being opened by hand.
 pub const FLAG: &str = "--autostart";
 
-/// Whether this run was started by the system at login.
+/// Whether the system started this run at login.
 pub fn started_with_pc() -> bool {
     std::env::args_os().any(|arg| arg == FLAG)
 }
@@ -49,7 +49,6 @@ pub enum State {
     On,
     /// On, but for another copy, for example because onlauncher was moved. Turning it on again corrects this.
     OtherProgram(PathBuf),
-    /// It cannot be read or cannot work here, and why.
     Unavailable(String),
 }
 
@@ -65,12 +64,11 @@ pub fn status() -> Status {
     let state = state();
     let note = match state {
         State::Unavailable(_) => None,
-        _ => system::program().ok().and_then(|program| system::note(&program)),
+        _ => system::note(),
     };
     Status { state, note }
 }
 
-/// What to add to a desktop's own startup settings when it ignores the entry.
 pub fn command() -> Option<String> {
     #[cfg(not(any(windows, target_os = "macos")))]
     return xdg::program().ok().map(|program| xdg::shell_command(&program));
@@ -83,17 +81,18 @@ pub fn set(on: bool) -> io::Result<()> {
     if on { system::write(&system::program()?) } else { system::remove() }
 }
 
-/// Points the entry at the running program when the one it names is gone, for example because onlauncher was moved.
+/// Points our entries at the running program when the one they name is gone, for example because onlauncher was moved.
 /// Never turns anything on that was off. The program may be on a drive that is slow to answer.
 pub fn repair() -> io::Result<()> {
-    // The entry on this PC is none of the business of a test copy.
+    // Tests must not change the entries on this PC.
     if crate::desk::only_pretends() {
         return Ok(());
     }
-    correct(system::read()?, &system::program()?, system::write)
+    let program = system::program()?;
+    let own = system::read().and_then(|found| correct(found, &program, system::write));
+    watcher::repair(&program).and(own)
 }
 
-/// `found` is the program named by an active entry.
 fn correct(found: Option<String>, program: &str, write: impl FnOnce(&str) -> io::Result<()>) -> io::Result<()> {
     match compare(Ok(found), program) {
         State::OtherProgram(old) if is_gone(&old) => write(program),
@@ -108,7 +107,7 @@ fn state() -> State {
     }
 }
 
-/// `found` is the program named by an active entry.
+/// `found` is the program that an active entry names.
 fn compare(found: io::Result<Option<String>>, program: &str) -> State {
     match found {
         Ok(None) => State::Off,
@@ -214,7 +213,6 @@ mod tests {
         assert_eq!(after(Some(names(&gone))), Some(new.clone()));
         assert_eq!(after(Some(names(&other))), Some(other.clone()));
         assert_eq!(after(Some(names("onlauncher"))), Some("onlauncher".into()));
-        // Off stays off.
         assert_eq!(after(Some(names(&gone) + "Hidden=true\n")), None);
         assert_eq!(after(None), None);
         assert!(!entry.exists());

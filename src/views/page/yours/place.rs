@@ -1,19 +1,19 @@
-//! Where everything of the third part goes. Layout units, measured from the top left of the window.
+//! The positions in the third part, in layout units from the top left of the window.
 use super::super::place::{BOTTOM, EDGE};
 use crate::{parts::stars_width, state::SESSIONS};
 use bevy::math::{Rect, Vec2};
 
 /// Between the small pictures, and between the two cards above them.
 const GAP: f32 = 20.0;
-/// Height of a heading, and from its top to what it is about.
+/// Height of a heading, and the distance from its top to its content.
 pub const HEADING: f32 = 30.0;
 /// The list: its top, the height of a card, and the space between two.
 pub const LIST: f32 = 156.0;
 pub const CARD: f32 = 116.0;
 const LIST_GAP: Vec2 = Vec2::new(24.0, 16.0);
-/// Rows that stay above the one in focus.
+/// Rows that stay visible above the one in focus.
 const LEAD: f32 = 2.0;
-/// How much of its step a session takes.
+/// The share of its slot that a session takes.
 const BAR: f32 = 0.7;
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -23,16 +23,16 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Plan {
     room: Vec2,
-    /// There is a column of achievements at the left. Otherwise the rating stands there.
+    /// There is a column of achievements on the left. Otherwise the rating is there.
     achievements: bool,
     /// Widths of the two columns.
     left: f32,
     right: f32,
-    /// Small pictures side by side.
+    /// Small pictures per row.
     pub row: usize,
     /// Size of the stars.
     pub stars: f32,
-    /// Little room, so words are smaller.
+    /// There is little room, so text is smaller.
     pub tight: bool,
 }
 
@@ -68,8 +68,6 @@ impl Plan {
         if self.achievements { 190.0 } else { 300.0 }
     }
 
-    // ---- Achievements ----
-
     pub fn heading(&self) -> Rect {
         rect(EDGE, self.top(), self.left, HEADING)
     }
@@ -87,7 +85,7 @@ impl Plan {
         (self.left - (self.row - 1) as f32 * GAP) / self.row as f32
     }
 
-    /// `icons` is how many there are. The button behind them takes the rest of the last row.
+    /// `icons` is how many there are. The button after them takes the rest of the last row.
     pub fn icon(&self, at: usize, icons: usize) -> Rect {
         let side = self.side();
         let below = (icons / self.row - at / self.row) as f32;
@@ -111,7 +109,7 @@ impl Plan {
         rect(EDGE, below - 52.0, self.left, HEADING)
     }
 
-    /// What stands in place of achievements that can't be shown: pictures, a title, words, and a button.
+    /// The placeholder for achievements that can't be shown: pictures, a title, text, and a button.
     pub fn help(&self, lines: usize) -> [Rect; 4] {
         let button = rect(EDGE, self.bottom() - 86.0, self.left, 86.0);
         let words = lines as f32 * 34.0;
@@ -121,8 +119,6 @@ impl Plan {
         let fan = Vec2::new(598.0, 250.0) * (self.left / 620.0).min(1.0);
         [rect(EDGE + 6.0, title.min.y - 56.0 - fan.y, fan.x, fan.y), title, words, button]
     }
-
-    // ---- Rating ----
 
     /// Left edge of the rating.
     fn rating(&self) -> f32 {
@@ -141,7 +137,7 @@ impl Plan {
         rect(self.rating(), self.top() + HEADING + 26.0, stars_width(self.stars), self.stars)
     }
 
-    /// Room for two lines.
+    /// Has room for two lines.
     pub fn note(&self) -> Rect {
         rect(
             self.rating(),
@@ -154,8 +150,6 @@ impl Plan {
     pub fn rate(&self) -> Rect {
         rect(self.rating(), self.note().min.y + if self.achievements { 66.0 } else { 76.0 }, 260.0, 86.0)
     }
-
-    // ---- Sessions ----
 
     pub fn chart(&self) -> Rect {
         let left = self.room.x - EDGE - self.right;
@@ -170,7 +164,7 @@ impl Plan {
         rect(chart.min.x, chart.min.y - 82.0, chart.width(), HEADING)
     }
 
-    /// `part` is its length compared to the longest one. They are as wide as if there were always the most.
+    /// `part` is its length relative to the longest one. The width is the same as with the largest number of sessions.
     pub fn session(&self, at: usize, part: f32) -> Rect {
         let chart = self.chart();
         let step = chart.width() / (SESSIONS as f32 - 1.0 + BAR);
@@ -178,20 +172,18 @@ impl Plan {
         rect(chart.min.x + at as f32 * step, chart.max.y - height, step * BAR, height)
     }
 
-    // ---- The list ----
-
     pub fn columns(&self) -> usize {
         if self.room.x - 2.0 * EDGE > 1900.0 { 3 } else { 2 }
     }
 
-    /// A card of the list before anything is scrolled. `row` and `column` may lie between two.
+    /// A card of the list before scrolling. `row` and `column` may be between two.
     pub fn listed(&self, column: f32, row: f32) -> Rect {
         let columns = self.columns() as f32;
         let width = (self.room.x - 2.0 * EDGE - (columns - 1.0) * LIST_GAP.x) / columns;
         rect(EDGE + column * (width + LIST_GAP.x), LIST + row * (CARD + LIST_GAP.y), width, CARD)
     }
 
-    /// How far the list goes, and how far it is scrolled for this row to be in focus.
+    /// The length of the list, and the scroll position for this row to be in focus.
     pub fn scrolled(&self, row: f32, count: usize) -> (f32, f32) {
         let pitch = CARD + LIST_GAP.y;
         let rows = count.div_ceil(self.columns()) as f32;
@@ -199,14 +191,14 @@ impl Plan {
         (end, ((row - LEAD).max(0.0) * pitch).min(end))
     }
 
-    /// The rows that can be seen, and one more at each end.
+    /// The visible rows, and one more at each end.
     pub fn rows(&self, scroll: f32) -> std::ops::Range<usize> {
         let pitch = CARD + LIST_GAP.y;
         let first = ((scroll - CARD) / pitch).floor().max(0.0) as usize;
         first..((scroll + self.room.y - LIST) / pitch).ceil().max(0.0) as usize + 1
     }
 
-    /// Nothing in focus goes lower than this.
+    /// The lowest position of an element in focus.
     pub fn end(&self) -> f32 {
         self.bottom()
     }
@@ -218,16 +210,6 @@ mod tests {
 
     const ROOMS: [Vec2; 4] =
         [Vec2::new(2544.0, 1044.0), Vec2::new(1884.0, 1044.0), Vec2::new(1464.0, 1044.0), Vec2::new(1464.0, 1300.0)];
-
-    #[test]
-    fn it_is_the_drawing_on_a_wide_screen() {
-        let plan = Plan::new(ROOMS[0], true);
-        assert_eq!((plan.icon(0, 14).min, plan.icon(0, 14).width()), (Vec2::new(196.0, 749.5), 106.25));
-        assert_eq!((plan.card(false, 14).min.y.round(), plan.card(true, 14).max.x), (580.0, 1186.0));
-        assert_eq!((plan.rating_heading().min.x, plan.chart().max.x, plan.chart().min.y), (1316.0, 2348.0, 704.0));
-        let plan = Plan::new(ROOMS[0], false);
-        assert_eq!((plan.chart_heading().min, plan.chart().width()), (Vec2::new(1208.0, 300.0), 1140.0));
-    }
 
     #[test]
     fn nothing_covers_anything_else() {

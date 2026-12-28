@@ -1,11 +1,11 @@
-//! The PC itself. What a system has no way for here is reported as missing, and the interface leaves it out.
+//! The PC itself. What the system does not offer is reported as missing.
 use super::*;
 
 pub struct Real;
 
 impl Desk for Real {
     fn powers(&self) -> Vec<Power> {
-        // A program under development must not turn off the PC it is made on.
+        // A test build must not turn off the PC.
         if cfg!(debug_assertions) {
             return vec![];
         }
@@ -13,7 +13,7 @@ impl Desk for Real {
     }
 
     fn power(&self, power: Power) -> Result<(), String> {
-        if cfg!(debug_assertions) || is_scripted() {
+        if cfg!(debug_assertions) {
             return Err("Not in a test version".into());
         }
         system::power(power)
@@ -110,7 +110,7 @@ mod system {
     }
 
     pub fn powers() -> Vec<Power> {
-        // Anything but a plain yes would ask for a password, which a controller can't type there.
+        // Any other answer means that a password is asked for, which a controller can't type there.
         let allowed = |power: &Power| {
             let question = format!("Can{}", name(*power));
             let answer = ask("--system", &[&LOGIND[..], &[&question]].concat()).unwrap_or_default();
@@ -147,7 +147,7 @@ mod system {
             Power::Restart => "/r",
             Power::Off => "/s",
         };
-        // By its full path, so that nothing else of that name is started.
+        // The full path, so that no other program of that name is started.
         let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         run(&format!(r"{windows}\System32\shutdown.exe"), &[how, "/t", "0"])
             .map(drop)
@@ -160,7 +160,7 @@ mod system {
             let mut status: SYSTEM_POWER_STATUS = std::mem::zeroed();
             (GetSystemPowerStatus(&mut status) != 0).then_some(status)?
         };
-        // 128 stands for no battery, and 255 for not known.
+        // 128 means no battery, 255 not known.
         let known = status.BatteryFlag & 128 == 0 && status.BatteryLifePercent <= 100;
         known.then_some(Charge { percent: status.BatteryLifePercent, charging: status.ACLineStatus == 1 })
     }

@@ -1,8 +1,13 @@
-//! Steps aside while a game runs, and comes back when it closes.
+//! Hides onlauncher while a game runs, and shows it again afterwards.
 //!
-//! On Linux the window is closed instead of minimised: Wayland has no way to undo minimising, and
-//! some desktops, Hyprland among them, ignore it. The app itself keeps running without a window.
-use crate::{art::Art, single::Bell, state::App, worker::Worker};
+//! On Linux the window is closed instead of minimised: Wayland has no way to undo minimising, and some desktops, such
+//! as Hyprland, ignore it. The app itself keeps running without a window.
+use crate::{
+    art::Art,
+    single::InstanceLock,
+    state::{App, Stop},
+    worker::Worker,
+};
 use bevy::{
     prelude::*,
     window::{CursorOptions, ExitSystems, MonitorSelection, OnMonitor, PrimaryWindow, WindowMode, exit_on_all_closed},
@@ -11,7 +16,7 @@ use bevy::{
 use onlauncher_core::{
     history::{self, Recorder},
     overlay,
-    play::{Session, Stage, TOO_SHORT, spoken},
+    play::{Session, Stage, Start, TOO_SHORT, Wait, spoken},
 };
 use std::{
     sync::{Mutex, mpsc},
@@ -19,38 +24,45 @@ use std::{
 };
 
 const CLOSES_WINDOW: bool = cfg!(target_os = "linux");
-/// A game that took the focus is on screen, after at least this long.
+/// Seconds a game must have the focus before it counts as visible.
 const SETTLED: f32 = 1.0;
-/// Some games never take the focus from a full-screen window, so make room for them anyway.
+/// Some games never take the focus from a full-screen window, so onlauncher leaves anyway after this long.
 const PATIENCE: f32 = 8.0;
 /// Longest wait for the pictures when coming back.
 const PICTURES: f32 = 0.8;
-/// How long the interface has to come back in style.
+/// Length of the animation when coming back.
 const RETURN: f32 = 1.2;
-/// Going back to a game that already runs leaves this much time to say goodbye.
-const FAREWELL: f32 = 0.8;
-/// How long the interface has to turn dark before its window closes.
+/// Length of the animation before going back to a game that already runs.
+const RETURN_TO_RUNNING: f32 = 0.8;
+/// Length of the fade to dark before the window closes.
 pub const HANDOVER: f32 = 0.34;
-/// When coming back, the dark lifts this long before everything returns to its place.
+/// When coming back, the dark lifts this long before everything else moves in.
 const LANDING: f32 = 0.15;
-/// Minimising takes a moment, and the window may still have the focus for that long.
+/// A start that takes longer than this shows how to stop it.
+const SOON: f32 = 3.0;
+/// After this long a message says that the game is not there yet.
+const SLOW: f32 = 20.0;
+/// After this long the desktop is offered. onlauncher never goes there by itself.
+const LONG: f32 = 60.0;
+/// After this long the message in the library stops.
+const QUIET: f32 = 600.0;
+/// Minimising takes a moment, and the window may keep the focus for that long.
 const MINIMISING: f32 = 1.0;
-/// Presses meant for the game that just closed.
-const DEAF: f32 = 0.5;
+/// Ignores presses that were meant for the game that just closed.
+const IGNORE_INPUT: f32 = 0.5;
 
-/// Where onlauncher is between pressing Play and coming back. Everything that animates leaving
-/// and returning follows this.
+/// The phases between pressing Play and coming back. The animations of leaving and returning follow them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
     #[default]
     Home,
-    /// From pressing Play until the game is there. Goes back to `Home` when it fails.
+    /// From pressing Play until the game is there. Goes back to `Home` when the start fails.
     Starting,
     /// The game is there. The window fades to dark, then closes.
     Leaving,
-    /// The game has the screen, and nothing here is drawn.
+    /// The game has the screen, and nothing is drawn here.
     Gone,
-    /// Visible again since a moment. Input works, so nothing should wait for this to end.
+    /// Visible again for a moment. Input works, so nothing should wait for this to end.
     Returning,
 }
 
@@ -59,14 +71,14 @@ pub struct Trip {
     pub phase: Phase,
     /// Seconds spent in this phase.
     pub age: f32,
-    /// The screen saver is on, so everything floats off.
+    /// The screensaver is on.
     pub resting: bool,
 }
 
 impl Trip {
     /// True while input should be ignored.
-    pub fn is_deaf(&self) -> bool {
-        matches!(self.phase, Phase::Leaving | Phase::Gone) || self.phase == Phase::Returning && self.age < DEAF
+    pub fn ignores_input(&self) -> bool {
+        matches!(self.phase, Phase::Leaving | Phase::Gone) || self.phase == Phase::Returning && self.age < IGNORE_INPUT
     }
 
     /// True while the interface makes way for the game.
@@ -79,15 +91,15 @@ impl Trip {
     }
 }
 
-/// What the window looked like, to make the same one again.
+/// The settings of the window, to open the same one again.
 type Saved = (Window, CursorOptions);
 
 enum Place {
     Here,
-    /// Turning dark.
+    /// Fading to dark.
     Leaving,
     Away(Option<Saved>),
-    /// Loading what will be on screen.
+    /// Loading the pictures that will be on screen.
     Returning(Option<Saved>),
 }
 
@@ -97,12 +109,21 @@ struct Game {
     stage: Stage,
     /// When it was first seen running.
     since: f32,
-    /// Called back by the user while the game runs, so stay.
+    /// When Play was pressed.
+    begun: f32,
+    /// The last message: the stage, whether the game can be stopped, and the minutes so far.
+    said: Option<(Stage, bool, Option<u64>)>,
+    /// The user stopped it before it was there.
+    stopped: bool,
+    /// Its window was seen opening, so there is no need to wait for the focus.
+    opened: bool,
+    /// The user came back while the game runs, so onlauncher stays.
     called: bool,
-    /// When the user asked to go back to it, or pressed Play while it was already running.
+    /// When the user went back to the game, or pressed Play while it was already running.
     resumed: Option<f32>,
-    /// What was left out when it started, until the user is back to read it.
+    /// What was left out when it started. Shown when the user is back.
     note: Option<String>,
+    start: Start,
     #[cfg(target_os = "linux")]
     stopper: onlauncher_core::play::Stopper,
     news: Mutex<mpsc::Receiver<Stage>>,
@@ -115,17 +136,17 @@ pub struct Aside {
     moved: f32,
     game: Option<Game>,
     calls: Mutex<mpsc::Receiver<Option<String>>>,
-    /// The same from within onlauncher.
+    /// The user asked for onlauncher from within its own window.
     called: bool,
     /// Whether the window is closed for a game, and not minimised.
     closes: bool,
-    _bell: Option<Bell>,
+    _lock: Option<InstanceLock>,
 }
 
-pub fn plugin(app: &mut bevy::app::App, mut bell: Bell) {
+pub fn plugin(app: &mut bevy::app::App, mut lock: InstanceLock) {
     let (tx, calls) = mpsc::channel();
     let waker = (**app.world().resource::<EventLoopProxyWrapper>()).clone();
-    bell.listen(move |game| {
+    lock.listen(move |game| {
         let _ = tx.send(game);
         let _ = waker.send_event(WinitUserEvent::WakeUp);
     });
@@ -136,7 +157,7 @@ pub fn plugin(app: &mut bevy::app::App, mut bell: Bell) {
         calls: Mutex::new(calls),
         called: false,
         closes: CLOSES_WINDOW,
-        _bell: Some(bell),
+        _lock: Some(lock),
     })
     .init_resource::<Trip>()
     .add_systems(Update, (follow, step, travel).chain().after(crate::receive).before(crate::views::Draw))
@@ -147,7 +168,9 @@ pub fn plugin(app: &mut bevy::app::App, mut bell: Bell) {
 impl Aside {
     /// The game that is on the screen, or could be.
     pub fn running(&self, now: f32) -> Option<crate::over::Running> {
-        let game = self.game.as_ref().filter(|game| game.stage == Stage::Running)?;
+        let on_desktop = matches!(self.place, Place::Away(_));
+        let is_on = |stage: Stage| stage == Stage::Running || on_desktop && !stage.is_final();
+        let game = self.game.as_ref().filter(|game| is_on(game.stage))?;
         Some(crate::over::Running {
             title: game.title.clone(),
             played: now - game.since,
@@ -155,18 +178,18 @@ impl Aside {
         })
     }
 
-    /// Comes back although the game goes on.
+    /// Shows onlauncher while the game goes on.
     pub fn call(&mut self) {
         self.called = true;
     }
 }
 
-/// For everything that only matters when it can be seen.
+/// For systems that only matter while something is visible.
 pub fn is_here(aside: Res<Aside>) -> bool {
     matches!(aside.place, Place::Here | Place::Leaving)
 }
 
-/// Looks at the game from a thread of its own, which reports only what changed.
+/// Watches the game on its own thread, which reports only changes.
 fn follow(mut aside: ResMut<Aside>, time: Res<Time<Real>>, waker: Res<EventLoopProxyWrapper>, mut app: ResMut<App>) {
     let Some((game, session)) = app.started.take() else { return };
     let (tx, news) = mpsc::channel();
@@ -175,13 +198,14 @@ fn follow(mut aside: ResMut<Aside>, time: Res<Time<Real>>, waker: Res<EventLoopP
         app.say_later(note);
     }
     let resumed = session.was_running().then(|| time.elapsed_secs());
+    let start = session.start();
     #[cfg(target_os = "linux")]
     let stopper = session.stopper();
     let (waker, played) = (waker.clone(), game.clone());
     std::thread::spawn(move || {
         let recorder = history::record(&played);
         watch(session, recorder, |stage| {
-            // Nobody listens any more once another game was started.
+            // The receiver is gone once another game was started.
             if tx.send(stage).is_ok() {
                 let _ = waker.send_event(WinitUserEvent::WakeUp);
             }
@@ -192,21 +216,26 @@ fn follow(mut aside: ResMut<Aside>, time: Res<Time<Real>>, waker: Res<EventLoopP
         title: game.title,
         stage: Stage::Starting,
         since: time.elapsed_secs(),
+        begun: time.elapsed_secs(),
+        said: None,
+        stopped: false,
+        opened: false,
         called: false,
         resumed,
         note,
+        start,
         #[cfg(target_os = "linux")]
         stopper,
         news: Mutex::new(news),
     });
 }
 
-/// Goes on until the game ends, also when nobody listens, so that all of it is in the history.
+/// Goes on until the game ends, even without a receiver, so that the history is complete.
 fn watch(mut session: Box<Session>, mut recorder: Option<Recorder>, say: impl Fn(Stage)) {
     let mut before = None;
     loop {
         let stage = session.look();
-        // The history is read again as soon as the end is known, so it has to be written by then.
+        // The history is read again as soon as the end is reported, so it has to be written before.
         if let Some(recorder) = &mut recorder {
             recorder.see(stage);
         }
@@ -242,7 +271,7 @@ fn step(
         app.wanted = wanted.or(app.wanted.take());
     }
 
-    // Another game is starting. What happens to the one before no longer matters.
+    // Another game is starting, so the one before no longer matters.
     if app.playing.is_some()
         && aside.game.as_ref().is_some_and(|game| app.playing.as_ref() != Some(&game.id))
         && let Some(note) = aside.game.take().and_then(|game| game.note)
@@ -253,24 +282,52 @@ fn step(
     if let Some(game) = &mut aside.game {
         let news = game.news.get_mut().ok().and_then(|news| news.try_iter().last());
         if let Some(stage) = news.filter(|stage| *stage != game.stage) {
-            if stage == Stage::Running {
+            if matches!(stage, Stage::Opening | Stage::Running) {
                 game.since = now;
             }
+            if stage == Stage::Running {
+                game.opened = game.stage == Stage::Opening || game.start.has_window();
+                // A user who came back to wait for it wants to see it now.
+                game.called &= !game.opened;
+            }
+            // A program without a window that ran for a while and ended normally.
+            let mut is_fine = stage == Stage::Missing && game.stage == Stage::Opening && now - game.since > QUIET;
+            // The user closed it and needs no message.
+            is_fine |= matches!(stage, Stage::Ended(ran) if ran < TOO_SHORT && game.start.went_well());
             game.stage = stage;
-            tell(&game.title, stage, &mut game.note, &mut app);
+            if stage.is_final() {
+                // Long enough not to cause a message.
+                let said = if is_fine || game.stopped { Stage::Ended(TOO_SHORT) } else { stage };
+                tell(&game.title, said, None, &mut game.note, &mut app);
+                if game.stopped {
+                    app.say(format!("Stopped {}", crate::words::name(&game.title)));
+                }
+            }
+            app.store = game.start.can_show_store() && !matches!(stage, Stage::Running) && !stage.is_final();
             if stage.is_final() {
                 over = true;
                 app.playing = None;
-                app.land();
+                app.waits = None;
+                app.close_start_screen();
                 if stage != Stage::Unknown {
                     let _ = overlay::forget();
                 }
                 if matches!(stage, Stage::Ended(_)) {
-                    // Playing changes the playtime and the order.
+                    // The playtime and the order have changed.
                     app.rescan(&worker);
                 }
             }
         }
+    }
+
+    if let Some(game) = aside.game.as_mut().filter(|game| !game.stage.is_final()) {
+        show_progress(game, now, aside.closes, &mut app);
+    }
+
+    if std::mem::take(&mut app.shows_store)
+        && let Some(game) = &aside.game
+    {
+        game.start.show_store();
     }
 
     let elapsed = now - aside.moved;
@@ -293,6 +350,12 @@ fn step(
                 }
                 return;
             }
+            let wants_desktop = std::mem::take(&mut app.shows_desktop);
+            if wants_desktop && aside.game.as_ref().is_some_and(|game| !game.stage.is_final()) {
+                aside.place = Place::Leaving;
+                aside.moved = now;
+                return;
+            }
             let Some(game) = aside.game.as_mut().filter(|game| game.stage == Stage::Running) else { return };
             let ran = now - game.since;
             if std::mem::take(&mut app.resume) && game.called {
@@ -300,8 +363,8 @@ fn step(
                 game.resumed = Some(now);
             }
             let on_screen = match game.resumed {
-                Some(asked) => now - asked > FAREWELL,
-                None => ran > SETTLED && !window.focused || ran > PATIENCE,
+                Some(asked) => now - asked > RETURN_TO_RUNNING,
+                None => game.opened || ran > SETTLED && !window.focused || ran > PATIENCE,
             };
             if !game.called && on_screen {
                 aside.place = Place::Leaving;
@@ -311,7 +374,7 @@ fn step(
         Place::Leaving if over || called || aside.game.is_none() => {
             if let Some(game) = aside.game.as_mut().filter(|_| !over) {
                 game.called = true;
-                app.land();
+                app.close_start_screen();
             }
             aside.place = Place::Here;
             aside.moved = now;
@@ -326,7 +389,7 @@ fn step(
             } else {
                 window.set_minimized(true);
             }
-            // Once this window is really gone.
+            // After this window has closed.
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_millis(500));
                 onlauncher_core::typing::tidy(true);
@@ -343,15 +406,18 @@ fn step(
             if over || called || aside.game.is_none() {
                 if let Some(game) = aside.game.as_mut().filter(|_| !over) {
                     game.called = true;
-                    app.land();
-                    app.say(format!("{} is still running", crate::words::name(&game.title)));
+                    app.close_start_screen();
+                    match game.stage {
+                        Stage::Running => app.say(format!("{} is still running", crate::words::name(&game.title))),
+                        _ => game.said = None,
+                    }
                 }
                 art.bring_back(&worker);
                 aside.place = Place::Returning(saved.take());
                 aside.moved = now;
                 settings.unfocused_mode = UpdateMode::reactive_low_power(Duration::from_millis(16));
             } else if elapsed > 1.0 {
-                // The pictures are freed by now. Everything that matters wakes the app by itself.
+                // The pictures are freed by now. Every important event wakes the app by itself.
                 let resting = UpdateMode::reactive_low_power(Duration::from_secs(5));
                 if settings.unfocused_mode != resting {
                     settings.unfocused_mode = resting;
@@ -374,7 +440,7 @@ fn step(
         }
     }
 
-    // A game that loads often has the focus before it shows anything, and this is what is seen meanwhile.
+    // A game that loads often has the focus before it shows anything, so onlauncher is still visible.
     let pace = match aside.place {
         Place::Leaving => UpdateMode::Continuous,
         Place::Here if app.launching => UpdateMode::reactive_low_power(Duration::from_millis(16)),
@@ -415,22 +481,84 @@ fn saved(window: &Window, cursor: &CursorOptions, monitor: Option<&OnMonitor>) -
     (window, cursor.clone())
 }
 
-/// Says how it goes, for as long as onlauncher is still on screen.
-fn tell(title: &str, stage: Stage, note: &mut Option<String>, app: &mut App) {
+/// While the game is not there yet, shows how long it takes and what the user can do.
+fn show_progress(game: &mut Game, now: f32, closes: bool, app: &mut App) {
+    let waited = now - game.begun;
+    let is_opening = game.stage == Stage::Opening;
+    #[cfg(target_os = "linux")]
+    {
+        if std::mem::take(&mut app.stops) && is_opening {
+            let done = if game.stopper.may_force() { game.stopper.force() } else { game.stopper.ask() };
+            match done {
+                Ok(_) => (game.stopped, game.said) = (true, None),
+                Err(reason) => app.fail(reason),
+            }
+        }
+        app.stop = match game.stopped {
+            _ if !is_opening => None,
+            true => game.stopper.may_force().then_some(Stop::Force),
+            false => app.stop.or(Some(Stop::Ask)),
+        };
+    }
+    // Steam shows a window of its own while it is busy.
+    let is_alone = is_opening || !app.store && game.stage != Stage::Running;
+    app.desktop = is_alone && closes && waited > LONG;
+    // In the library the message stops after a while.
+    let minutes = (game.stage != Stage::Running && waited >= SLOW && (app.launching || waited < QUIET))
+        .then_some(waited as u64 / 60);
+    // For stopping it at once, the user has to see that a second press is needed.
+    let is_soon = is_opening && (waited >= SOON || app.stop == Some(Stop::Sure));
+    let news = Some((game.stage, is_soon, minutes));
+    if game.said == news {
+        return;
+    }
+    game.said = news;
+    if game.stopped && is_opening {
+        app.show_wait(Some(format!("Stopping {}", crate::words::name(&game.title))));
+    } else if is_soon && minutes.is_none() {
+        app.show_wait(Some(format!("Starting {}", crate::words::name(&game.title))));
+    } else {
+        tell(&game.title, game.stage, minutes, &mut game.note, app);
+    }
+}
+
+/// Shows the state of the start while onlauncher is still on screen. `minutes` is set once it takes long.
+fn tell(title: &str, stage: Stage, minutes: Option<u64>, note: &mut Option<String>, app: &mut App) {
     let title = crate::words::name(title);
     match stage {
-        // Also after a question was answered.
-        Stage::Starting => app.quiet(),
-        Stage::Running => app.quiet(),
-        Stage::Slow => app.hold(format!("Still waiting for {title}. Its store may be updating it or asking something")),
-        Stage::Asking => app.hold(format!("Steam wants to know something before {title} can start")),
+        Stage::Starting | Stage::Opening | Stage::Waiting(Wait::Unknown) => {
+            app.show_wait(minutes.map(|minutes| match minutes {
+                0 => format!("Still starting {title}"),
+                _ => {
+                    let time = spoken(Duration::from_secs(minutes * 60));
+                    format!("Still starting {title}, {time} so far. This can take a while the first time.")
+                }
+            }))
+        }
+        Stage::Running => app.show_wait(None),
+        Stage::Slow => {
+            app.show_wait(Some(format!("Still waiting for {title}. Its store may be updating it or asking something")))
+        }
+        Stage::Waiting(Wait::Steam) => app.show_wait(Some("Starting Steam".into())),
+        Stage::Waiting(Wait::Update) => app.show_wait(Some(format!("Steam is updating {title}"))),
+        Stage::Waiting(Wait::Shaders(None)) => {
+            app.show_wait(Some("Getting the graphics ready. This can take a while the first time.".into()));
+        }
+        Stage::Waiting(Wait::Shaders(Some(part))) => {
+            app.show_wait(Some(format!(
+                "Getting the graphics ready, {part}% done. This can take a while the first time."
+            )));
+        }
+        Stage::Waiting(Wait::Question) => {
+            app.show_wait(Some(format!("Steam wants to know something before {title} can start")))
+        }
         Stage::Ended(ran) if ran < TOO_SHORT => app.fail(format!("{title} closed right after it started")),
         Stage::Ended(ran) if ran.as_secs() < 60 => app.quiet(),
         Stage::Ended(ran) => app.say(format!("You played {title} for {}", spoken(ran))),
         Stage::Missing => app.fail(format!("{title} did not start")),
         Stage::Unknown => app.say(format!("Started {title}. onlauncher can't tell when it closes, so it stays open")),
     }
-    // Before that there is a game to look at.
+    // Before that the game covers the screen.
     if let Some(note) = note.take_if(|_| stage.is_final()) {
         app.say_later(note);
     }
@@ -445,10 +573,10 @@ mod tests {
         let mut state = App { config: default(), ..default() };
         let mut note = Some("The saves were not backed up.".to_owned());
         for stage in [Stage::Starting, Stage::Slow, Stage::Running] {
-            tell("Cake", stage, &mut note, &mut state);
+            tell("Cake", stage, None, &mut note, &mut state);
             assert!(note.is_some());
         }
-        tell("Cake", Stage::Ended(Duration::from_secs(600)), &mut note, &mut state);
+        tell("Cake", Stage::Ended(Duration::from_secs(600)), None, &mut note, &mut state);
         assert!(note.is_none() && state.toast.as_ref().is_some_and(|(words, _)| words.contains("You played")));
 
         let mut app = bevy::app::App::new();
@@ -457,7 +585,7 @@ mod tests {
             .init_resource::<Trip>()
             .init_resource::<Worker>()
             .init_resource::<crate::friends::Friends>();
-        app.add_systems(Update, crate::state::prices::tend);
+        app.add_systems(Update, crate::state::prices::update);
         app.world_mut().spawn(Window { focused: true, ..default() });
         app.update();
         let said = |app: &bevy::app::App| app.world().resource::<App>().toast.clone().map(|(words, _)| words);
@@ -484,9 +612,14 @@ mod tests {
             title: "Cake".into(),
             stage: Stage::Running,
             since: 0.0,
+            begun: 0.0,
+            said: None,
+            stopped: false,
+            opened: false,
             called: false,
-            resumed: Some(-FAREWELL),
+            resumed: Some(-RETURN_TO_RUNNING),
             note: None,
+            start: default(),
             #[cfg(target_os = "linux")]
             stopper: pretend().stopper(),
             news: Mutex::new(news),
@@ -499,7 +632,7 @@ mod tests {
             calls,
             called: false,
             closes: false,
-            _bell: None,
+            _lock: None,
         })
         .insert_resource(App { playing: Some("cake".into()), loading: false, ..default() })
         .insert_resource(Time::<Real>::new(std::time::Instant::now()))

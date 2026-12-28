@@ -1,62 +1,38 @@
 //! Friends: a small panel next to the games that grows into a large one.
 //!
-//! Everyone keeps their face. When somebody starts a game or the panel opens, the face travels to its new place and
-//! what stands around it changes: a row, a card with art, a line, or nothing. `places.rs` says where everyone belongs,
-//! `pieces.rs` builds what they are made of, and this file moves it.
+//! Everyone keeps their face. When somebody starts a game or the panel opens, the face moves to its new place and the
+//! content around it changes: a row, a card with art, a line, or nothing. `places.rs` calculates the positions,
+//! `pieces.rs` builds the parts, `person.rs` animates one person, and this file the panel.
 mod invite;
+mod person;
 mod pieces;
 mod places;
 
-use super::{EDGE, Layout, Screen, Side, Target, put};
+use super::{EDGE, Layout, Screen, Side, Target};
 use crate::{
     backdrop::Stage,
-    friends::{Friend, Friends, Group, Status},
+    friends::{Entry, Friends, Group},
     input::Click,
-    motion::{Feel, Spring, Still, snap, stretch},
-    parts::{Exit, Fade, Flow, Line, Paint, Picture, Pose},
+    motion::{Feel, Spring, snap, stretch},
+    parts::{Exit, Flow, Line, Picture},
     state::{Action, App, Zone},
     theme,
-    views::Portal,
+    views::{Portal, kit::Kit},
 };
-use bevy::prelude::*;
-use pieces::{Around, Face, Parts};
+use bevy::{platform::collections::HashMap, prelude::*};
+use person::{Person, Surroundings, dot};
+use pieces::Parts;
 pub use places::WIDTH;
-use places::{ART, FACE, Heading, Kind, Spot};
+use places::{Heading, Kind, Plan, Spot};
+use std::ops::Range;
 
-/// Where the open panel starts and how much it leaves free below, from the edges of the screen.
+/// Top of the open panel, and the space below it.
 const TOP: f32 = 158.0;
 const BELOW: f32 = 80.0;
-/// Seconds between one face and the next when they pop in.
+/// Seconds between two faces when they appear.
 const STEP: f32 = 0.04;
-/// How far beyond the view people are still built.
+/// How far outside the view people are still built.
 const SPARE: f32 = 160.0;
-
-struct Person {
-    id: String,
-    looks: Friend,
-    face: Face,
-    place: [Spring; 2],
-    size: Spring,
-    /// How much the person is here, for the colours of the face.
-    here: Spring,
-    dot: Color,
-    wait: f32,
-    around: Vec<Surroundings>,
-    click: Option<usize>,
-}
-
-/// What stands around a face now, or stood there until a moment ago.
-struct Surroundings {
-    spot: Spot,
-    /// The words it was built with.
-    words: [String; 2],
-    parts: Around,
-    seen: Spring,
-    art: Spring,
-    /// The face has been close, so there is no more waiting for it.
-    met: bool,
-    click: Option<usize>,
-}
 
 struct Title {
     group: Group,
@@ -81,44 +57,38 @@ pub struct Memory {
     people: Vec<Person>,
     titles: Vec<Title>,
     ghosts: Vec<Entity>,
-    /// Left, top, width, height and corners of the white plate.
+    /// Left, top, width, height and corner radius of the white plate.
     plate: [Spring; 5],
     lit: Spring,
     scroll: Spring,
-    /// Seconds until the last face that is on its way pops in, so that the next one comes after it.
+    /// Seconds until the last waiting face appears, so that the next one comes after it.
     late: f32,
     goal: f32,
     words: [Spring; 3],
     trouble: Spring,
-    /// What the texts say now: count, note and trouble.
+    /// The current texts: count, note and problem.
     said: [String; 3],
     clickable: bool,
 }
 
 pub fn update(
-    time: Res<Time>,
     app: Res<App>,
     friends: Res<Friends>,
-    still: Res<Still>,
     (layout, portal): (Res<Layout>, Res<Portal>),
     screens: Query<(Entity, &Screen)>,
     mut stage: ResMut<Stage>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut paints: Query<&mut Paint>,
     mut lines: Query<&mut Line>,
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
     mut pictures: Query<&mut Picture>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
-    let still = *still;
+    let dt = kit.dt();
     let memory = &mut *memory;
     if layout.side == Side::Nothing {
         if let Some(parts) = memory.parts.take() {
-            commands.entity(parts.panel).despawn();
+            kit.commands.entity(parts.panel).despawn();
         }
         *memory = default();
         stage.friends = 0.0;
@@ -128,7 +98,7 @@ pub fn update(
     let panel = &app.friends;
     let open = panel.open;
     let connected = layout.side != Side::Invite;
-    // Nobody is shown before they are sorted, which happens at the start of the frame.
+    // Nobody is shown before the list is sorted, which happens at the start of the frame.
     let people = if connected { panel.people.as_slice() } else { &[] };
     let closed_plan = places::closed(people, &friends, layout.side);
     let open_plan = if open { places::open(people, &friends) } else { default() };
@@ -136,14 +106,14 @@ pub fn update(
 
     // The panel itself.
     let trouble = open && friends.problem.is_some();
-    memory.trouble.follow(trouble as u8 as f32, still.feel(Feel::NORMAL), dt);
+    memory.trouble.follow(trouble as u8 as f32, kit.still.feel(Feel::NORMAL), dt);
     let foot = if trouble { places::TROUBLE } else { 0.0 };
     let most = layout.screen.y - TOP - BELOW;
     let shape = if !connected {
         [invite::SIZE.x, invite::SIZE.y, (layout.screen.y - invite::SIZE.y) / 2.0]
     } else if open {
         let height = plan.height + foot;
-        // Almost full looks like a mistake.
+        // A panel that is almost full height looks like a mistake.
         let height = if height > most - 40.0 { most } else { height };
         [places::WIDTH, height, TOP + (most - height) / 2.0]
     } else {
@@ -162,33 +132,35 @@ pub fn update(
             overflow: Overflow::clip(),
             ..default()
         };
-        let parts = pieces::panel(&mut commands, screen, node);
+        let parts = pieces::panel(&mut kit.commands, screen, node);
         // Comes in behind the games, which pass through its place.
         let arrive = Flow::arrive(9, Vec2::new(460.0, 0.0));
-        commands.entity(parts.panel).insert((arrive, Exit::towards(0, Vec2::new(places::WIDTH + EDGE + 40.0, 0.0))));
-        commands.entity(parts.plate).insert(Target(Zone::Friends));
+        kit.commands
+            .entity(parts.panel)
+            .insert((arrive, Exit::towards(0, Vec2::new(places::WIDTH + EDGE + 40.0, 0.0))));
+        kit.commands.entity(parts.plate).insert(Target(Zone::Friends));
         memory.parts = Some(parts);
     }
-    let Some(parts) = &memory.parts else { return };
+    let Some(&Parts { panel: frame, body, plate, .. }) = memory.parts.as_ref() else { return };
     let turned = open != memory.was_open;
     memory.was_open = open;
-    memory.open.follow(open as u8 as f32, still.feel(Feel::SOFT), dt);
+    memory.open.follow(open as u8 as f32, kit.still.feel(Feel::SOFT), dt);
     let opened = memory.open.at.clamp(0.0, 1.0);
-    // While the panel grows or shrinks everything in it goes along at the same pace.
+    // While the panel grows or shrinks everything in it moves at the same pace.
     let growing = (memory.open.at - open as u8 as f32).abs() > 0.01;
-    let pace = still.feel(if growing { Feel::SOFT } else { Feel::NORMAL });
+    let pace = kit.still.feel(if growing { Feel::SOFT } else { Feel::NORMAL });
     for (spring, wanted) in memory.shape.iter_mut().zip(shape) {
         spring.follow(wanted, pace, dt);
     }
     let [width, height, top] = memory.shape.map(|spring| spring.at.max(0.0));
-    if let Ok(mut node) = nodes.get_mut(parts.panel) {
+    if let Ok(mut node) = nodes.get_mut(frame) {
         let wanted = (px(width), px(height), px(top));
         if (node.width, node.height, node.top) != wanted {
             (node.width, node.height, node.top) = wanted;
         }
     }
-    put(&mut commands, &mut poses, parts.panel, portal.push(Screen::Library, IVec2::X), Vec2::ONE);
-    if let Ok(mut node) = nodes.get_mut(parts.body) {
+    kit.put(frame, portal.push(Screen::Library, IVec2::X), Vec2::ONE);
+    if let Ok(mut node) = nodes.get_mut(body) {
         let wanted = px(places::TROUBLE * memory.trouble.at);
         if node.bottom != wanted {
             node.bottom = wanted;
@@ -202,21 +174,20 @@ pub fn update(
     if clickable != memory.clickable {
         memory.clickable = clickable;
         match clickable {
-            true => commands.entity(parts.panel).insert(Click(Action::Friends)),
-            false => commands.entity(parts.panel).remove::<Click>(),
+            true => kit.commands.entity(frame).insert(Click(Action::Friends)),
+            false => kit.commands.entity(frame).remove::<Click>(),
         };
     }
 
     // The invitation to connect.
     if !connected {
-        let panel = parts.panel;
-        let invite = memory.invite.get_or_insert_with(|| invite::spawn(&mut commands, panel));
-        invite::update(invite, &app, still, dt, &mut poses, &mut lines, &mut pictures);
+        let invite = memory.invite.get_or_insert_with(|| invite::spawn(&mut kit.commands, frame));
+        invite::update(invite, &app, &mut kit, &mut lines, &mut pictures);
     } else if let Some(invite) = memory.invite.take() {
-        commands.entity(invite.root).entry::<Flow>().and_modify(|mut flow| flow.leave(0, Vec2::ZERO));
+        kit.commands.entity(invite.root).entry::<Flow>().and_modify(|mut flow| flow.leave(0, Vec2::ZERO));
     }
 
-    // How far the open panel is scrolled. A held direction moves the plate evenly from one to the next.
+    // The scroll position of the open panel. A held direction moves the plate evenly from one to the next.
     let view = shape[1] - foot;
     let at = panel.at;
     let area = |at: usize| plan.spots.get(at).copied().flatten().map(|spot| (spot.area, spot.radius));
@@ -239,14 +210,14 @@ pub fn update(
     if !growing {
         memory.scroll.at = memory.scroll.at.clamp(memory.goal - near, memory.goal + near);
     }
-    memory.scroll.follow(memory.goal, if growing { pace } else { still.feel(Feel::from(17.0)) }, dt);
+    memory.scroll.follow(memory.goal, if growing { pace } else { kit.still.feel(Feel::from(17.0)) }, dt);
     let scroll = snap(memory.scroll.at, layout.unit);
 
-    // The white plate. It starts as the row in the closed panel and grows with it.
+    // The white plate. It starts at a row of the closed panel and grows with it.
     if turned && open {
         memory.moved = false;
         let start = closed_plan.spots.get(at).copied().flatten().map(|spot| (spot.area, spot.radius)).or(target);
-        // One that is still fading out turns around from where it is.
+        // One that is still fading out turns around at its current place.
         if let Some((area, radius)) = start.filter(|_| memory.lit.at < 0.05) {
             memory.plate = [area.min.x, area.min.y, area.width(), area.height(), radius].map(Spring::rest);
         }
@@ -255,8 +226,8 @@ pub fn update(
     memory.was_at = at;
     if let Some((area, radius)) = target {
         let wanted = [area.min.x, area.min.y, area.width(), area.height(), radius];
-        let feel = still.feel(if open && memory.moved { Feel::QUICK } else { Feel::SOFT });
-        // A far jump starts close by instead of racing past everyone.
+        let feel = kit.still.feel(if open && memory.moved { Feel::QUICK } else { Feel::SOFT });
+        // A far jump starts close to its target instead of passing everyone.
         memory.plate[1].at = memory.plate[1].at.clamp(wanted[1] - near, wanted[1] + near);
         for (spring, wanted) in memory.plate.iter_mut().zip(wanted) {
             spring.follow(wanted, feel, dt);
@@ -266,361 +237,279 @@ pub fn update(
     memory.lit.follow(lit as u8 as f32, Feel::QUICK, dt);
     let [left, plate_top, wide, tall, round] = memory.plate.map(|spring| spring.at);
     let white = Rect::new(left, plate_top, left + wide, plate_top + tall);
-    if let Ok(mut node) = nodes.get_mut(parts.plate) {
+    if let Ok(mut node) = nodes.get_mut(plate) {
         let wanted = (px(wide), px(tall), BorderRadius::all(px(round.min(tall / 2.0).max(0.0))));
         if (node.width, node.height, node.border_radius) != wanted {
             (node.width, node.height, node.border_radius) = wanted;
         }
     }
-    show(&mut commands, &mut fades, parts.plate, memory.lit.at);
+    kit.fade(plate, memory.lit.at);
 
-    // Everyone who belongs somewhere near the view.
-    let visible = |top: f32| {
-        top > memory.scroll.at.min(memory.goal) - SPARE && top < memory.scroll.at.max(memory.goal) + view + SPARE
+    let now = Now {
+        friends: &friends,
+        people,
+        plan,
+        at,
+        open,
+        opened,
+        growing,
+        pace,
+        scroll,
+        view: memory.scroll.at.min(memory.goal) - SPARE..memory.scroll.at.max(memory.goal) + view + SPARE,
+        white,
+        lit: memory.lit.at,
+        tapped: kit.press(plate),
     };
-    // Drawing letters for the first time takes long, so only a few parts are built in one frame.
-    let mut builds = 3;
-    memory.late = (memory.late - dt).max(0.0);
-    for (index, entry) in people.iter().enumerate() {
-        let (Some(spot), Some(friend)) = (plan.spots.get(index).copied().flatten(), friends.list.get(entry.index))
-        else {
-            continue;
-        };
-        let old = memory.people.iter().position(|person| person.id == friend.id);
-        if old.is_none() && (builds == 0 || !visible(spot.face.y)) {
-            continue;
-        }
-        let person = match old {
-            Some(old) => &mut memory.people[old],
-            None => {
-                // New faces wait until the panel has room for them. Those met while scrolling are simply there.
-                let scrolled = open && !growing && memory.people.len() > 8;
-                let wait = if scrolled {
-                    0.0
-                } else {
-                    memory.late.max(match growing {
-                        true => 0.16,
-                        // The first faces wait for the panel.
-                        false if memory.people.is_empty() => 0.3,
-                        false => 0.1,
-                    })
-                };
-                let first = memory.people.is_empty();
-                if !scrolled {
-                    memory.late = wait + STEP;
-                }
-                builds -= 1;
-                memory.people.push(Person {
-                    id: friend.id.clone(),
-                    looks: friend.clone(),
-                    face: pieces::face(&mut commands, parts.faces, friend),
-                    // Who comes online slides in from the edge of the window.
-                    place: [spot.face.x + if scrolled || growing || first { 0.0 } else { 64.0 }, spot.face.y]
-                        .map(Spring::rest),
-                    size: Spring::rest(scrolled as u8 as f32),
-                    here: Spring::rest((entry.group != Group::Offline) as u8 as f32),
-                    dot: dot(friend.status),
-                    wait,
-                    around: vec![],
-                    click: None,
-                });
-                let Some(last) = memory.people.last_mut() else { continue };
-                last
-            }
-        };
-        if person.looks != *friend {
-            if person.looks.name != friend.name
-                && let Ok(mut letter) = texts.get_mut(person.face.letter)
-            {
-                letter.0 = friend.name.chars().take(1).flat_map(char::to_uppercase).collect();
-            }
-            if let Ok(mut picture) = pictures.get_mut(person.face.picture) {
-                picture.set(friend.avatar.clone());
-            }
-            person.looks = friend.clone();
-        }
-        // Other words get built anew and take the place of the old ones.
-        let below = match spot.kind {
-            Kind::Row | Kind::Card => friend.playing.as_ref().map(|playing| playing.title.as_str()).unwrap_or_default(),
-            Kind::Cell => friend.status.word(),
-            Kind::Face => "",
-        };
-        let fits = person
-            .around
-            .last()
-            .is_some_and(|last| last.spot.kind == spot.kind && last.words == [friend.name.as_str(), below]);
-        if !fits
-            && builds > 0
-            && let Some(built) = pieces::around(&mut commands, parts, friend, &spot)
-        {
-            builds -= 1;
-            // Only the words changed, so they change where they are.
-            let same = person.around.last().is_some_and(|last| last.spot.kind == spot.kind && last.met);
-            person.around.push(Surroundings {
-                spot,
-                words: [friend.name.clone(), below.into()],
-                parts: built,
-                seen: Spring::rest(0.0),
-                art: Spring::rest(0.0),
-                met: same,
-                click: None,
-            });
-        }
-        if let Some(last) = person.around.last_mut().filter(|last| last.spot.kind == spot.kind) {
-            last.spot = spot;
-            if let Some(art) = last.parts.art
-                && let Some(playing) = &friend.playing
-                && let Ok(mut picture) = pictures.get_mut(art)
-            {
-                let wide = playing.hero.as_ref().or(playing.cover.as_ref());
-                if picture.path() != wide {
-                    picture.set(wide.cloned());
-                }
-            }
-        }
-    }
+    memory.draw_people(&mut kit, &mut texts, &mut pictures, &now);
 
-    // Moves them. What the plate gives way by, those on it give way by too.
-    let tapped = poses.get(parts.plate).map_or(1.0, |pose| pose.press);
+    // The parts on the plate shrink together with it.
     let mut held = 1.0;
-    let places: bevy::platform::collections::HashMap<&str, usize> =
+    let places: HashMap<&str, usize> =
         people.iter().enumerate().map(|(index, entry)| (entry.id.as_str(), index)).collect();
     memory.people.retain_mut(|person| {
         let index = places.get(person.id.as_str()).copied();
-        let spot = index.and_then(|index| plan.spots.get(index).copied().flatten());
-        let leaving = spot.is_none();
-        person.wait -= dt;
-        if person.wait <= 0.0 || leaving {
-            let feel = if leaving { Feel::QUICK } else { Feel::POP };
-            person.size.follow(!leaving as u8 as f32, still.feel(feel), dt);
-        }
-        if let Some(spot) = spot.filter(|_| person.wait <= 0.0 || person.size.at > 0.0) {
-            person.place[0].follow(spot.face.x, pace, dt);
-            person.place[1].follow(spot.face.y, pace, dt);
-        }
-        let place = Vec2::new(person.place[0].at, person.place[1].at);
-        let gone = leaving && person.size.at < 0.02
-            || !leaving && !visible(place.y) && spot.is_some_and(|spot| !visible(spot.face.y));
-        if gone {
-            commands.entity(person.face.root).despawn();
-            for around in person.around.drain(..) {
-                remove(&mut commands, &around.parts);
-            }
-            return false;
-        }
-
-        let click = index.filter(|_| open);
-        let selected = open && index == Some(at);
-        let size = person.size.at.max(0.0);
-        // How much of the person the plate covers.
-        let own = spot.map(|spot| spot.area).unwrap_or_default();
-        let covered = own.intersect(white);
-        let covered = memory.lit.at * covered.width().max(0.0) * covered.height().max(0.0)
-            / (own.width() * own.height()).max(1.0);
-
-        let count = person.around.len();
-        let mut press = 1.0;
-        let mut index_in = 0;
-        person.around.retain_mut(|around| {
-            index_in += 1;
-            let current = index_in == count && spot.is_some_and(|spot| spot.kind == around.spot.kind);
-            let from = place - around.spot.face;
-            around.met |= current && person.wait <= 0.0 && from.length() < 70.0;
-            let shown = current && around.met;
-            around.seen.follow(shown as u8 as f32, if shown { Feel::from(13.0) } else { Feel::from(26.0) }, dt);
-            if !current && around.seen.at < 0.02 {
-                remove(&mut commands, &around.parts);
-                return false;
-            }
-            if around.seen.at > 0.04 {
-                around.art.follow(current as u8 as f32, still.feel(Feel::from(9.0)), dt);
-            }
-            if around.spot.kind != Kind::Row {
-                let click = click.filter(|_| current);
-                if around.click != click {
-                    around.click = click;
-                    match click {
-                        Some(index) => commands
-                            .entity(around.parts.top)
-                            .insert((Click(Action::Friend(index)), Pickable::default())),
-                        None => commands.entity(around.parts.top).insert(Pickable::IGNORE).remove::<Click>(),
-                    };
-                }
-            }
-            let own_press = poses.get(around.parts.top).map_or(1.0, |pose| pose.press);
-            // Cards are as wide as the panel, so they only go up and down.
-            let aside = if around.spot.kind == Kind::Card { 0.0 } else { from.x };
-            let spot_at = around.spot.area.min + Vec2::new(aside, from.y) - Vec2::Y * scroll;
-            let on_plate = if selected && current { tapped } else { 1.0 };
-            if current {
-                press = own_press * on_plate;
-                held = if selected { own_press } else { held };
-            }
-            for part in [around.parts.back, around.parts.light].into_iter().flatten() {
-                put(&mut commands, &mut poses, part, spot_at, Vec2::splat(own_press * on_plate));
-            }
-            put(&mut commands, &mut poses, around.parts.top, spot_at, Vec2::splat(on_plate));
-            for part in [around.parts.back, around.parts.light, Some(around.parts.top)].into_iter().flatten() {
-                show(&mut commands, &mut fades, part, around.seen.at);
-            }
-            if let Some(art) = around.parts.art {
-                put(&mut commands, &mut poses, art, Vec2::new(-ART.x * (1.0 - around.art.at), 0.0), Vec2::ONE);
-            }
-            true
-        });
-
-        // The face gives way together with what is around it, towards the same middle.
-        let own_face = spot.is_some_and(|spot| spot.kind == Kind::Face);
-        if own_face {
-            press = if selected { tapped } else { 1.0 };
-            held = if selected { poses.get(person.face.root).map_or(1.0, |pose| pose.press) } else { held };
-        }
-        let click = click.filter(|_| own_face);
-        if person.click != click {
-            person.click = click;
-            match click {
-                Some(index) => {
-                    commands.entity(person.face.root).insert((Click(Action::Friend(index)), Pickable::default()))
-                }
-                None => commands.entity(person.face.root).insert(Pickable::IGNORE).remove::<Click>(),
-            };
-        }
-        let half = Vec2::splat(FACE / 2.0);
-        let middle = own.center();
-        let settled = middle + (place + half - middle) * press - half;
-        put(&mut commands, &mut poses, person.face.root, settled - Vec2::Y * scroll, Vec2::splat(size * press));
-
-        // Colours: grey and faint while offline.
-        let status = person.looks.status;
-        let is_here = status != Status::Offline;
-        person.here.follow(is_here as u8 as f32, Feel::NORMAL, dt);
-        let here = person.here.at.clamp(0.0, 1.0);
-        tone(&mut paints, person.face.root, pieces::AWAY_FACE.mix(&theme::face(&person.looks.name), here));
-        tone(&mut paints, person.face.letter, theme::FAINT.mix(&theme::WHITE, here));
-        show(&mut commands, &mut fades, person.face.shade, 0.45 + 0.55 * here);
-        if is_here {
-            let part = 1.0 - (-14.0 * dt).exp();
-            let goal = dot(status);
-            let near = (person.dot.to_srgba().to_vec4() - goal.to_srgba().to_vec4()).length() < 0.004;
-            // Mixing alone never quite gets there, and would keep the screen busy.
-            person.dot = if near { goal } else { person.dot.mix(&goal, part) };
-        }
-        tone(&mut paints, person.face.dot, person.dot);
-        put(&mut commands, &mut poses, person.face.dot, Vec2::ZERO, Vec2::splat(here));
-        if let Ok(mut line) = lines.get_mut(person.face.dot) {
-            line.set_if_neq(Line(theme::DARK.mix(&theme::WHITE, covered.clamp(0.0, 1.0))));
-        }
-        true
+        person.follow(&mut kit, &mut lines, &now, index, &mut held)
     });
 
     let speed = memory.plate[1].speed() - memory.scroll.speed();
     let stretched = if growing { Vec2::ONE } else { stretch(speed) };
     let y = snap(plate_top, layout.unit) - scroll;
-    put(&mut commands, &mut poses, parts.plate, Vec2::new(left, y), stretched * held);
+    kit.put(plate, Vec2::new(left, y), stretched * held);
+    memory.head(&mut kit, &mut texts, &now);
+    memory.say(&mut kit, &mut texts, layout.side, &now);
+    memory.breathe(&mut kit, &now, turned);
+}
 
-    // Headings travel with the people below them.
-    for heading in &plan.headings {
-        if !memory.titles.iter().any(|title| title.group == heading.group) {
-            let (root, side) = pieces::heading(&mut commands, parts.light, heading);
-            let (top, seen) = (Spring::rest(heading.top), Spring::rest(0.0));
-            memory.titles.push(Title { group: heading.group, root, side, said: heading.count.to_string(), top, seen });
-        }
-    }
-    let focus = people.get(at).filter(|_| open);
-    memory.titles.retain_mut(|title| {
-        let heading: Option<&Heading> = plan.headings.iter().find(|heading| heading.group == title.group);
-        let seen = heading.is_some() && opened > 0.3;
-        title.seen.follow(seen as u8 as f32, if seen { Feel::NORMAL } else { Feel::QUICK }, dt);
-        if heading.is_none() && title.seen.at < 0.02 {
-            commands.entity(title.root).despawn();
-            return false;
-        }
-        if let Some(heading) = heading {
-            title.top.follow(heading.top, pace, dt);
-            // Faces alone don't say who it is, so the heading does.
-            let named = focus.filter(|entry| entry.group == Group::Offline && title.group == Group::Offline);
-            let name = named.and_then(|entry| friends.list.get(entry.index)).map(|friend| friend.name.clone());
-            tone(&mut paints, title.side, if name.is_some() { theme::WHITE } else { theme::MUTED });
-            say(
-                &mut texts,
-                title.side,
-                &mut title.said,
-                name.map(|name| crate::words::name(&name)).unwrap_or_else(|| heading.count.to_string()),
-            );
-        }
-        put(&mut commands, &mut poses, title.root, Vec2::new(0.0, title.top.at - scroll), Vec2::ONE);
-        show(&mut commands, &mut fades, title.root, title.seen.at);
-        true
-    });
+/// The values that everybody in the panel shares during one frame.
+struct Now<'a> {
+    friends: &'a Friends,
+    people: &'a [Entry],
+    plan: &'a Plan,
+    /// The person in focus.
+    at: usize,
+    open: bool,
+    /// How far the panel is open, and whether that is still changing.
+    opened: f32,
+    growing: bool,
+    pace: Feel,
+    scroll: f32,
+    /// People within these heights need to exist.
+    view: Range<f32>,
+    /// The plate, its visibility, and how far it is pressed.
+    white: Rect,
+    lit: f32,
+    tapped: f32,
+}
 
-    // The words of the closed panel, and those for when nobody is here.
-    let here = people.iter().take_while(|person| person.group != Group::Offline).count();
-    let problem = friends.problem.as_deref();
-    let count = if here > 0 { format!("{here} online") } else { String::new() };
-    let full = layout.side == Side::Full && !open && memory.open.at < 0.45;
-    let alone = here == 0 && !friends.loading;
-    let shown = [full, full && alone, open && opened > 0.3 && alone];
-    for (spring, shown) in memory.words.iter_mut().zip(shown) {
-        spring.follow(shown as u8 as f32, if shown { Feel::NORMAL } else { Feel::from(26.0) }, dt);
-    }
-    let [count_said, note_said, trouble_said] = &mut memory.said;
-    say(&mut texts, parts.count, count_said, count);
-    if alone {
-        say(&mut texts, parts.note, note_said, problem.unwrap_or("Nobody is online").into());
-    }
-    if let Some(problem) = problem {
-        say(&mut texts, parts.sentence, trouble_said, problem.into());
-    }
-    let [title, note, empty] = memory.words.map(|spring| spring.at);
-    for (part, seen) in [
-        (parts.title, title),
-        (parts.count, title),
-        (parts.note, note),
-        (parts.nobody, empty),
-        (parts.trouble, memory.trouble.at),
-    ] {
-        show(&mut commands, &mut fades, part, seen);
-    }
-
-    // Grey circles that breathe one after another while friends load.
-    if memory.ghosts.len() != plan.ghosts.len() || turned {
-        for ghost in memory.ghosts.drain(..) {
-            commands.entity(ghost).despawn();
-        }
-        memory.ghosts = plan.ghosts.iter().map(|place| pieces::ghost(&mut commands, parts.faces, *place)).collect();
-    }
-    for (at, ghost) in memory.ghosts.iter().enumerate() {
-        let wave = if still.0 { 0.0 } else { (time.elapsed_secs() * 3.4 - at as f32 * 0.7).sin() };
-        show(&mut commands, &mut fades, *ghost, 0.72 + 0.28 * wave);
+impl Now<'_> {
+    fn spot(&self, index: usize) -> Option<Spot> {
+        self.plan.spots.get(index).copied().flatten()
     }
 }
 
-fn dot(status: Status) -> Color {
-    match status {
-        Status::Online | Status::Offline => theme::ONLINE,
-        Status::Away => theme::AWAY,
-        Status::Busy => theme::BUSY,
+impl Memory {
+    /// Creates and moves everyone near the view, with the content around their faces.
+    fn draw_people(
+        &mut self,
+        kit: &mut Kit,
+        texts: &mut Query<&mut Text>,
+        pictures: &mut Query<&mut Picture>,
+        now: &Now,
+    ) {
+        let Some(parts) = &self.parts else { return };
+        // Drawing letters for the first time takes long, so only a few parts are built in one frame.
+        let mut builds = 3;
+        self.late = (self.late - kit.dt()).max(0.0);
+        for (index, entry) in now.people.iter().enumerate() {
+            let (Some(spot), Some(friend)) = (now.spot(index), now.friends.list.get(entry.index)) else { continue };
+            let old = self.people.iter().position(|person| person.id == friend.id);
+            if old.is_none() && (builds == 0 || !now.view.contains(&spot.face.y)) {
+                continue;
+            }
+            let person = match old {
+                Some(old) => &mut self.people[old],
+                None => {
+                    // New faces wait until the panel has room for them. While scrolling they appear at once.
+                    let scrolled = now.open && !now.growing && self.people.len() > 8;
+                    let wait = if scrolled {
+                        0.0
+                    } else {
+                        self.late.max(match now.growing {
+                            true => 0.16,
+                            // The first faces wait for the panel.
+                            false if self.people.is_empty() => 0.3,
+                            false => 0.1,
+                        })
+                    };
+                    let first = self.people.is_empty();
+                    if !scrolled {
+                        self.late = wait + STEP;
+                    }
+                    builds -= 1;
+                    self.people.push(Person {
+                        id: friend.id.clone(),
+                        looks: friend.clone(),
+                        face: pieces::face(&mut kit.commands, parts.faces, friend),
+                        // A friend who comes online slides in from the edge of the window.
+                        place: [spot.face.x + if scrolled || now.growing || first { 0.0 } else { 64.0 }, spot.face.y]
+                            .map(Spring::rest),
+                        size: Spring::rest(scrolled as u8 as f32),
+                        here: Spring::rest((entry.group != Group::Offline) as u8 as f32),
+                        dot: dot(friend.status),
+                        wait,
+                        around: vec![],
+                        click: None,
+                    });
+                    let Some(last) = self.people.last_mut() else { continue };
+                    last
+                }
+            };
+            if person.looks != *friend {
+                if person.looks.name != friend.name
+                    && let Ok(mut letter) = texts.get_mut(person.face.letter)
+                {
+                    letter.0 = friend.name.chars().take(1).flat_map(char::to_uppercase).collect();
+                }
+                if let Ok(mut picture) = pictures.get_mut(person.face.picture) {
+                    picture.set(friend.avatar.clone());
+                }
+                person.looks = friend.clone();
+            }
+            // New text is built separately and replaces the old one.
+            let below = match spot.kind {
+                Kind::Row | Kind::Card => {
+                    friend.playing.as_ref().map(|playing| playing.title.as_str()).unwrap_or_default()
+                }
+                Kind::Cell => friend.status.word(),
+                Kind::Face => "",
+            };
+            let fits = person
+                .around
+                .last()
+                .is_some_and(|last| last.spot.kind == spot.kind && last.words == [friend.name.as_str(), below]);
+            if !fits
+                && builds > 0
+                && let Some(built) = pieces::around(&mut kit.commands, parts, friend, &spot)
+            {
+                builds -= 1;
+                // Only the text changed, so it changes in place.
+                let same = person.around.last().is_some_and(|last| last.spot.kind == spot.kind && last.met);
+                person.around.push(Surroundings {
+                    spot,
+                    words: [friend.name.clone(), below.into()],
+                    parts: built,
+                    seen: Spring::rest(0.0),
+                    art: Spring::rest(0.0),
+                    met: same,
+                    click: None,
+                });
+            }
+            if let Some(last) = person.around.last_mut().filter(|last| last.spot.kind == spot.kind) {
+                last.spot = spot;
+                if let Some(art) = last.parts.art
+                    && let Some(playing) = &friend.playing
+                    && let Ok(mut picture) = pictures.get_mut(art)
+                {
+                    let wide = playing.hero.as_ref().or(playing.cover.as_ref());
+                    if picture.path() != wide {
+                        picture.set(wide.cloned());
+                    }
+                }
+            }
+        }
     }
-}
 
-fn remove(commands: &mut Commands, around: &Around) {
-    for part in [around.back, around.light, Some(around.top)].into_iter().flatten() {
-        commands.entity(part).despawn();
+    /// Headings move with the people below them.
+    fn head(&mut self, kit: &mut Kit, texts: &mut Query<&mut Text>, now: &Now) {
+        let Some(parts) = &self.parts else { return };
+        for heading in &now.plan.headings {
+            if !self.titles.iter().any(|title| title.group == heading.group) {
+                let (root, side) = pieces::heading(&mut kit.commands, parts.light, heading);
+                let (top, seen) = (Spring::rest(heading.top), Spring::rest(0.0));
+                self.titles.push(Title {
+                    group: heading.group,
+                    root,
+                    side,
+                    said: heading.count.to_string(),
+                    top,
+                    seen,
+                });
+            }
+        }
+        let focus = now.people.get(now.at).filter(|_| now.open);
+        self.titles.retain_mut(|title| {
+            let heading: Option<&Heading> = now.plan.headings.iter().find(|heading| heading.group == title.group);
+            let seen = heading.is_some() && now.opened > 0.3;
+            title.seen.follow(seen as u8 as f32, if seen { Feel::NORMAL } else { Feel::QUICK }, kit.dt());
+            if heading.is_none() && title.seen.at < 0.02 {
+                kit.commands.entity(title.root).despawn();
+                return false;
+            }
+            if let Some(heading) = heading {
+                title.top.follow(heading.top, now.pace, kit.dt());
+                // Faces alone don't show who it is, so the heading names the one in focus.
+                let named = focus.filter(|entry| entry.group == Group::Offline && title.group == Group::Offline);
+                let name = named.and_then(|entry| now.friends.list.get(entry.index)).map(|friend| friend.name.clone());
+                kit.paint(title.side, if name.is_some() { theme::WHITE } else { theme::MUTED });
+                say(
+                    texts,
+                    title.side,
+                    &mut title.said,
+                    name.map(|name| crate::words::name(&name)).unwrap_or_else(|| heading.count.to_string()),
+                );
+            }
+            kit.put(title.root, Vec2::new(0.0, title.top.at - now.scroll), Vec2::ONE);
+            kit.fade(title.root, title.seen.at);
+            true
+        });
     }
-}
 
-/// Fades a part, also one that was spawned in this frame and can't be found yet.
-fn show(commands: &mut Commands, fades: &mut Query<&mut Fade>, part: Entity, seen: f32) {
-    let seen = Fade(seen.clamp(0.0, 1.0));
-    match fades.get_mut(part) {
-        Ok(mut fade) => _ = fade.set_if_neq(seen),
-        Err(_) => _ = commands.entity(part).insert(seen),
+    /// The text of the closed panel, and the message when nobody is online.
+    fn say(&mut self, kit: &mut Kit, texts: &mut Query<&mut Text>, side: Side, now: &Now) {
+        let Some(parts) = &self.parts else { return };
+        let here = now.people.iter().take_while(|person| person.group != Group::Offline).count();
+        let problem = now.friends.problem.as_deref();
+        let count = if here > 0 { format!("{here} online") } else { String::new() };
+        let full = side == Side::Full && !now.open && self.open.at < 0.45;
+        let alone = here == 0 && !now.friends.loading;
+        let shown = [full, full && alone, now.open && now.opened > 0.3 && alone];
+        for (spring, shown) in self.words.iter_mut().zip(shown) {
+            spring.follow(shown as u8 as f32, if shown { Feel::NORMAL } else { Feel::from(26.0) }, kit.dt());
+        }
+        let [count_said, note_said, trouble_said] = &mut self.said;
+        say(texts, parts.count, count_said, count);
+        if alone {
+            say(texts, parts.note, note_said, problem.unwrap_or("Nobody is online").into());
+        }
+        if let Some(problem) = problem {
+            say(texts, parts.sentence, trouble_said, problem.into());
+        }
+        let [title, note, empty] = self.words.map(|spring| spring.at);
+        for (part, seen) in [
+            (parts.title, title),
+            (parts.count, title),
+            (parts.note, note),
+            (parts.nobody, empty),
+            (parts.trouble, self.trouble.at),
+        ] {
+            kit.fade(part, seen);
+        }
     }
-}
 
-fn tone(paints: &mut Query<&mut Paint>, part: Entity, color: Color) {
-    if let Ok(mut paint) = paints.get_mut(part) {
-        paint.set_if_neq(Paint(color));
+    /// Grey circles that pulse one after another while friends load.
+    fn breathe(&mut self, kit: &mut Kit, now: &Now, turned: bool) {
+        let Some(parts) = &self.parts else { return };
+        if self.ghosts.len() != now.plan.ghosts.len() || turned {
+            for ghost in self.ghosts.drain(..) {
+                kit.commands.entity(ghost).despawn();
+            }
+            self.ghosts =
+                now.plan.ghosts.iter().map(|place| pieces::ghost(&mut kit.commands, parts.faces, *place)).collect();
+        }
+        for (at, ghost) in self.ghosts.iter().enumerate() {
+            let wave = if kit.still.0 { 0.0 } else { (kit.time.elapsed_secs() * 3.4 - at as f32 * 0.7).sin() };
+            kit.fade(*ghost, 0.72 + 0.28 * wave);
+        }
     }
 }
 
@@ -639,11 +528,11 @@ mod tests {
     use crate::{
         backdrop::Boot,
         friends::tests::people,
-        views::{Slide, parts::tests::stage},
+        views::{Slide, testing::stage},
     };
     use std::time::Duration;
 
-    /// The home screen with invented friends, on a screen as wide as the first target.
+    /// The home screen with made-up friends, on a wide screen.
     fn home(friends: Friends) -> bevy::app::App {
         let mut boot = Boot::default();
         boot.skip();
@@ -652,7 +541,6 @@ mod tests {
             .insert_resource(boot)
             .insert_resource(UiScale(1.0))
             .init_resource::<Layout>()
-            .init_resource::<Still>()
             .init_resource::<Stage>()
             .init_resource::<Portal>()
             .add_systems(Update, (super::super::measure, update).chain());
@@ -676,10 +564,10 @@ mod tests {
         });
     }
 
-    /// Where everything with a place is, and the size of the panel.
+    /// The rectangles of all visible parts, and the size of the panel.
     fn places(app: &mut bevy::app::App) -> bevy::platform::collections::HashMap<Entity, Vec4> {
         let world = app.world_mut();
-        let mut found = world.query_filtered::<(Entity, &Pose, &Node), Without<Slide>>();
+        let mut found = world.query_filtered::<(Entity, &crate::parts::Pose, &Node), Without<Slide>>();
         let size = |value: Val| if let Val::Px(size) = value { size } else { 0.0 };
         found
             .iter(world)
@@ -688,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_jumps_while_the_panel_opens_closes_and_changes_its_mind() {
+    fn nothing_jumps_while_the_panel_opens_closes_and_turns_around() {
         let mut app = home(people(3, 4, 14));
         step(&mut app, 200);
         let mut last = places(&mut app);
@@ -706,8 +594,8 @@ mod tests {
             let now = places(&mut app);
             for (part, place) in &now {
                 let Some(before) = last.get(part) else { continue };
-                // The plate may start in a new place, since nobody sees it while the panel is closed.
-                let hidden = app.world().get::<Fade>(*part).is_some_and(|fade| fade.0 < 0.15);
+                // The plate may start in a new place, since it is invisible while the panel is closed.
+                let hidden = app.world().get::<crate::parts::Fade>(*part).is_some_and(|fade| fade.0 < 0.15);
                 let moved = (*place - *before).abs().max_element();
                 assert!(hidden || moved < 24.0, "frame {frame}: {before} to {place}");
             }

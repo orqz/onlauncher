@@ -1,7 +1,7 @@
-//! Mixes sounds and hands them to the system's default output.
+//! Mixes sounds and plays them on the system's default output.
 use super::{
     Cue, synth,
-    track::{Tape, Track},
+    track::{Track, TrackReader},
 };
 use cpal::{
     BufferSize, FromSample, I24, SampleFormat, SizedSample, Stream, StreamConfig, StreamError, SupportedBufferSize,
@@ -13,14 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Frames per buffer, about 11 ms. Half of that damaged some sounds on a busy computer.
+/// Frames per buffer, about 11 ms. Half of that caused crackling on a busy computer.
 const BUFFER: u32 = 512;
-/// A sound that could not start by now would only confuse.
+/// A sound that starts later than this is skipped, as it would not match the event.
 const LATE: Duration = Duration::from_millis(200);
 const VOICES: usize = 12;
-/// Seconds to wait before trying to open the device again, each time.
+/// Seconds to wait before each new attempt to open the device.
 const PAUSES: [u64; 6] = [1, 2, 4, 8, 15, 30];
-/// Seconds to go silent in, when the window loses focus or something else takes over.
+/// Seconds of the fade-out, when the window loses the focus or another sound takes over.
 const FADE: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug)]
@@ -39,11 +39,11 @@ enum Order {
 
 enum Control {
     Listen(bool),
-    /// The numbered stream stopped working, for example because headphones were unplugged.
+    /// The stream with this number stopped working, for example because headphones were unplugged.
     Broken(u32),
 }
 
-/// The way in from the app. Never waits.
+/// The connection from the app. Never waits.
 pub struct Output {
     orders: mpsc::SyncSender<Order>,
     control: mpsc::Sender<Control>,
@@ -55,7 +55,7 @@ impl Output {
         let (orders, inbox) = mpsc::sync_channel(32);
         let (control, controls) = mpsc::channel();
         let broken = control.clone();
-        // Opening a device can take a while, so it never happens on the app's own thread.
+        // Opening a device can take a while, so it never happens on the main thread.
         let started = thread::Builder::new().name("sound".into()).spawn(move || run(inbox, controls, broken));
         if let Err(error) = started {
             bevy::log::warn!("No sound: {error}");
@@ -63,46 +63,17 @@ impl Output {
         Self { orders, control, listening: false }
     }
 
-    /// Goes through the same motions without an audio device, for screenshots and measurements.
-    #[cfg(any(debug_assertions, feature = "measure"))]
-    pub fn silent() -> Self {
-        const RATE: u32 = 48_000;
-        let (orders, inbox) = mpsc::sync_channel(32);
-        let (control, controls) = mpsc::channel();
-        thread::spawn(move || {
-            let mut mixer = Mixer::new();
-            let (mut listening, begun, mut done) = (false, Instant::now(), 0);
-            loop {
-                match controls.try_recv() {
-                    Ok(Control::Listen(on)) => listening = on,
-                    Err(mpsc::TryRecvError::Disconnected) => return,
-                    _ => {}
-                }
-                let due = begun.elapsed().as_millis() as u64 * u64::from(RATE) / 1000;
-                while done + u64::from(BUFFER) <= due {
-                    done += u64::from(BUFFER);
-                    if listening {
-                        mixer.obey(&inbox);
-                        (0..BUFFER).for_each(|_| _ = mixer.next(RATE as f32));
-                    }
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
-        });
-        Self { orders, control, listening: false }
-    }
-
-    /// Plays along with something that is on screen, until the track ends.
+    /// Plays the sound of a video until the track ends.
     pub fn follow(&self, track: Arc<Track>) {
         let _ = self.orders.try_send(Order::Track(track));
     }
 
     pub fn play(&self, play: Play) {
-        // When the queue is full nobody is listening.
+        // A full queue means that no stream is running.
         let _ = self.orders.try_send(Order::Play(play, Instant::now()));
     }
 
-    /// Holds the audio device only while there is something to play for.
+    /// Opens the audio device only while the app needs it.
     pub fn listen(&mut self, on: bool) {
         if on != self.listening {
             self.listening = on;
@@ -121,7 +92,8 @@ fn run(orders: mpsc::Receiver<Order>, controls: mpsc::Receiver<Control>, broken:
     });
 }
 
-/// Holds a stream while the app listens. One that breaks or can't be opened is tried again after each of the pauses.
+/// Keeps a stream open while the app needs it. One that breaks or can't be opened is tried again after each of the
+/// pauses.
 fn keep_open<S>(controls: &mpsc::Receiver<Control>, pauses: &[Duration], mut open: impl FnMut(u32) -> Option<S>) {
     let mut stream: Option<S> = None;
     let (mut number, mut tries, mut opened) = (0, 0, Instant::now());
@@ -151,7 +123,7 @@ fn keep_open<S>(controls: &mpsc::Receiver<Control>, pauses: &[Duration], mut ope
             }
             Some(Control::Broken(_)) => {
                 stream = None;
-                // One that worked for a while is no part of the trouble before.
+                // A stream that worked for a while resets the pauses.
                 if pauses.last().is_some_and(|longest| opened.elapsed() > *longest) {
                     tries = 0;
                 }
@@ -215,7 +187,7 @@ fn build<T: SizedSample + FromSample<f32>>(
             // Only one stream exists at a time, so this never has to wait.
             let Ok(mut shared) = mixer.lock() else { return out.fill(T::EQUILIBRIUM) };
             let (mixer, orders) = &mut *shared;
-            mixer.obey(orders);
+            mixer.handle_orders(orders);
             for frame in out.chunks_mut(channels) {
                 let [left, right] = mixer.next(rate);
                 match frame {
@@ -240,7 +212,7 @@ fn build<T: SizedSample + FromSample<f32>>(
 struct Voice {
     play: Play,
     at: f64,
-    /// Goes from 1 to 0 once something else takes over.
+    /// Goes from 1 to 0 once another sound takes over.
     left: f32,
     leaving: bool,
 }
@@ -251,7 +223,7 @@ pub struct Mixer {
     /// Goes from 1 to 0 while everything fades out.
     fade: f32,
     hushed: bool,
-    tape: Option<Tape>,
+    reader: Option<TrackReader>,
 }
 
 impl Mixer {
@@ -261,24 +233,24 @@ impl Mixer {
             voices: Vec::with_capacity(VOICES),
             fade: 1.0,
             hushed: false,
-            tape: None,
+            reader: None,
         }
     }
 
-    /// Does what came in since the last buffer.
-    fn obey(&mut self, orders: &mpsc::Receiver<Order>) {
+    /// Handles the orders since the last buffer.
+    fn handle_orders(&mut self, orders: &mpsc::Receiver<Order>) {
         for order in orders.try_iter() {
             match order {
                 Order::Play(play, since) if since.elapsed() < LATE => self.play(play),
                 Order::Play(..) => {}
-                Order::Track(track) => self.tape = Some(Tape::new(track)),
+                Order::Track(track) => self.reader = Some(TrackReader::new(track)),
                 Order::Hush => self.hush(),
             }
         }
-        if let Some(tape) = &mut self.tape {
-            tape.catch_up();
-            if tape.is_over() {
-                self.tape = None;
+        if let Some(reader) = &mut self.reader {
+            reader.catch_up();
+            if reader.is_over() {
+                self.reader = None;
             }
         }
     }
@@ -288,7 +260,7 @@ impl Mixer {
             self.voices.clear();
             self.fade = 1.0;
         }
-        // The opening can be skipped and a launch can fail. The long sounds then make room for what comes next.
+        // The start-up animation can be skipped and a launch can fail. Their long sounds then fade out.
         for voice in &mut self.voices {
             voice.leaving |= matches!(voice.play.cue, Cue::Start | Cue::Launch);
         }
@@ -326,13 +298,13 @@ impl Mixer {
         if self.hushed {
             self.fade = (self.fade - 1.0 / (FADE * rate)).max(0.0);
         }
-        // A track is as loud as it was made and stops by itself, so it needs neither the limit nor the fade.
-        let tape = self.tape.as_mut().map_or([0.0; 2], |tape| tape.next(rate));
-        [0, 1].map(|side| (limit(mix[side] * self.fade * self.fade) + tape[side]).clamp(-1.0, 1.0))
+        // A track sets its own volume and stops by itself, so it needs neither the limit nor the fade.
+        let reader = self.reader.as_mut().map_or([0.0; 2], |reader| reader.next(rate));
+        [0, 1].map(|side| (limit(mix[side] * self.fade * self.fade) + reader[side]).clamp(-1.0, 1.0))
     }
 }
 
-/// Leaves normal levels alone and bends the rest, so that many sounds at once never clip.
+/// Leaves normal levels unchanged and compresses the rest, so that many sounds at once never clip.
 fn limit(value: f32) -> f32 {
     const KNEE: f32 = 0.6;
     let over = value.abs() - KNEE;
@@ -343,7 +315,8 @@ fn limit(value: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// Plays with a pretend device. `works` says for each time whether it opens, and `act` gets the numbers of all tries.
+    /// Plays with a fake device. `works` decides for each attempt whether it opens, and `act` gets the numbers of all
+    /// attempts.
     fn pretend(works: fn(u32) -> bool, act: impl FnOnce(&mpsc::Sender<Control>, &mpsc::Receiver<u32>)) {
         let (control, controls) = mpsc::channel();
         let (tried, tries) = mpsc::channel();
@@ -370,7 +343,7 @@ mod tests {
                 assert_eq!(tries.recv_timeout(SOON), Ok(1));
                 control.send(Control::Broken(1)).unwrap();
                 assert_eq!([2, 3, 4], [(); 3].map(|()| tries.recv_timeout(SOON).unwrap()));
-                // An old message about the one before.
+                // A late message about the previous stream.
                 control.send(Control::Broken(1)).unwrap();
                 assert!(tries.recv_timeout(QUIET).is_err());
             },

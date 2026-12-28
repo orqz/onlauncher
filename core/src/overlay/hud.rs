@@ -1,4 +1,4 @@
-//! Our look and choice of numbers, written as settings for MangoHud.
+//! The look and the numbers, written as settings for MangoHud.
 use crate::model::*;
 use std::path::Path;
 
@@ -10,7 +10,7 @@ const BAD: &str = "F68774";
 
 /// Below this many frames per second the number turns red.
 const SLOW: u32 = 30;
-/// From this load on, the processor is what holds the game back.
+/// From this load on, the processor limits the game.
 const CPU_FULL: u32 = 95;
 
 /// The combination that hides and shows the overlay in a game.
@@ -35,7 +35,7 @@ pub fn settings(overlay: &Overlay, font: Option<&Path>) -> String {
         "toggle_hud=Shift_R+F12".into(),
     ];
     lines.extend(["gpu", "cpu", "vram", "ram", "engine"].map(|part| format!("{part}_color={LABEL}")));
-    // The rest of MangoHud's keys would limit the frame rate or write logs by accident.
+    // The other shortcuts of MangoHud would limit the frame rate or write logs by accident.
     let keys = ["hud_position", "logging", "fps_limit", "preset"].map(|key| format!("toggle_{key}="));
     lines.extend(keys);
     lines.extend(

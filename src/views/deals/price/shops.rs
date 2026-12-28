@@ -1,18 +1,18 @@
-//! Every place that sells the game, best first, then gifts, editions and bundles in groups of their own.
-//! The white plate and the dark words on it work as in the row of deals.
+//! Every place that sells the game, best first, then gifts, editions and bundles in groups of their own. The white
+//! plate and the dark text on it work as in the row of deals.
 use super::{CARD, Layout, REACH, Root, Screen};
-use crate::words::count;
 use crate::{
     backdrop::{Glass, Pane, Stage},
     input::Click,
-    motion::{Feel, Spring, Still, snap},
-    parts::{Covered, Fade, Icon, Paint, Pose, Press, at, filling, icon, label, plate},
+    motion::{Feel, Spring, snap},
+    parts::{Covered, Cut, Fade, Icon, Paint, Pose, Press, at, filling, icon, label, plate},
     state::{
         Action, App,
         prices::{Entry, Offer, Part},
     },
     theme::{self, text},
-    views::parts::Cut,
+    views::kit::Kit,
+    words::count,
 };
 use bevy::{prelude::*, text::LineHeight};
 
@@ -21,23 +21,22 @@ const HEIGHT: f32 = 116.0;
 const GAP: f32 = 14.0;
 /// Between the list and the bottom of the screen.
 const BOTTOM: f32 = 80.0;
-/// Where cards fade out beyond the list.
+/// Cards fade out over this distance beyond the list.
 const BEYOND: f32 = 44.0;
 const SIDE: f32 = 30.0;
-const GREEN: Color = Color::srgb(0.373, 0.843, 0.529);
 /// Cards built in one frame, as drawing new letters takes long.
 const BATCH: usize = 2;
 
 struct Card {
     top: f32,
     height: f32,
-    /// Its number among those that can be opened.
+    /// Its number among the entries that can be opened.
     row: Option<usize>,
-    /// Glass, light words, and the clickable part with the dark words.
+    /// Glass, light text, and the clickable part with the dark text.
     parts: Vec<Entity>,
-    /// What moves to the left when it is selected.
+    /// The parts that move to the left when it is selected.
     names: Vec<Entity>,
-    /// The dark words, which show only on the plate.
+    /// The dark text, which is only visible on the plate.
     dark: Option<Entity>,
     come: Spring,
 }
@@ -55,73 +54,68 @@ pub struct Memory {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     glass: Res<Glass>,
     layout: Res<Layout>,
     app: Res<App>,
     screens: Query<(Entity, &Screen)>,
     mut stage: ResMut<Stage>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut presses: Query<&mut Press>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let bottom = layout.screen.y - BOTTOM;
     stage.panes[0] = Pane { seen: layout.seen, list: Vec2::new(TOP - 12.0, bottom), fade: BEYOND };
     let Some((screen, _)) = screens.iter().find(|(_, s)| **s == Screen::Price) else { return };
-    let Some((root, new)) = memory.root.keep(&app, &layout, screen, &mut commands) else { return };
+    let Some((root, new)) = memory.root.keep(&app, &layout, screen, &mut kit.commands) else { return };
     if new {
         *memory = Memory { root: std::mem::take(&mut memory.root), ..default() };
-        // Glass, light words, the plate, dark words. All are measured from the first card.
+        // Glass, light text, the plate, dark text. All positions are relative to the first card.
         let area = || Node {
             overflow: Overflow::clip(),
             ..at(layout.shops() - REACH - 6.0, 0.0, CARD + REACH + 72.0, layout.screen.y)
         };
         let layer = |commands: &mut Commands| commands.spawn((area(), Pickable::IGNORE, ChildOf(root))).id();
-        let (back, light) = (layer(&mut commands), layer(&mut commands));
-        let middle = layer(&mut commands);
+        let (back, light) = (layer(&mut kit.commands), layer(&mut kit.commands));
+        let middle = layer(&mut kit.commands);
         let node = at(6.0, TOP, CARD + REACH, HEIGHT);
-        memory.plate = Some(commands.spawn((plate(node, 34.0), Fade(0.0), ChildOf(middle))).id());
-        memory.layers = vec![back, light, layer(&mut commands)];
+        memory.plate = Some(kit.commands.spawn((plate(node, 34.0), Fade(0.0), ChildOf(middle))).id());
+        memory.layers = vec![back, light, layer(&mut kit.commands)];
     }
     let (Some(sheet), Some(plate)) = (&app.shop.sheet, memory.plate) else { return };
     if memory.list != sheet.list {
-        // Whatever stands above the first change stays where it is.
+        // Cards above the first change stay in place.
         let same = memory.list.iter().zip(&sheet.list).take_while(|(old, new)| old == new).count();
         memory.list.clone_from(&sheet.list);
         memory
             .cards
             .drain(same.min(memory.cards.len())..)
             .flat_map(|card| card.parts)
-            .for_each(|part| commands.entity(part).despawn());
+            .for_each(|part| kit.commands.entity(part).despawn());
     }
 
     for index in (memory.cards.len()..memory.list.len()).take(BATCH) {
         let top = memory.cards.last().map_or(0.0, |card| card.top + card.height + GAP);
         let row = memory.cards.iter().filter(|card| card.row.is_some()).count();
-        memory.cards.push(card(&mut commands, &glass, &memory.layers, plate, &memory.list[index], top, row));
+        memory.cards.push(card(&mut kit.commands, &glass, &memory.layers, plate, &memory.list[index], top, row));
     }
 
     let focused = sheet.part == Part::Shops && !app.menu;
     let selected = memory.cards.iter().find(|card| card.row == Some(sheet.row));
     let (goal, high) = selected.map_or((0.0, HEIGHT), |card| (card.top, card.height));
     let end = memory.cards.last().map_or(0.0, |card| card.top + card.height) - (bottom - TOP);
-    // The one before and the one after stay in sight, and with the first one everything above it.
+    // The previous and the next one stay visible, and with the first one everything above it.
     let above = if sheet.row == 0 { 0.0 } else { goal - HEIGHT - GAP };
     let last = memory.cards.iter().filter_map(|card| card.row).next_back() == Some(sheet.row);
     let below = if last { end } else { goal + high + HEIGHT + GAP - (bottom - TOP) };
     let to = memory.scroll.at.clamp(below.min(above), above.max(below)).clamp(0.0, end.max(0.0));
-    memory.scroll.follow(to, still.feel(Feel::from(17.0)), dt);
-    memory.at.follow(goal, still.feel(Feel::QUICK), dt);
+    memory.scroll.follow(to, kit.still.feel(Feel::from(17.0)), dt);
+    memory.at.follow(goal, kit.still.feel(Feel::QUICK), dt);
     memory.here.follow(focused as u8 as f32, Feel::QUICK, dt);
     let scroll = memory.scroll.at;
 
     for card in &mut memory.cards {
-        card.come.follow(0.0, still.feel(Feel::NORMAL), dt);
+        card.come.follow(0.0, kit.still.feel(Feel::NORMAL), dt);
         let y = card.top - scroll;
         let beyond = (TOP + y - bottom + card.height * 0.5).max(-y - card.height * 0.5).max(0.0);
         let come = card.come.at;
@@ -129,53 +123,36 @@ pub fn update(
         let near = 1.0 - ((card.top - memory.at.at).abs() / (HEIGHT + GAP)).min(1.0);
         let under = if card.row.is_some() { near * memory.here.at.clamp(0.0, 1.0) } else { 0.0 };
         let mut press = 1.0;
-        if card.row == Some(sheet.row) && focused {
-            if sheet.tap
-                && let Some(mut part) = card.parts.last().and_then(|top| presses.get_mut(*top).ok())
-            {
-                part.tap();
+        if card.row == Some(sheet.row)
+            && focused
+            && let Some(top) = card.parts.last()
+        {
+            if sheet.tap {
+                kit.tap(*top);
             }
-            press = card.parts.last().and_then(|top| poses.get(*top).ok()).map_or(1.0, |pose| pose.press);
+            press = kit.press(*top);
         }
-        for part in &card.parts {
-            put(&mut commands, &mut poses, *part, Vec2::new(come, snap(y, layout.unit)), press);
-            match fades.get_mut(*part) {
-                Ok(mut fade) => _ = fade.set_if_neq(Fade(seen)),
-                Err(_) => _ = commands.entity(*part).insert(Fade(seen)),
-            }
+        for (at, part) in card.parts.iter().enumerate() {
+            // `Press` changes the last one, and the others follow.
+            let size = if at + 1 == card.parts.len() { 1.0 } else { press };
+            kit.put(*part, Vec2::new(come, snap(y, layout.unit)), Vec2::splat(size));
+            kit.fade(*part, seen);
         }
-        if let Some(mut fade) = card.dark.and_then(|dark| fades.get_mut(dark).ok()) {
-            fade.set_if_neq(Fade(memory.here.at.clamp(0.0, 1.0)));
+        if let Some(dark) = card.dark {
+            kit.fade(dark, memory.here.at);
         }
         for name in &card.names {
-            put(&mut commands, &mut poses, *name, Vec2::new(-REACH * under, 0.0), 1.0);
+            kit.put(*name, Vec2::new(-REACH * under, 0.0), Vec2::ONE);
         }
     }
-    if let Ok(mut pose) = poses.get_mut(plate) {
-        // It grows to the left out of the card.
-        let wide = (CARD + REACH * memory.here.at) / (CARD + REACH);
-        let at = Vec2::new((CARD + REACH) * (1.0 - wide) / 2.0, snap(memory.at.at - scroll, layout.unit));
-        let wanted = Pose { at, scale: Vec2::new(wide, 1.0), ..*pose };
-        pose.set_if_neq(wanted);
-    }
-    if let Ok(mut fade) = fades.get_mut(plate) {
-        fade.set_if_neq(Fade(memory.here.at.clamp(0.0, 1.0)));
-    }
+    // It extends to the left out of the card.
+    let wide = (CARD + REACH * memory.here.at) / (CARD + REACH);
+    let at = Vec2::new((CARD + REACH) * (1.0 - wide) / 2.0, snap(memory.at.at - scroll, layout.unit));
+    kit.put(plate, at, Vec2::new(wide, 1.0));
+    kit.fade(plate, memory.here.at);
 }
 
-/// Moves a part, also one that was spawned in this frame and can't be found yet.
-fn put(commands: &mut Commands, poses: &mut Query<&mut Pose>, part: Entity, at: Vec2, press: f32) {
-    match poses.get_mut(part) {
-        Ok(mut old) => {
-            // `Press` sets it on the part that is pressed.
-            let wanted = Pose { at, press, ..*old };
-            old.set_if_neq(wanted);
-        }
-        Err(_) => _ = commands.entity(part).insert(Pose { at, press, ..default() }),
-    }
-}
-
-/// How many lines words take at this size. Better one too many than one too few.
+/// The number of lines for a text at this size. Rather one too many than one too few.
 fn lines(words: &str, size: f32) -> f32 {
     (count(words) as f32 * size * 0.53 / (CARD - 2.0 * SIDE)).ceil().max(1.0)
 }
@@ -198,7 +175,7 @@ fn card(
             padding: UiRect { left: px(SIDE), right: px(SIDE), top: px(up), ..default() },
             ..place(height)
         };
-        // Words need something calm behind them on bright art.
+        // Text needs a calm background on bright art.
         let glass = commands
             .spawn((
                 glass.pane(0, Node { border_radius: BorderRadius::all(px(28)), ..place(height) }),
@@ -259,11 +236,11 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
     };
     let price = offer.price.as_deref().unwrap_or("Open");
     let front = count(offer.before) as f32;
-    // What the price leaves for the name.
+    // The width that the price leaves for the name.
     let wide = count(price) as f32 * 16.5;
     let left_by = |wide: f32| CARD - 2.0 * SIDE - 16.0 - wide.max(60.0);
     let beside = left_by(wide + if front > 0.0 { front * 11.5 + 9.0 } else { 0.0 });
-    // Some languages need more room, then "about" goes above the price.
+    // In long languages "about" goes above the price.
     let above = front > 0.0 && count(&offer.name) as f32 * 11.5 > beside;
     let room = if above { left_by(wide.max(front * 10.5)) } else { beside };
     let node = Node {
@@ -278,7 +255,7 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
         let line = commands.spawn((node, Pickable::IGNORE, ChildOf(parent))).id();
         commands.spawn((label(words, size, weight, color), Cut::new(words), ChildOf(line)));
     };
-    // A long name next to a price in dollars gets smaller letters rather than an end cut off.
+    // A long name next to a price in dollars gets smaller letters instead of being cut off.
     let size = if count(&offer.name) as f32 * 15.0 > room && front > 0.0 { 21.0 } else { 25.0 };
     line(commands, left, &crate::words::name(&offer.name), size, 700, ink, room);
     // Three lines need smaller letters, and all of them end before the price.
@@ -287,7 +264,7 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
     if !offer.note.is_empty() {
         let node = Node { align_items: AlignItems::Center, column_gap: px(5), ..default() };
         let row = commands.spawn((node, Pickable::IGNORE, ChildOf(left))).id();
-        // The second of three lines stands next to the price, the second of two below it.
+        // The second of three lines is next to the price, the second of two below it.
         let mut room = if offer.hint.is_empty() { below } else { room + 14.0 };
         if let Some(score) = &offer.score {
             commands.spawn((icon(Icon::StarFilled, 16.0, soft), ChildOf(row)));
@@ -322,7 +299,7 @@ fn words(commands: &mut Commands, card: Entity, offer: &Offer, dark: bool) -> En
         None => commands.spawn((label(price, 24.0, 600, soft), ChildOf(row))),
     };
     if offer.saving > 0 {
-        let green = if dark { theme::DARK } else { GREEN };
+        let green = if dark { theme::DARK } else { theme::GREEN };
         commands.spawn((label(format!("−{}%", offer.saving), 21.0, 700, green), ChildOf(right)));
     }
     left

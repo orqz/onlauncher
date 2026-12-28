@@ -1,7 +1,7 @@
-//! Reads and replaces the files that hold what the user did, without ever losing what was in them.
+//! Reads and writes the user's files without losing data.
 //!
-//! Beside `config.json` lie `config.json.sum`, which tells damage from a change by hand, and the version before the last
-//! change with a sum of its own, `config.json.bak`.
+//! Next to `config.json` are `config.json.sum`, which tells damage from a change by hand, and `config.json.bak`, the
+//! version before the last change, with a sum of its own.
 use super::write_private;
 use crate::files::hash;
 use serde::{Serialize, de::DeserializeOwned};
@@ -13,21 +13,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, UNIX_EPOCH};
 
-/// What the user is told when one of the files is damaged. Files without words are healed in silence.
+/// Messages for a damaged file. Files without them are repaired without a message.
 pub struct Words {
     /// The version before the last change is used.
     pub older: &'static str,
     /// The file is gone, but the version before the last change is there.
     pub missing: &'static str,
-    /// Something could not be brought back.
+    /// Something could not be recovered.
     pub lost: &'static str,
-    /// The file is there but cannot be read, so it is left alone.
+    /// The file exists but can't be read, so it is left alone.
     pub closed: &'static str,
 }
 
 const REPAIRED: &str = "A damaged file was repaired. Nothing is lost.";
 
-/// Files that could not be read. What is in memory is not what the user has, so they are not written until the next start.
+/// Files that could not be read. They are not written until the next start, as what is in memory is not what the user
+/// has.
 static CLOSED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 static NEWS: Mutex<Vec<&'static str>> = Mutex::new(vec![]);
 static TURN: Mutex<()> = Mutex::new(());
@@ -44,7 +45,7 @@ fn tell(words: Option<&'static str>) {
     }
 }
 
-/// A sentence about a damaged file that the user has not seen yet.
+/// A message about a damaged file that was not shown yet.
 pub fn news() -> Option<&'static str> {
     let mut news = lock(&NEWS);
     (!news.is_empty()).then(|| news.remove(0))
@@ -65,14 +66,14 @@ pub fn last_good(path: &Path) -> PathBuf {
     beside(path, ".bak")
 }
 
-/// Stands beside a file and tells whether it is still what was written.
+/// Kept next to a file to tell whether it is still what was written.
 #[derive(Clone, Debug, PartialEq)]
 struct Sum {
     hash: u64,
-    /// The places of all bits that are set, combined with xor. One flipped bit changes it by exactly its own place.
+    /// The positions of all set bits, combined with xor. One flipped bit changes it by exactly its own position.
     places: u64,
     length: u64,
-    /// When the file was written. Damage leaves that as it was, an editor does not.
+    /// When the file was written. Damage does not change it, an editor does.
     time: u128,
 }
 
@@ -105,8 +106,8 @@ impl Sum {
         (sum.text() == text).then_some(sum)
     }
 
-    /// The bytes as they were, if a single bit is wrong.
-    fn mend(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+    /// The original bytes, if a single bit is wrong.
+    fn repair_bit(&self, bytes: &[u8]) -> Option<Vec<u8>> {
         let place = (self.places ^ Self::of(bytes, 0).places).checked_sub(1)?;
         let mut mended = bytes.to_vec();
         *mended.get_mut(usize::try_from(place / 8).ok()?)? ^= 1 << (place % 8);
@@ -120,7 +121,7 @@ fn written_at(path: &Path) -> u128 {
 }
 
 enum State {
-    /// As it was written, or changed by hand, or from before there were sums.
+    /// As written, changed by hand, or from before there were sums.
     Good,
     Mended(Vec<u8>),
     Damaged,
@@ -129,8 +130,8 @@ enum State {
 fn judge<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> State {
     let Some(sum) = Sum::read(path).filter(|sum| sum.hash != hash(bytes)) else { return State::Good };
     let touched = sum.time != written_at(path);
-    match sum.mend(bytes) {
-        // Someone may well have turned a 2 into a 3, but not one name into another.
+    match sum.repair_bit(bytes) {
+        // The user may have changed a 2 to a 3, but not one name to another.
         Some(mended) if touched && fits::<T>(bytes) && same_names(bytes, &mended) => State::Good,
         Some(mended) => State::Mended(mended),
         None if touched => State::Good,
@@ -156,7 +157,6 @@ fn same_names(a: &[u8], b: &[u8]) -> bool {
     read(a).zip(read(b)).is_some_and(|(a, b)| same(&a, &b))
 }
 
-/// None if there is no such file. A disk that is just waking up gets a few chances.
 fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut tries = 0;
     loop {
@@ -170,12 +170,12 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Reads a file of the user's. A damaged one is repaired or replaced by the version before it, after keeping a copy.
+/// Reads a file of the user. A damaged one is repaired or replaced by the version before it, after a copy was kept.
 pub fn load<T: Default + DeserializeOwned>(path: &Path, words: Option<&Words>) -> T {
     let _turn = lock(&TURN);
     let bytes = match read(path) {
         Ok(Some(bytes)) => bytes,
-        // Nothing here ever takes the file away and leaves the one before it.
+        // onlauncher itself never removes the file and leaves the backup.
         Ok(None) => {
             let Some((value, bytes)) = backup(path) else { return T::default() };
             let _ = put(path, &bytes);
@@ -199,10 +199,10 @@ pub fn load<T: Default + DeserializeOwned>(path: &Path, words: Option<&Words>) -
         }
         return value;
     }
-    // Copying also keeps who may read the file.
+    // Copying also keeps the permissions.
     let _ = fs::copy(path, spare(path, Some(&bytes)));
     let json = serde_json::from_slice::<Value>(known).ok();
-    // One value that makes no sense, written by hand or by a newer version, is no reason to go back.
+    // One invalid value, from the user or a newer version, is no reason to go back.
     if (json.is_none() || matches!(state, State::Damaged))
         && let Some((value, bytes)) = backup(path)
     {
@@ -229,7 +229,7 @@ fn backup<T: DeserializeOwned>(path: &Path) -> Option<(T, Vec<u8>)> {
     Some((serde_json::from_slice(&bytes).ok()?, bytes))
 }
 
-/// Replaces a file of the user's. The one before stays beside it, unless that is damaged or empty.
+/// Replaces a file of the user. The version before is kept as the backup, unless it is damaged or empty.
 pub fn save<T: Default + Serialize + DeserializeOwned>(path: &Path, value: &T) -> Result<()> {
     let _turn = lock(&TURN);
     if is_closed(path) {
@@ -257,7 +257,7 @@ pub fn save<T: Default + Serialize + DeserializeOwned>(path: &Path, value: &T) -
     put(path, &bytes)
 }
 
-/// Makes what is there now the version to go back to. The file itself stays where it is all the time.
+/// Makes the current version the backup. The file itself stays in place all the time.
 fn keep(path: &Path, bytes: &[u8]) -> Result<()> {
     let (good, new) = (last_good(path), beside(path, ".bak.tmp"));
     let _ = fs::remove_file(&new);
@@ -285,7 +285,7 @@ fn note(path: &Path, sum: &Sum) -> Result<()> {
     fs::rename(new, beside(path, ".sum"))
 }
 
-/// Reads back what was written, as nobody would notice a mistake before the next start.
+/// Reads the file back, as a mistake would not be noticed before the next start.
 fn write_checked(path: &Path, bytes: &[u8]) -> Result<()> {
     for _ in 0..2 {
         write_private(path, bytes)?;
@@ -307,7 +307,7 @@ pub fn remove(path: &Path) {
     }
 }
 
-/// Puts a finished file in the place of `path`, which holds the old or the new one at any time.
+/// Moves a finished file to `path`, which has the old or the new content at any time.
 fn replace(path: &Path, finished: &Path) -> Result<()> {
     // Without this, a power cut could leave an empty file under the final name.
     fs::OpenOptions::new().write(true).open(finished)?.sync_all()?;
@@ -327,7 +327,7 @@ fn spare(path: &Path, bytes: Option<&[u8]>) -> PathBuf {
     }
 }
 
-/// Leaves out only the values that do not fit, also inside a group of settings.
+/// Removes only the invalid values, also inside groups of settings.
 fn valid_part(value: Value, fits: &dyn Fn(&Value) -> bool) -> Option<Value> {
     if fits(&value) {
         return Some(value);
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(dir.0.read_dir().unwrap().count(), 1);
     }
 
-    /// Settings that were saved twice, so there is one to go back to.
+    /// Settings that were saved twice, so there is a backup.
     fn saved(dir: &TempDir) -> (PathBuf, Config, Config) {
         let path = dir.0.join("config.json");
         let mut old = Config { steam_api_key: Some(Secret::new("ABC123")), ..Config::default() };
@@ -422,7 +422,7 @@ mod tests {
         serde_json::to_value(a).unwrap() == serde_json::to_value(b).unwrap()
     }
 
-    /// Changes a file as a bad disk does it, without touching its time.
+    /// Changes a file like a bad disk does, without changing its time.
     fn damage(path: &Path, bytes: &[u8]) {
         let time = fs::metadata(path).unwrap().modified().unwrap();
         fs::write(path, bytes).unwrap();
@@ -467,7 +467,7 @@ mod tests {
             damage(&path, bad);
             let config = load(&path);
             assert!(same(&config, &old));
-            // The next save writes what the user has, and still has a good one behind it.
+            // The next save writes the current settings and keeps a good backup.
             save(&path, &config).unwrap();
             assert!(same(&load(&path), &old) && backup::<Config>(&path).is_some_and(|(config, _)| same(&config, &old)));
         }
@@ -479,7 +479,7 @@ mod tests {
         let (path, old, _) = saved(&dir);
         fs::remove_file(&path).unwrap();
         assert!(same(&load(&path), &old) && path.is_file());
-        // Nothing is made up when there never was a file, or when the other one is no good either.
+        // Without a file or a good backup, the settings are the usual ones.
         fs::remove_file(&path).unwrap();
         fs::write(last_good(&path), "no").unwrap();
         assert!(same(&load(&path), &Config::default()) && !path.exists());
@@ -489,7 +489,7 @@ mod tests {
     }
 
     #[test]
-    fn nobody_reads_a_save_that_is_not_finished() {
+    fn an_unfinished_save_is_never_read() {
         const LAST: usize = 60;
         let dir = TempDir::new("config-race");
         let path = dir.0.join("config.json");
@@ -503,7 +503,7 @@ mod tests {
                 let mut before = 0;
                 while !writer.is_finished() {
                     if vanishes {
-                        // As another program may do. Then it goes back, but not to nothing.
+                        // Another program may delete the file. Then the backup is used.
                         let _ = fs::remove_file(&path);
                     }
                     let now = read();
@@ -529,7 +529,7 @@ mod tests {
         damage(&path, b"{ half");
         save(&path, &new).unwrap();
         assert!(same(&kept(), &old) && same(&load(&path), &new));
-        // Back to nothing, which takes the place of the settings but not of the backup.
+        // Empty settings replace the file, but not the backup.
         save(&path, &Config::default()).unwrap();
         assert!(same(&kept(), &new));
         save(&path, &old).unwrap();
@@ -539,7 +539,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(beside(&path, ending)).unwrap().permissions().mode() & 0o777, 0o600, "{ending}");
         }
-        // With both gone there is nothing to go back to, but the copies stay.
+        // With both gone there is no backup, but the copies stay.
         fs::write(&path, "no").unwrap();
         fs::write(last_good(&path), "no").unwrap();
         assert!(same(&load(&path), &Config::default()));
@@ -553,7 +553,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         fs::write(&path, text.replace("Finished", "Backlog")).unwrap();
         assert_eq!(load(&path).shelves["steam:3"], Shelf::Backlog);
-        // One digit, which is also one bit.
+        // One changed digit is also one changed bit.
         let mut config = load(&path);
         config.finished.insert("a".into(), 1002);
         save(&path, &config).unwrap();
@@ -573,7 +573,7 @@ mod tests {
     fn what_cannot_be_read_is_left_alone() {
         let dir = TempDir::new("config-closed");
         let path = dir.0.join("config.json");
-        // A folder can't be read as a file, whoever tries.
+        // Reading a folder as a file always fails.
         fs::create_dir(&path).unwrap();
         dir.file("config.json.bak", br#"{ "country": "PT" }"#);
         let words = Words { older: "older", missing: "missing", lost: "lost", closed: "closed for this test" };
@@ -582,7 +582,7 @@ mod tests {
         assert!(lock(&NEWS).contains(&"closed for this test"));
         assert!(save(&path, &config).is_err());
         fs::remove_dir(&path).unwrap();
-        // Even if it comes back meanwhile, what is in memory is not what was in it.
+        // The file comes back, but what is in memory is not its content.
         dir.file("config.json", br#"{ "country": "NL" }"#);
         assert!(save(&path, &config).is_err() && is_closed(&path));
         remove(&path);

@@ -1,4 +1,4 @@
-//! Finds the window to type in, and the way back to the game.
+//! Moves to the window to type in, and back to the game.
 #[cfg(target_os = "linux")]
 use crate::{
     data_dir,
@@ -19,14 +19,14 @@ pub struct Visit {
 #[derive(Debug)]
 struct Trip {
     game: Option<Window>,
-    /// It filled the screen in front of the other window.
+    /// The window that filled the screen in front of the other one.
     lifted: Option<Window>,
     /// What every monitor showed.
     screens: Vec<Screen>,
 }
 
 impl Visit {
-    /// Stays where the user is, to type into that.
+    /// Stays on the current window.
     pub fn stay() -> Self {
         Self {
             #[cfg(target_os = "linux")]
@@ -37,7 +37,7 @@ impl Visit {
 
 #[cfg(target_os = "linux")]
 impl Visit {
-    /// Brings Discord forward. It has to be open already. `programs` are those of the game, to find the way back.
+    /// Brings Discord to the front. It has to be open already. `programs` are those of the game, to find the way back.
     pub fn discord(programs: &[u32]) -> Result<Self, String> {
         let gone = "Discord is not open.";
         let desktop = Hyprland::find().ok_or(gone)?;
@@ -52,13 +52,13 @@ impl Visit {
         let lifted = windows.iter().filter(other).find(covers).cloned();
         let screens = desktop.screens();
         if let Some(lifted) = &lifted {
-            // Written first, so that nothing is lost when onlauncher ends before the way back.
+            // Saved first, in case onlauncher ends before the way back.
             remember(&desktop, lifted);
             desktop.set_fullscreen(&lifted.address, 0);
         }
         desktop.focus(&discord.address);
         let visit = Self { trip: Some(Trip { game, lifted, screens }) };
-        // Whatever is typed must not end up in the game.
+        // The text must not end up in the game.
         let there = |window: &Window| window.rank == 0 && window.address == discord.address;
         if !desktop.known_windows().iter().any(there) {
             visit.back();
@@ -90,13 +90,13 @@ impl Visit {
     }
 }
 
-/// Puts back what an onlauncher that ended too early had changed. For the start of the app, and for when its own
-/// window is `gone`, as that takes the screen from the game in between.
+/// Undoes the changes of an onlauncher that ended too early. Called at the start of the app, and when its own window is
+/// `gone`, as that takes the fullscreen from the game in between.
 pub fn tidy(gone: bool) {
     #[cfg(target_os = "linux")]
     {
         let Ok(text) = std::fs::read(note()) else { return };
-        // On another desktop, or after it was started again, there is nothing left to put back.
+        // On another desktop or in a new session there is nothing to undo.
         if let Some(desktop) = Hyprland::find()
             && let Some(lifted) = noted(&text, &desktop.session())
         {
@@ -169,7 +169,7 @@ pub fn has_discord() -> bool {
 fn is_discord(window: &Window) -> bool {
     const NAMES: [&str; 6] = ["discord", "vesktop", "legcord", "equibop", "webcord", "goofcord"];
     let class = window.class.to_lowercase();
-    // It opens a small window of its own while it starts.
+    // It opens a small window while it starts.
     NAMES.iter().any(|name| class.contains(name)) && window.title != "Discord Updater"
 }
 

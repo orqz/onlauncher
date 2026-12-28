@@ -19,18 +19,15 @@ const DAY: u64 = 24 * 60 * MINUTE;
 const LIST_AGE: u64 = 7 * DAY;
 const SHARES_AGE: u64 = DAY;
 const OWN_AGE: u64 = 10 * MINUTE;
-/// The same when the user asks for news.
+/// The same with `news`.
 const SHORTEST_AGE: u64 = MINUTE;
-/// How long Steam is left alone after it had trouble.
+/// Wait after Steam had trouble.
 const REST: u64 = 5 * MINUTE;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Achievements {
-    /// The key or the profile is not set yet.
     NotSetUp,
-    /// The key or the profile has to be corrected; one sentence.
     Refused(String),
-    /// "Game details" is not public in Steam's privacy settings.
     Private,
     /// The game has no achievements, or is not on Steam.
     None,
@@ -43,14 +40,14 @@ pub enum Achievements {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Achievement {
     pub name: String,
-    /// Empty when Steam keeps it secret or there is none.
+    /// Empty for hidden ones.
     pub description: String,
-    /// Address of the picture, which is another one once it is unlocked.
+    /// Address of the picture, which differs once it is unlocked.
     pub icon: String,
     /// Steam shows no more than the name until it is unlocked.
     pub hidden: bool,
     pub unlocked: bool,
-    /// Unix seconds. Steam does not know it for very old ones.
+    /// Unix seconds. None for very old ones.
     pub when: Option<u64>,
     /// Percentage of all players who have it.
     pub share: Option<f32>,
@@ -88,9 +85,7 @@ pub fn achievement_icons(achievements: &[Achievement]) -> Vec<Option<PathBuf>> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Question {
-    /// Every achievement of the game.
     List,
-    /// What the user unlocked.
     Own,
     /// How many players have each one.
     Shares,
@@ -98,7 +93,6 @@ enum Question {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Trouble {
-    /// The user has to change something.
     Refused(String),
     Private,
     /// Worth another try later.
@@ -114,7 +108,6 @@ impl From<steam_web::Trouble> for Trouble {
     }
 }
 
-/// An answer, and when it came in Unix seconds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Kept<T> {
     at: u64,
@@ -132,7 +125,6 @@ fn is_fresh<T>(kept: &Option<Kept<T>>, now: u64, age: u64) -> bool {
     kept.as_ref().is_some_and(|kept| kept.is_fresh(now, age))
 }
 
-/// What is on disk about one game. Holds no key.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
@@ -255,8 +247,6 @@ impl Saved {
     }
 }
 
-// ---- Network ----
-
 fn ask(question: Question, appid: u32, key: &Secret, profile: &str) -> Result<Value, Trouble> {
     match question {
         Question::List => {
@@ -279,7 +269,7 @@ fn get(question: Question, path: &str, key: Option<&Secret>) -> Result<Value, Tr
     judge(question, status, body)
 }
 
-/// The text of a refusal tells a private profile from a wrong key.
+/// The text tells a private profile from a wrong key, as both come with the same status.
 fn judge(question: Question, status: u16, body: Option<Value>) -> Result<Value, Trouble> {
     match (status, question) {
         // Steam has no numbers for this game.
@@ -450,7 +440,6 @@ mod tests {
         assert_eq!(saved.look("me", NOW + REST - 1, false, asleep), Achievements::Unavailable("Later.".into()));
         assert_eq!(names(&saved.look("me", NOW + REST, false, answer)).len(), 4);
         assert_eq!(names(&saved.look("me", NOW + DAY, false, trouble)).len(), 4);
-        // Without how rare they are, the rest is still worth showing.
         let mut saved = Saved::default();
         let most = |question| if question == Question::Shares { trouble(question) } else { answer(question) };
         assert_eq!(names(&saved.look("me", NOW, false, most)).len(), 4);

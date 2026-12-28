@@ -1,69 +1,63 @@
-//! The list of folders and files, and the white plate that travels through it.
+//! The list of folders and files, and the white plate that moves through it.
 //!
-//! A row is in layers, from back to front: the glass, the light words, the plate, and the dark words that only show
-//! where the plate is. Every folder has a sheet of rows. Going into a folder pushes the old sheet out to the left while
-//! the new one comes in from the right, and going back is the reverse. The plate stays and glides to its new row.
+//! Every folder has a sheet of rows. Opening a folder pushes the old sheet out to the left while the new one comes in
+//! from the right, and going back is the reverse. The plate stays and moves to its new row.
 use super::{
-    Layout, Screen, put,
+    Layout, Screen,
     words::{self, Item},
 };
 use crate::{
     backdrop::{Glass, Pane, Stage, YOUR_PANE as PANES},
-    input::Click,
-    motion::{Feel, Spring, Still, snap, stretch},
-    parts::{Covered, Fade, Flow, Paint, Pose, Press, at, filling, icon, label, plate, tag},
-    state::{Action, App, Question},
+    motion::{Feel, Spring},
+    parts::{Fade, Flow, Paint, Pose, at, centered, icon},
+    state::{App, Question},
     theme,
-    views::{Slide, parts::Cut},
+    views::{
+        Slide,
+        kit::Kit,
+        list::{self, CARD, COVER, Card, END, INSET, OUT, PITCH, Travel, WORDS, put_tag, scrolled},
+    },
 };
 use bevy::prelude::*;
 use std::path::PathBuf;
 
-const CARD: f32 = 116.0;
-const GAP: f32 = 14.0;
-const PITCH: f32 = CARD + GAP;
-/// How far the selected row stands out to the left.
-pub const OUT: f32 = 36.0;
-/// Rows that fit.
+/// Visible rows.
 const ROWS: usize = 6;
-pub const HEIGHT: f32 = ROWS as f32 * PITCH - GAP;
-const ICON: Vec2 = Vec2::new(76.0, 92.0);
-/// Rows fade out over this distance beyond the list, so that one can tell there are more.
+pub const HEIGHT: f32 = list::height(ROWS);
+/// Rows fade out over this distance beyond the list, to show that there are more.
 const BEYOND: f32 = 74.0;
-/// How far a sheet travels when it comes or goes.
+/// How far a sheet moves when it comes or goes.
 const TRAVEL: f32 = 300.0;
 const STEP: f32 = 0.022;
-/// Place of the name by itself, and below a tag.
+/// Top of the name without a tag, and with one.
 const ALONE: f32 = 43.0;
 const BELOW: f32 = 62.0;
 
 struct Row {
     index: usize,
     item: Item,
-    glass: Entity,
-    light: Entity,
-    top: Entity,
-    /// The light and the dark copy of what changes.
+    card: Card,
+    /// The light and the dark copy of the name and tag.
     names: [Entity; 2],
     heads: [Entity; 2],
     tagged: Spring,
-    /// Way left to come in, or gone to leave.
+    /// Remaining distance when it comes in, or the distance when it leaves.
     aside: Spring,
     wait: f32,
-    /// Where it is without `aside`.
+    /// Its position without `aside`.
     place: Vec2,
 }
 
 struct Sheet {
-    /// Hold the rows in the glass, the light and the top layer.
+    /// The parents of the rows in the glass, the light and the top layer.
     layers: [Entity; 3],
     pane: usize,
     rows: Vec<Row>,
     seen: Spring,
-    /// The side the rows come from, until all of them are there, and for how long already.
+    /// The side the rows come from, until all of them are there, and the time since then.
     coming: Option<f32>,
     age: f32,
-    /// Where it goes. None while it is in use.
+    /// The direction it leaves in. None while it is in use.
     leaving: Option<f32>,
 }
 
@@ -81,38 +75,29 @@ pub struct Memory {
     sheets: Vec<Sheet>,
     shown: Option<(Option<PathBuf>, Option<Question>)>,
     pane: usize,
-    /// Where the plate is and how far the list has scrolled, counted in rows.
-    plate: Spring,
-    scroll: Spring,
-    goal: f32,
-    selected: usize,
-    /// Short lists stand in the middle.
+    travel: Travel,
+    /// Short lists are centred.
     lift: f32,
     revision: u64,
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     layout: Res<Layout>,
     glass: Res<Glass>,
     screens: Query<(Entity, &Screen, &Slide)>,
     mut app: ResMut<App>,
     mut stage: ResMut<Stage>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut presses: Query<&mut Press>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let Some((screen, _, slide)) = screens.iter().find(|(_, s, _)| **s == Screen::Add) else { return };
     if memory.layout != Some(*layout) {
         if let Some(old) = memory.parts.take() {
-            commands.entity(old.root).despawn();
+            kit.commands.entity(old.root).despawn();
         }
-        *memory = Memory { layout: Some(*layout), parts: Some(spawn(&mut commands, screen, &layout)), ..default() };
+        *memory = Memory { layout: Some(*layout), parts: Some(spawn(&mut kit.commands, screen, &layout)), ..default() };
     }
     let Some(parts) = &memory.parts else { return };
 
@@ -127,21 +112,22 @@ pub fn update(
                 row.wait = order as f32 * 0.008;
             }
         }
-        // Glass has only so many panes.
+        // The number of glass panes is limited.
         while memory.sheets.len() >= PANES {
-            remove(&mut commands, &memory.sheets.remove(0).layers);
+            remove(&mut kit.commands, &memory.sheets.remove(0).layers);
         }
         let lift = (ROWS.saturating_sub(count)) as f32 * PITCH / 2.0;
-        let goal = scrolled(selected as f32, selected as f32 - 1.0, count);
-        // The plate goes on from where it is on the screen.
-        memory.plate.at = match memory.shown {
-            Some(_) => (memory.lift - lift) / PITCH + memory.plate.at - memory.scroll.at + goal,
+        let goal = scrolled(selected as f32, selected as f32 - 1.0, count, ROWS);
+        // The plate continues from its place on the screen.
+        memory.travel.plate.at = match memory.shown {
+            Some(_) => (memory.lift - lift) / PITCH + memory.travel.plate.at - memory.travel.scroll.at + goal,
             None => selected as f32,
         };
-        (memory.lift, memory.goal, memory.scroll, memory.selected) = (lift, goal, Spring::rest(goal), selected);
+        memory.lift = lift;
+        memory.travel = Travel { plate: memory.travel.plate, ..Travel::rest(selected, goal) };
         memory.pane = (memory.pane + 1) % PANES;
         let layers = parts.layers.map(|layer| {
-            commands.spawn((at(0.0, 0.0, layout.width, HEIGHT), Fade(0.0), Pickable::IGNORE, ChildOf(layer))).id()
+            kit.commands.spawn((at(0.0, 0.0, layout.width, HEIGHT), Fade(0.0), Pickable::IGNORE, ChildOf(layer))).id()
         });
         memory.sheets.push(Sheet {
             layers,
@@ -158,37 +144,25 @@ pub fn update(
         memory.shown = Some(page);
     }
 
-    if selected != memory.selected {
-        stage.travel = Vec2::new(0.0, if selected > memory.selected { 1.0 } else { -1.0 });
-        memory.selected = selected;
+    if let Some(way) = memory.travel.select(selected) {
+        stage.travel = way;
     }
-    // A far jump starts close by instead of racing past every row.
-    let last = count.saturating_sub(1) as f32;
-    let target = (selected as f32 + app.lean.y).clamp(0.0, last);
-    let near = ROWS as f32 + 2.0;
-    memory.plate.at = memory.plate.at.clamp(target - near, target + near);
-    memory.plate.follow(target, still.feel(Feel::QUICK), dt);
-    memory.goal = scrolled(target, memory.goal, count);
-    memory.scroll.at = memory.scroll.at.clamp(memory.goal - near, memory.goal + near);
-    memory.scroll.follow(memory.goal, still.feel(Feel::from(17.0)), dt);
-    let (plate, scroll) = (memory.plate.at, memory.scroll.at);
+    memory.travel.follow(&kit, app.lean.y, count, ROWS);
 
     let changed = std::mem::replace(&mut memory.revision, app.revision) != app.revision;
     if let Some(sheet) = memory.sheets.last_mut() {
-        // Keeps the rows that can be seen, and a spare one at each end.
-        let first = (scroll.floor() - 1.0).max(0.0) as usize;
-        let end = (scroll.ceil().max(0.0) as usize + ROWS + 1).min(count);
+        let near = memory.travel.near(count, ROWS);
         sheet.rows.retain(|row| {
-            let stays = (first..end).contains(&row.index);
+            let stays = near.contains(&row.index);
             if !stays {
-                remove(&mut commands, &[row.glass, row.light, row.top]);
+                row.card.despawn(&mut kit.commands);
             }
             stays
         });
         // Building a row takes a moment, so they are spread over a few frames.
         let mut room = 2;
         sheet.age += dt;
-        for index in first..end {
+        for index in near.clone() {
             let old = sheet.rows.iter().position(|row| row.index == index);
             if old.is_some() && !changed {
                 continue;
@@ -199,10 +173,10 @@ pub fn update(
                     continue;
                 }
                 room -= 1;
-                let mut row = row(&mut commands, &glass, parts.plate, sheet, &layout, item, index);
-                if let Some(way) = sheet.coming.filter(|_| !still.0) {
+                let mut row = row(&mut kit.commands, &glass, parts.plate, sheet, &layout, item, index);
+                if let Some(way) = sheet.coming.filter(|_| !kit.still.0) {
                     row.aside = Spring::rest(way * TRAVEL);
-                    row.wait = (index - first) as f32 * STEP - sheet.age;
+                    row.wait = (index - near.start) as f32 * STEP - sheet.age;
                 }
                 sheet.rows.push(row);
                 continue;
@@ -212,21 +186,21 @@ pub fn update(
                 continue;
             }
             if row.item.name != item.name || row.item.icon != item.icon {
-                // Another file took its place.
+                // Another file replaced it.
                 let (aside, wait) = (row.aside, row.wait);
-                remove(&mut commands, &[row.glass, row.light, row.top]);
-                let new = self::row(&mut commands, &glass, parts.plate, sheet, &layout, item, index);
+                row.card.despawn(&mut kit.commands);
+                let new = self::row(&mut kit.commands, &glass, parts.plate, sheet, &layout, item, index);
                 sheet.rows[old] = Row { aside, wait, ..new };
                 continue;
             }
             for (dark, head) in row.heads.into_iter().enumerate() {
-                if let Some(child) = put_tag(&mut commands, head, &item, dark == 1) {
-                    commands.entity(child).insert(Flow::arrive(1, Vec2::ZERO));
+                if let Some(child) = put_tag(&mut kit.commands, head, item.tag.as_deref(), dark == 1) {
+                    kit.commands.entity(child).insert(Flow::arrive(1, Vec2::ZERO));
                 }
             }
             row.item = item;
         }
-        if sheet.rows.len() == end - first {
+        if sheet.rows.len() == near.len() {
             sheet.coming = None;
         }
     }
@@ -239,76 +213,47 @@ pub fn update(
         sheet.seen.follow(goal, feel, dt);
         let seen = sheet.seen.at.clamp(0.0, 1.0);
         for layer in [sheet.layers[1], sheet.layers[2]] {
-            if let Ok(mut fade) = fades.get_mut(layer) {
-                fade.set_if_neq(Fade(seen));
-            }
+            kit.fade(layer, seen);
         }
         stage.panes[sheet.pane] = Pane { seen: seen * here, list: Vec2::new(top, top + HEIGHT), fade: BEYOND };
         for row in &mut sheet.rows {
             row.wait -= dt;
             if row.wait <= 0.0 {
                 let feel = if sheet.leaving.is_some() { Feel::from(14.0) } else { Feel::NORMAL };
-                row.aside.follow(sheet.leaving.unwrap_or(0.0), still.feel(feel), dt);
+                row.aside.follow(sheet.leaving.unwrap_or(0.0), kit.still.feel(feel), dt);
             }
-            row.tagged.follow(row.item.tag.is_some() as u8 as f32, still.feel(Feel::NORMAL), dt);
+            row.tagged.follow(row.item.tag.is_some() as u8 as f32, kit.still.feel(Feel::NORMAL), dt);
             for name in row.names {
-                put(
-                    &mut commands,
-                    &mut poses,
-                    name,
-                    Vec2::new(0.0, ALONE + (BELOW - ALONE) * row.tagged.at),
-                    Vec2::ONE,
-                    0.0,
-                );
+                kit.put(name, Vec2::new(0.0, ALONE + (BELOW - ALONE) * row.tagged.at), Vec2::ONE);
             }
             if at == current {
-                // Rows give way to the plate: the one below it slides out, the others move up and down a little.
-                let from_plate = row.index as f32 - plate;
-                let under = 1.0 - from_plate.abs().min(1.0);
-                let under = under * under * (3.0 - 2.0 * under);
-                let room = 7.0 * (from_plate.clamp(-1.0, 1.0) * std::f32::consts::PI).sin();
-                let y = memory.lift + (row.index as f32 - scroll) * PITCH;
-                row.place = Vec2::new(-OUT * under, snap(y, layout.unit) + room);
+                row.place = memory.travel.place(row.index, memory.lift, layout.unit);
             }
-            let press = poses.get(row.top).map_or(1.0, |pose| pose.press);
-            // The words of the selected row give way together with the plate.
+            // The text of the selected row shrinks together with the plate.
             let selected = at == current && row.index == selected;
-            let size = if selected { poses.get(parts.plate).map_or(1.0, |pose| pose.press) } else { 1.0 };
+            let size = if selected { kit.press(parts.plate) } else { 1.0 };
             let place = row.place + Vec2::new(row.aside.at, 0.0);
-            put(&mut commands, &mut poses, row.top, place, Vec2::splat(size), 0.0);
-            for part in [row.glass, row.light] {
-                put(&mut commands, &mut poses, part, place, Vec2::splat(size * press), 0.0);
-            }
-            let beyond = (-place.y).max(place.y + CARD - HEIGHT).max(0.0);
-            let shown = Fade((1.0 - (beyond - 8.0).max(0.0) / BEYOND).clamp(0.0, 1.0));
-            for part in [row.light, row.top] {
-                match fades.get_mut(part) {
-                    Ok(mut fade) => _ = fade.set_if_neq(shown),
-                    Err(_) => _ = commands.entity(part).insert(shown),
-                }
-            }
+            row.card.put(&mut kit, place, size);
+            row.card.fade(&mut kit, list::seen(place.y, ROWS));
         }
     }
     memory.sheets.retain_mut(|sheet| {
         let stays = sheet.leaving.is_none() || sheet.seen.at > 0.01;
         if !stays {
-            remove(&mut commands, &sheet.layers);
+            remove(&mut kit.commands, &sheet.layers);
         }
         stays
     });
 
     if app.bypass_change_detection().browse.tap == Some(None) {
         app.bypass_change_detection().browse.tap = None;
-        if let Ok(mut press) = presses.get_mut(parts.plate) {
-            press.tap();
-        }
+        kit.tap(parts.plate);
     }
     let row = memory.sheets.last().and_then(|sheet| sheet.rows.iter().find(|row| row.index == selected));
-    let give = row.and_then(|row| poses.get(row.top).ok()).map_or(1.0, |pose| pose.press);
-    let y = snap(memory.lift + (plate - scroll) * PITCH, layout.unit);
-    let speed = (memory.plate.speed() - memory.scroll.speed()) * PITCH;
-    let shape = if count == 0 { Vec2::ZERO } else { stretch(speed) * give };
-    put(&mut commands, &mut poses, parts.plate, Vec2::new(-OUT, y), shape, 0.0);
+    let give = row.and_then(|row| kit.poses.get(row.card.top).ok()).map_or(1.0, |pose| pose.press);
+    let (y, shape) = memory.travel.plate(memory.lift, layout.unit);
+    let shape = if count == 0 { Vec2::ZERO } else { shape * give };
+    kit.put(parts.plate, Vec2::new(-OUT, y), shape);
     if Screen::of(&app) == Screen::Add {
         stage.origin = Vec2::new(layout.left - OUT + (layout.width + OUT) / 2.0, layout.top + y + CARD / 2.0);
     }
@@ -329,12 +274,6 @@ fn direction(old: &(Option<PathBuf>, Option<Question>), new: &(Option<PathBuf>, 
     if back { -1.0 } else { 1.0 }
 }
 
-/// The first row to show, so that the selected one is never at the very end unless the list ends there.
-fn scrolled(selected: f32, now: f32, count: usize) -> f32 {
-    let most = count.saturating_sub(ROWS) as f32;
-    now.clamp(selected - (ROWS as f32 - 2.0), selected - 1.0).clamp(0.0, most)
-}
-
 fn remove(commands: &mut Commands, parts: &[Entity]) {
     parts.iter().for_each(|part| commands.entity(*part).despawn());
 }
@@ -342,44 +281,26 @@ fn remove(commands: &mut Commands, parts: &[Entity]) {
 fn spawn(commands: &mut Commands, screen: Entity, layout: &Layout) -> Parts {
     let root =
         commands.spawn((at(layout.left, layout.top, layout.width, HEIGHT), Pickable::IGNORE, ChildOf(screen))).id();
-    let mut layer = || commands.spawn((at(0.0, 0.0, layout.width, HEIGHT), Pickable::IGNORE, ChildOf(root))).id();
-    let (glass, light) = (layer(), layer());
-    let plate = commands.spawn((plate(at(0.0, 0.0, layout.width + OUT, CARD), 26.0), ChildOf(root))).id();
-    let top = commands.spawn((at(0.0, 0.0, layout.width, HEIGHT), Pickable::IGNORE, ChildOf(root))).id();
-    Parts { root, layers: [glass, light, top], plate }
+    let (layers, plate) = list::layers(commands, root, layout.width, ROWS);
+    Parts { root, layers, plate }
 }
 
-/// Puts the tag of a row in its place and returns what was spawned.
-fn put_tag(commands: &mut Commands, head: Entity, item: &Item, dark: bool) -> Option<Entity> {
-    commands.entity(head).despawn_related::<Children>();
-    let words = item.tag.as_ref()?;
-    let colors = if dark { (theme::DARK, theme::OUTLINE_DARK) } else { (theme::SOFT, theme::OUTLINE_SOFT) };
-    Some(commands.spawn((tag(words, 17.0, colors.0, colors.1), ChildOf(head))).id())
-}
-
-/// One copy of the icon and words of a row. Returns where the tag goes, and the name.
+/// One copy of the icon and text of a row. Returns the parent for the tag, and the name.
 fn copy(commands: &mut Commands, parent: Entity, layout: &Layout, item: &Item, dark: bool) -> (Entity, Entity) {
-    let tile = Node {
-        border_radius: BorderRadius::all(px(16)),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..at(12.0, 12.0, ICON.x, ICON.y)
-    };
+    let tile = Node { border_radius: BorderRadius::all(px(16)), ..centered(at(INSET, INSET, COVER.x, COVER.y)) };
     let color = if dark { theme::DARK } else { theme::WHITE.with_alpha(0.03) };
     commands
         .spawn((tile, BackgroundColor(Color::NONE), Paint(color), Pickable::IGNORE, ChildOf(parent)))
         .with_child(icon(item.icon, 38.0, theme::WHITE));
-    let left = 12.0 + ICON.x + 20.0;
-    let room = Node { overflow: Overflow::clip(), ..at(left, 0.0, layout.width - left - 20.0, CARD) };
+    let room = Node { overflow: Overflow::clip(), ..at(WORDS, 0.0, layout.width - WORDS - END, CARD) };
     let room = commands.spawn((room, Pickable::IGNORE, ChildOf(parent))).id();
     let head = Node { position_type: PositionType::Absolute, top: px(25), ..default() };
     let head = commands.spawn((head, Pickable::IGNORE, ChildOf(room))).id();
-    put_tag(commands, head, item, dark);
-    let (color, weight) = if dark { (theme::DARK, 700) } else { (theme::WHITE, 600) };
-    let line = Node { overflow: Overflow::clip(), ..at(0.0, 0.0, layout.width - left - 20.0, 32.0) };
+    put_tag(commands, head, item.tag.as_deref(), dark);
+    let line = Node { overflow: Overflow::clip(), ..at(0.0, 0.0, layout.width - WORDS - END, 32.0) };
     let name = commands
         .spawn((line, Pose::default(), Pickable::IGNORE, ChildOf(room)))
-        .with_child((label(item.name.as_str(), 25.0, weight, color), Cut::new(item.name.as_str())))
+        .with_child(list::name(&item.name, dark))
         .id();
     (head, name)
 }
@@ -393,22 +314,15 @@ fn row(
     item: Item,
     index: usize,
 ) -> Row {
-    let card = || at(0.0, 0.0, layout.width, CARD);
-    let node = Node { border_radius: BorderRadius::all(px(26)), ..card() };
-    let back = commands.spawn((glass.pane(sheet.pane, node), ChildOf(sheet.layers[0]))).id();
-    let light = commands.spawn((card(), Pose::default(), Pickable::IGNORE, ChildOf(sheet.layers[1]))).id();
-    let light_copy = copy(commands, light, layout, &item, false);
-    let top = commands.spawn((card(), Press::default(), Click(Action::Pick(index)), ChildOf(sheet.layers[2]))).id();
-    let clip = Node { overflow: Overflow::clip(), ..filling() };
-    let dark = commands.spawn((clip, Covered(plate), Pickable::IGNORE, ChildOf(top))).id();
-    let dark_copy = copy(commands, dark, layout, &item, true);
+    let back = glass.pane(sheet.pane, list::node(layout.width));
+    let card = Card::new(commands, back, sheet.layers, plate, layout.width, index);
+    let light = copy(commands, card.light, layout, &item, false);
+    let dark = copy(commands, card.dark, layout, &item, true);
     Row {
         index,
-        glass: back,
-        light,
-        top,
-        names: [light_copy.1, dark_copy.1],
-        heads: [light_copy.0, dark_copy.0],
+        card,
+        names: [light.1, dark.1],
+        heads: [light.0, dark.0],
         tagged: Spring::rest(item.tag.is_some() as u8 as f32),
         item,
         aside: Spring::rest(0.0),
@@ -421,8 +335,9 @@ fn row(
 mod tests {
     use super::*;
     use crate::{
-        state::{Entry, Row as Line, Tab},
-        views::parts::tests::{run, stage},
+        input::Click,
+        state::{Action, Entry, Row as Line, Tab},
+        views::testing::{run, stage},
     };
 
     #[test]
@@ -442,7 +357,7 @@ mod tests {
         state.rows =
             (0..500).map(|i| Line::Entry(Entry { path: format!("/cakes/{i}.iso").into(), folder: false })).collect();
         let mut app = stage(state, Screen::Add);
-        app.init_resource::<Stage>().init_resource::<Still>().insert_resource(Glass::default());
+        app.init_resource::<Stage>().insert_resource(Glass::default());
         app.insert_resource(Layout::new(Vec2::new(1920.0, 1080.0), 1.0));
         let root = app.world_mut().query_filtered::<Entity, With<Screen>>().single(app.world()).unwrap();
         app.world_mut().entity_mut(root).insert(Slide::default());

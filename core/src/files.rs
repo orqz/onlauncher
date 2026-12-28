@@ -1,4 +1,3 @@
-//! Reading and writing files with care.
 use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;
@@ -19,7 +18,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-/// A file the user picked. Anything but a plain file could go on forever, and one above `largest` is not read.
+/// For files the user picked. Refuses anything but a plain file, which could go on forever, and files above `largest`.
 pub(crate) fn read(path: &Path, largest: u64) -> io::Result<Vec<u8>> {
     if !path.is_file() {
         return Err(ErrorKind::InvalidInput.into());

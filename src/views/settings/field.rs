@@ -1,21 +1,22 @@
-//! Typing a key: what it is, where to get it, and a line to type it in.
+//! Typing a key: an explanation, where to get it, and a line to type it in.
 use super::{
     LATER,
     place::{Layout, PAD},
-    row::{GREY, HALF, centered, lines},
+    row::lines,
 };
-use crate::words::say;
 use crate::{
     input::Click,
     motion::Still,
-    parts::{Fade, Flow, Paint, Pose, Press, at, label, pill},
+    parts::{Fade, Flow, Paint, Pose, Press, at, centered, label, pill, sized},
     settings::{Ask, Field, Service, Spot, Stop},
     state::{Action, App},
     theme,
+    views::control::HALF,
+    words::say,
 };
 use bevy::prelude::*;
 
-/// More letters than this do not fit, so the first ones go.
+/// More letters than this do not fit, so the first ones are cut off.
 const ROOM: usize = 46;
 
 #[derive(Component)]
@@ -36,7 +37,7 @@ fn name(service: Service) -> &'static str {
     }
 }
 
-/// The words above the line.
+/// The text above the line.
 pub fn head(commands: &mut Commands, panel: Entity, layout: &Layout, field: &Field, from: Vec2) {
     let Ask { title, hint, .. } = field.ask();
     let place = at(PAD, 0.0, layout.panel.y - PAD * 2.0, 200.0);
@@ -108,7 +109,7 @@ pub fn stop(
     if stop == Stop::Text {
         part.with_children(|line| {
             line.spawn((label("", 27.0, 600, ink), Typed { dark }));
-            let caret = Node { width: px(3), height: px(36), flex_shrink: 0.0, ..default() };
+            let caret = sized(3.0, 36.0);
             line.spawn((pill(caret, ink), Caret, Fade::default(), Pickable::IGNORE));
         });
     } else {
@@ -141,7 +142,7 @@ pub fn update(
             text.0.clone_from(&words);
         }
         paint.set_if_neq(Paint(match (count, dark) {
-            (0, true) => GREY.with_alpha(0.8),
+            (0, true) => theme::QUIET_DARK.with_alpha(0.8),
             (0, false) => theme::FAINT,
             (_, true) => theme::DARK,
             (_, false) => theme::WHITE,
@@ -153,7 +154,7 @@ pub fn update(
             text.0.clone_from(&problem);
         }
     }
-    // Breathes while nothing is typed.
+    // Blinks softly while nothing is typed.
     let wave = 0.5 + 0.5 * (since.1 * 5.0).cos();
     let seen = if field.stop != Stop::Text || count == 0 {
         0.0

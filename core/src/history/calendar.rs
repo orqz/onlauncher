@@ -1,25 +1,37 @@
-//! Days as the user's own clock and calendar tell them.
+//! Dates and times in the time zone of the user.
 
 const DAY: i64 = 24 * 60 * 60;
 /// Days of play start at five in the morning, so that a late night is still the same evening.
 const MORNING: i64 = 5 * 60 * 60;
 
-/// Seconds since 1970 as a clock on the wall counts them, for a moment in Unix seconds.
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// Turns Unix seconds into seconds since 1970 in local time.
 pub type Clock = fn(u64) -> i64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Date {
     pub year: i32,
-    /// From 1 to 12.
     pub month: u8,
-    /// From 1 to 31.
     pub day: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Period {
     Day,
-    /// From Monday to Sunday.
     Week,
     Month,
     Year,
@@ -30,17 +42,17 @@ impl Date {
         Self::of(super::now())
     }
 
-    /// The date it was here at a moment in Unix seconds.
+    /// The local date of a moment in Unix seconds.
     pub fn of(time: u64) -> Self {
         Self::from_number(day_of(time, local))
     }
 
-    /// The day of play it is now. Everything in [`History`](super::History) is counted in these.
+    /// Today's day of play. Everything in [`History`](super::History) is counted in these.
     pub fn playing() -> Self {
         Self::of_play(super::now())
     }
 
-    /// The day of play a moment in Unix seconds belongs to. It starts at 05:00.
+    /// The day of play of a moment in Unix seconds. It starts at 05:00.
     pub fn of_play(time: u64) -> Self {
         Self::from_number(day_of(time, evening))
     }
@@ -48,6 +60,16 @@ impl Date {
     /// The date this many days later, or earlier.
     pub fn plus(self, days: i64) -> Self {
         Self::from_number(self.number() + days)
+    }
+
+    pub fn month_name(self) -> &'static str {
+        MONTHS[usize::from(self.month.clamp(1, 12)) - 1]
+    }
+
+    /// Such as "12 December", with the year when that is not the one of `today`.
+    pub fn text(self, today: Self) -> String {
+        let words = format!("{} {}", self.day, self.month_name());
+        if self.year == today.year { words } else { format!("{words} {}", self.year) }
     }
 
     /// Monday is 0 and Sunday 6.
@@ -99,7 +121,7 @@ pub fn day_of(time: u64, clock: Clock) -> i64 {
     clock(time).div_euclid(DAY)
 }
 
-/// Cuts a stretch of time where the days of this clock change: days since 1970, and the seconds in each.
+/// Splits a stretch of time at midnight of this clock: days since 1970, and the seconds in each.
 pub fn by_day(start: u64, seconds: u64, clock: Clock) -> Vec<(i64, u64)> {
     let end = start + seconds;
     let (mut at, mut days) = (start, vec![]);
@@ -125,13 +147,13 @@ pub fn evening(time: u64) -> i64 {
     local(time) - MORNING
 }
 
-/// The hour and minute it was here at a moment in Unix seconds.
+/// The local hour and minute of a moment in Unix seconds.
 pub fn time_of_day(time: u64) -> (u32, u32) {
     let minutes = local(time).rem_euclid(DAY) / 60;
     ((minutes / 60) as u32, (minutes % 60) as u32)
 }
 
-/// The system knows the time zone, and when its clocks change.
+/// Asks the system, which knows the time zone and when its clocks change.
 pub fn local(time: u64) -> i64 {
     let Ok(seconds) = libc::time_t::try_from(time) else { return time as i64 };
     // SAFETY: a zeroed `tm` is a valid one, and the call only writes to it.
@@ -202,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn a_late_night_is_one_evening() {
+    fn play_after_midnight_counts_for_the_evening() {
         // From 23:00 to 02:00, wherever this runs.
         let day = day_of(1_800_000_000, local);
         let start =
@@ -216,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn the_system_knows_the_time() {
+    fn the_local_time_is_plausible() {
         let now = super::super::now();
         assert!((local(now) - now as i64).abs() <= 15 * 3600);
     }

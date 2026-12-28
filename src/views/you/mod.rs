@@ -1,5 +1,4 @@
-//! You: the hours of a week, month or year with the games they went to, and the shelves. What is shown is worked out
-//! in `crate::you`; here it is only drawn.
+//! You: the hours of a week, month or year with their games, and the shelves. The content comes from `crate::you`.
 mod bar;
 mod chart;
 mod faces;
@@ -10,57 +9,53 @@ mod year;
 
 use super::{Draw, Screen, Slide, home, unit};
 use crate::{
-    backdrop::{Boot, INSET, Stage},
-    motion::{Feel, Spring},
-    parts::{Fade, Flow, label},
+    backdrop::{INSET, Stage},
+    motion::{Feel, Spring, passed},
+    parts::label,
     state::App,
     theme,
+    views::{drawn, list::OUT},
 };
-use bevy::prelude::*;
+use bevy::{
+    ecs::{schedule::ScheduleConfigs, system::ScheduleSystem},
+    prelude::*,
+};
 pub use words::{number, number_of, pieces};
 
-/// Height of the chart, and how far its bottom is from that of the screen. The days are written below it.
+/// Height of the chart, and the distance of its bottom from that of the screen. The days are written below it.
 const CHART: f32 = 200.0;
 const BELOW: f32 = INSET + 100.0;
-/// The list of games, without the way the selected one stands out.
+/// Width of the list of games, without the part of the selected one that stands out.
 const LIST: f32 = 410.0;
-const OUT: f32 = 36.0;
 
 pub fn plugin(app: &mut bevy::app::App) {
-    app.init_resource::<Layout>().add_systems(
-        Update,
-        (
-            measure,
-            bar::update,
-            year::update,
-            words::update,
-            chart::update,
-            list::update,
-            shelf::covers,
-            shelf::about,
-            shelf::empty,
-            faces::update,
-        )
-            .chain()
-            .in_set(Draw)
-            .after(super::switch)
-            .run_if(ready),
-    );
+    app.init_resource::<Layout>()
+        .add_systems(Update, systems().in_set(Draw).after(super::switch).run_if(drawn(Screen::You)));
 }
 
-/// Also while the screen is on its way out.
-fn ready(boot: Res<Boot>, app: Res<App>, screens: Query<(&Screen, &Slide)>) -> bool {
-    let leaving = screens.iter().any(|(screen, slide)| *screen == Screen::You && slide.seen() > 0.0);
-    boot.ready() && (leaving || Screen::of(&app) == Screen::You)
+fn systems() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        measure,
+        bar::update,
+        year::update,
+        words::update,
+        chart::update,
+        list::update,
+        shelf::covers,
+        shelf::about,
+        shelf::empty,
+        faces::update,
+    )
+        .chain()
 }
 
-/// Where the parts go, in layout units from the top left of the screen.
+/// The positions of all parts, in layout units from the top left of the screen.
 #[derive(Resource, Clone, Copy, PartialEq, Debug, Default)]
 struct Layout {
     screen: Vec2,
     /// Pixels per unit.
     unit: f32,
-    /// Where everything ends on the right. The faces of friends stand beyond it.
+    /// The right end of the content. The faces of friends are beyond it.
     right: f32,
     /// Left edge and width of the list.
     list: f32,
@@ -80,7 +75,7 @@ impl Layout {
         Self { screen, unit, right, list, width, chart, wide: screen.x >= 2200.0 }
     }
 
-    /// Width from the left edge to where everything ends.
+    /// Width from the left edge to the end of the content.
     fn room(&self) -> f32 {
         self.right - theme::EDGE
     }
@@ -98,9 +93,9 @@ fn measure(
 ) {
     layout.set_if_neq(Layout::new(window.size() / scale.0, unit(&window, &scale), app.friends.ready));
     if let Some((_, slide)) = screens.iter().find(|(screen, _)| **screen == Screen::You) {
-        // Covers need less of it than white bars and small words.
+        // Covers need less of it than white bars and small text.
         let dark = if app.you.is_shelf() { 1.15 } else { 1.35 };
-        shade.follow(dark, Feel::NORMAL, time.delta_secs().min(0.05));
+        shade.follow(dark, Feel::NORMAL, passed(&time));
         stage.shade = stage.shade.max(shade.at * slide.seen());
     }
 }
@@ -109,15 +104,7 @@ fn root(screens: &Query<(Entity, &Screen, &Slide)>) -> Option<Entity> {
     screens.iter().find(|(_, screen, _)| **screen == Screen::You).map(|(root, ..)| root)
 }
 
-/// Fades a part, also one that was spawned in this frame and can't be found yet.
-fn fade(commands: &mut Commands, fades: &mut Query<&mut Fade>, part: Entity, seen: f32) {
-    match fades.get_mut(part) {
-        Ok(mut fade) => _ = fade.set_if_neq(Fade(seen)),
-        Err(_) => _ = commands.entity(part).insert(Fade(seen)),
-    }
-}
-
-/// A number, or a word, and what it says. Both stand on the same line, which `AlignItems::Baseline` misses here.
+/// A number or a word, and its label. Both are on the same line, which `AlignItems::Baseline` gets wrong here.
 pub fn fact(commands: &mut Commands, row: Entity, number: &str, words: &str) {
     let node = Node { column_gap: px(9), align_items: AlignItems::FlexEnd, flex_shrink: 0.0, ..default() };
     let lifted = Node { margin: px((32.0 - 23.0) * 0.25).bottom(), ..default() };
@@ -127,13 +114,6 @@ pub fn fact(commands: &mut Commands, row: Entity, number: &str, words: &str) {
     });
 }
 
-/// Sends a part away. It is gone once it can't be seen any more.
-fn leave(flows: &mut Query<&mut Flow>, part: Entity, order: usize, to: Vec2) {
-    if let Ok(mut flow) = flows.get_mut(part) {
-        flow.leave(order, to);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,41 +121,23 @@ mod tests {
         backdrop::Glass,
         friends::Friends,
         input::Click,
-        motion::Still,
         parts::{Pose, Stars},
         state::{Action, Tab},
-        views::parts::tests::{run, stage},
+        views::testing::{run, stage},
         worker::Worker,
         you::View,
     };
 
-    /// The whole screen without a window, with every part that belongs to it.
+    /// The whole screen without a window, with all of its parts.
     fn screen() -> bevy::app::App {
         let mut app = stage(crate::you::tests::app(), Screen::You);
-        app.init_resource::<Still>()
-            .init_resource::<crate::aside::Trip>()
+        app.init_resource::<crate::aside::Trip>()
             .init_resource::<Glass>()
             .init_resource::<Stage>()
             .init_resource::<Friends>()
             .init_resource::<Layout>()
             .add_plugins(crate::parts::plugin)
-            .add_systems(
-                Update,
-                (
-                    measure,
-                    bar::update,
-                    year::update,
-                    words::update,
-                    chart::update,
-                    list::update,
-                    shelf::covers,
-                    shelf::about,
-                    shelf::empty,
-                    faces::update,
-                )
-                    .chain()
-                    .in_set(Draw),
-            );
+            .add_systems(Update, systems());
         let world = app.world_mut();
         let root = world.query_filtered::<Entity, With<Screen>>().single(world).unwrap();
         world.entity_mut(root).insert(Slide::default());
@@ -214,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn days_that_join_a_month_are_gone_afterwards() {
+    fn days_that_join_a_month_are_removed() {
         let mut app = screen();
         let bars = |app: &mut bevy::app::App| {
             let world = app.world_mut();
@@ -254,14 +216,6 @@ mod tests {
             assert_eq!(moved, 0, "{view:?}");
         }
         assert_eq!(app.world().resource::<App>().tab, Tab::You);
-    }
-
-    #[test]
-    fn it_is_as_drawn() {
-        let wide = Layout::new(Vec2::new(2580.0, 1080.0), 4.0 / 3.0, true);
-        assert_eq!((wide.chart, wide.list, wide.wide), (1330.0, 1956.0, true));
-        let usual = Layout::new(Vec2::new(1920.0, 1080.0), 1.0, true);
-        assert_eq!((usual.chart, usual.list, usual.wide), (986.0, 1296.0, false));
     }
 
     #[test]

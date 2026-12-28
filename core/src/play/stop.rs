@@ -1,35 +1,40 @@
-//! Ends a game that hangs. Only programs that belong to this one start are ever touched.
-use super::Signs;
+//! Ends a game that hangs. Only touches programs that belong to this start.
 #[cfg(target_os = "linux")]
 use super::hyprland;
 use super::processes::{self, Process};
+use super::signs::{Signs, gather};
+#[cfg(target_os = "linux")]
+use super::signs::{is_bystander, is_store};
 use crate::emulators::host::name_of;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// How long a game gets to save and close after it was asked to.
+/// Time for a game to save and close after it was asked to.
 pub const PATIENCE: Duration = Duration::from_secs(8);
 
-/// Knows the programs of one start for as long as the game runs. Copies share what they know.
+/// The programs of one start, for as long as the game runs. Copies share their data.
 #[derive(Clone)]
 pub struct Stopper(Arc<Mutex<Known>>);
 
+#[derive(Default)]
 struct Known {
     signs: Signs,
-    /// What ran before Play was pressed is not part of this start.
+    /// Programs that ran before Play was pressed are not part of this start.
     before: HashSet<(u32, u64)>,
     /// Number and start time of each program.
     ours: HashMap<u32, u64>,
-    /// Those among them that are not to be touched.
+    /// Programs among them that must not be closed.
     spared: HashSet<u32>,
+    /// The game runs in a sandbox, where the owner of a window can be unknown.
+    sandboxed: bool,
     asked: Option<Instant>,
 }
 
 impl Stopper {
     pub(super) fn new(signs: Signs, before: HashSet<(u32, u64)>) -> Self {
-        Self(Arc::new(Mutex::new(Known { signs, before, ours: HashMap::new(), spared: HashSet::new(), asked: None })))
+        Self(Arc::new(Mutex::new(Known::new(signs, before))))
     }
 
     fn lock(&self) -> MutexGuard<'_, Known> {
@@ -40,8 +45,19 @@ impl Stopper {
         self.lock().see(processes);
     }
 
-    /// Asks the game to close, as if its window was closed. Ask the user first. Returns how many programs were
-    /// asked; the error is a sentence for the user.
+    /// Whether a program with a window belongs to this start, stores included. None if that is unknown: the start was
+    /// handed to a program that may have run already, or the game is in a sandbox. `is_new` is whether the window just
+    /// opened.
+    #[cfg(target_os = "linux")]
+    pub(super) fn owns(&self, program: u64, is_new: bool) -> Option<bool> {
+        let processes = processes::List::default().read();
+        let mut known = self.lock();
+        known.see(&processes);
+        known.owns(processes.iter().find(|process| u64::from(process.pid) == program)?, is_new)
+    }
+
+    /// Asks the game to close, like closing its window. Ask the user first. Returns how many programs were asked. The
+    /// error is a sentence for the user.
     pub fn ask(&self) -> Result<usize, String> {
         let targets = self.targets()?;
         #[cfg(target_os = "linux")]
@@ -51,10 +67,19 @@ impl Stopper {
         });
         #[cfg(not(target_os = "linux"))]
         let closed = 0;
-        // Ending the program itself gives most games no chance to save, so that is only for when its window is unknown.
+        // Ending the program itself gives most games no chance to save, so only do that when its window is unknown.
         let sent = if closed > 0 { closed } else { send(&targets, system::ask)? };
         self.lock().asked = Some(Instant::now());
         Ok(sent)
+    }
+
+    pub(super) fn was_asked(&self) -> bool {
+        self.lock().asked.is_some()
+    }
+
+    /// Whether nothing of the game was left at the last look. Something it started may go on, such as a script's timer.
+    pub(super) fn is_done(&self) -> bool {
+        self.lock().targets().is_empty()
     }
 
     /// Whether [`Stopper::force`] may be offered: the game was asked, and had time to answer.
@@ -62,7 +87,7 @@ impl Stopper {
         self.lock().asked.is_some_and(|asked| asked.elapsed() >= PATIENCE)
     }
 
-    /// Ends the game at once. What was not saved is lost, so ask the user again first.
+    /// Ends the game at once. Unsaved progress is lost, so ask the user again first.
     pub fn force(&self) -> Result<usize, String> {
         if !self.may_force() {
             return Err("Give the game a moment to close by itself.".into());
@@ -70,7 +95,7 @@ impl Stopper {
         send(&self.targets()?, system::force)
     }
 
-    /// The name of the monitor that the game is on, from what is known already, so this is quick.
+    /// The monitor that the game is on. Uses only what is known already, so it is quick.
     #[cfg(target_os = "linux")]
     pub fn screen(&self) -> Option<String> {
         let programs: Vec<_> = self.lock().targets().into_iter().map(|(pid, _)| pid).collect();
@@ -96,7 +121,7 @@ impl Stopper {
 
 pub(super) fn send(targets: &[(u32, u64)], signal: fn(u32, &dyn Fn() -> bool) -> bool) -> Result<usize, String> {
     let sent = targets.iter().filter(|(pid, started)| {
-        // Numbers are used again, so the start time decides whether it is still the same program.
+        // Numbers are reused, so the start time tells whether it is still the same program.
         let same = || processes::List::default().is_running(*pid, *started);
         signal(*pid, &same)
     });
@@ -107,33 +132,40 @@ pub(super) fn send(targets: &[(u32, u64)], signal: fn(u32, &dyn Fn() -> bool) ->
 }
 
 impl Known {
+    fn new(signs: Signs, before: HashSet<(u32, u64)>) -> Self {
+        Self { signs, before, ..Self::default() }
+    }
+
     fn see(&mut self, processes: &[Process]) {
         let me = std::process::id();
         let now: HashMap<u32, u64> = processes.iter().map(|p| (p.pid, p.started)).collect();
         self.ours.retain(|pid, started| now.get(pid) == Some(started));
         self.signs.see(processes);
-        // Steam's wrapper is never wrong, so a game that was already running can be closed as well.
+        // Steam's wrapper is exact, so a game that was already running can be closed as well.
         let exact = self.signs.is_exact();
         let new = processes.iter().filter(|p| p.pid > 1 && p.pid != me);
         let new: Vec<_> = new.filter(|p| exact || !self.before.contains(&(p.pid, p.started))).collect();
-        loop {
-            let count = self.ours.len();
-            for process in &new {
-                // Read as strictly as for programs that were there before: a file of the game that is open in an
-                // editor does not make the editor part of the game.
-                let heir = self.ours.get(&process.parent).is_some_and(|started| *started <= process.started);
-                if heir || self.signs.fit(process, true) {
-                    self.ours.insert(process.pid, process.started);
-                }
-            }
-            if self.ours.len() == count {
-                break;
-            }
-        }
-        // They lead to the programs of the game or come from them, but are not part of it.
+        // As strict as for programs that were there before: an editor with a file of the game open is not part of the
+        // game.
+        gather(&mut self.ours, &new, |process, heir| heir || self.signs.fit(process, true));
+        // They start the programs of the game or were started by them, but are not part of it.
         let around = self.signs.around(processes);
         let left_alone = new.iter().filter(|p| is_reaper(p) || !self.signs.owns(p, &around));
         self.spared = left_alone.map(|p| p.pid).collect();
+        self.sandboxed = around.sandboxed;
+    }
+
+    #[cfg(target_os = "linux")]
+    fn owns(&self, process: &Process, is_new: bool) -> Option<bool> {
+        if self.ours.contains_key(&process.pid) {
+            return Some(true);
+        }
+        let started = self.signs.child.is_some();
+        let is_known = self.signs.is_exact() || started && !self.sandboxed && !self.ours.is_empty();
+        // Many programs ask for attention, such as a terminal.
+        let is_likely = is_new || started || is_store(process);
+        let is_other = is_bystander(process) && !is_store(process);
+        if is_known || !is_likely || is_other { Some(false) } else { None }
     }
 
     fn targets(&self) -> Vec<(u32, u64)> {
@@ -148,7 +180,7 @@ impl Known {
     }
 }
 
-/// Steam's own program around each game. It ends by itself, and tells Steam that the game is over.
+/// Steam's wrapper around each game. It ends by itself, and tells Steam that the game is over.
 fn is_reaper(process: &Process) -> bool {
     process.command.first().is_some_and(|program| name_of(Path::new(program)) == "reaper")
 }
@@ -165,7 +197,7 @@ pub(super) mod system {
         send(pid, libc::SIGKILL, same)
     }
 
-    /// Holds on to the program before checking it, so that another one can't get its number in between.
+    /// Holds on to the program before checking it, so that no other one can get its number in between.
     fn send(pid: u32, signal: i32, same: &dyn Fn() -> bool) -> bool {
         let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
         // SAFETY: both calls take plain numbers, and the descriptor is owned by nobody else.
@@ -203,7 +235,7 @@ pub(super) mod system {
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
-    /// Closes its windows the way the X in the corner does.
+    /// Closes its windows like the X in the corner does.
     pub fn ask(pid: u32, same: &dyn Fn() -> bool) -> bool {
         run(pid, false, same)
     }
@@ -224,24 +256,19 @@ pub(super) mod system {
 
 #[cfg(test)]
 mod tests {
+    use super::super::signs::Starter;
     use super::*;
     use crate::testing::process;
 
     fn targets(signs: Signs, before: &[(u32, u64)], processes: &[Process]) -> Vec<u32> {
-        let mut known = Known {
-            signs,
-            before: before.iter().copied().collect(),
-            ours: HashMap::new(),
-            spared: HashSet::new(),
-            asked: None,
-        };
+        let mut known = Known::new(signs, before.iter().copied().collect());
         known.see(processes);
         known.targets().into_iter().map(|(pid, _)| pid).collect()
     }
 
     #[cfg(target_os = "linux")]
-    fn starter(pid: u32) -> super::super::Starter {
-        super::super::Starter::new(pid, processes::List::default().started(pid))
+    fn starter(pid: u32) -> Starter {
+        Starter::new(pid, processes::List::default().started(pid))
     }
 
     #[test]
@@ -259,6 +286,30 @@ mod tests {
         ];
         let signs = Signs { steam: Some(10), home: Some("/games".into()), ..Signs::default() };
         assert_eq!(targets(signs, &[], &running), [11, 12, 14]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn knows_whose_window_it_is() {
+        let own = Signs { child: Some(Starter::new(10, Some(10))), ..Signs::default() };
+        let (chat, notes) = (process(5, 1, "/opt/discord/Discord"), process(6, 1, "notes"));
+        let mut known = Known::new(own, HashSet::from([(5, 5), (6, 6)]));
+        let launcher = process(10, 1, "/usr/bin/lutris");
+        known.see(&[launcher.clone(), process(11, 10, "cake"), chat.clone(), notes.clone()]);
+        assert_eq!(known.owns(&launcher, true), Some(true), "it may want something");
+        assert_eq!(known.owns(&process(11, 10, "cake"), true), Some(true));
+        assert_eq!(known.owns(&notes, true), Some(false));
+        // Nothing of it is left, so the game may be in any other program.
+        known.see(&[chat.clone(), notes.clone()]);
+        assert_eq!((known.owns(&notes, true), known.owns(&chat, true)), (None, Some(false)));
+
+        let heroic = process(7, 1, "/opt/Heroic/heroic");
+        let mut store = Known::new(Signs::default(), HashSet::new());
+        store.see(&[heroic.clone(), notes.clone()]);
+        assert_eq!((store.owns(&heroic, false), store.owns(&notes, true)), (None, None));
+        assert_eq!(store.owns(&notes, false), Some(false), "it only asks for attention");
+        let steam = Known::new(Signs { steam: Some(10), ..Signs::default() }, HashSet::new());
+        assert_eq!(steam.owns(&notes, true), Some(false));
     }
 
     #[test]
@@ -306,14 +357,14 @@ mod tests {
         assert_eq!(targets(steam, &[], &running), [11, 12, 13, 15]);
 
         // The whole group of a program that was added by hand has its number.
-        let starter = super::super::Starter::new(10, Some(10));
+        let starter = Starter::new(10, Some(10));
         let own = Signs { child: Some(starter), home, ..Signs::default() };
         let mut running = vec![process(10, 1, "/games/cake/start"), process(11, 10, "java|-jar|cake.jar")];
         running.extend(opened(10));
         running.iter_mut().for_each(|process| process.group = 10);
         assert_eq!(targets(own.clone(), &[], &running), [10, 11]);
 
-        // Browsers are outside of the sandbox, and are not started by what is in it.
+        // Browsers are outside of the sandbox, and were not started from inside it.
         let boxed =
             [process(10, 1, "/usr/bin/flatpak|run|org.cake"), process(11, 10, "bwrap"), process(12, 11, "cake")];
         assert_eq!(targets(Signs { home: None, ..own }, &[], &boxed), [10, 11, 12]);
@@ -334,7 +385,7 @@ mod tests {
             Process { file: home.join("cake.x86_64").to_string_lossy().into(), ..process(13, 12, "./cake.x86_64") },
             process(14, 12, "/usr/bin/some-chat|--open"),
         ];
-        // Whichever of the two names is known.
+        // Works with either of the two names.
         for known in [home, &link] {
             let launch = crate::model::LaunchTarget::Uri("steam://rungameid/10".into());
             let mut game = crate::testing::game("a");
@@ -347,19 +398,18 @@ mod tests {
 
     #[test]
     fn a_number_that_was_given_away_is_left_alone() {
-        let starter = super::super::Starter::new(10, Some(10));
+        let starter = Starter::new(10, Some(10));
         let signs = Signs { child: Some(starter), home: Some("/games/cake".into()), ..Signs::default() };
-        let mut known =
-            Known { signs, before: HashSet::new(), ours: HashMap::new(), spared: HashSet::new(), asked: None };
+        let mut known = Known::new(signs, HashSet::new());
         known.see(&[process(10, 1, "/games/cake/cake")]);
         assert_eq!(known.targets(), [(10, 10)]);
         // The same number, but later.
         let other = Process { started: 500, group: 10, ..process(10, 1, "/games/cake/cake") };
         known.see(std::slice::from_ref(&other));
         assert_eq!(known.targets(), []);
-        // Also when nobody saw the first stranger.
+        // Also when the first unrelated program was never seen.
         let mut known = Known { asked: None, ours: HashMap::new(), ..known };
-        known.signs.child = Some(super::super::Starter::new(10, Some(10)));
+        known.signs.child = Some(Starter::new(10, Some(10)));
         (0..3).for_each(|_| known.see(&[]));
         known.see(&[Process { group: 10, ..process(600, 1, "/games/cake/cake") }]);
         assert_eq!(known.targets(), []);
@@ -369,7 +419,7 @@ mod tests {
     #[test]
     fn asks_first_and_forces_only_later() {
         use std::os::unix::process::{CommandExt, ExitStatusExt};
-        // Ignores the first request, like a game that hangs. The bystander is another start.
+        // Ignores the first request, like a game that hangs. The other program is not part of the start.
         let start =
             |script: &str| std::process::Command::new("sh").args(["-c", script]).process_group(0).spawn().unwrap();
         let mut stubborn = start("trap '' TERM; while :; do sleep 0.05; done");

@@ -1,14 +1,14 @@
-//! One dot for each page, and the white pill that travels along them.
+//! One dot for each page, and the white pill that moves along them.
 use super::Screen;
 use crate::{
     backdrop::INSET,
     input::Click,
-    motion::{Feel, Spring, Still, stretch},
-    parts::{self, Flow, Icon, Pose, Press, at, dark_pill, icon},
+    motion::{Feel, Spring, stretch},
+    parts::{self, Flow, Icon, Press, at, centered, dark_pill, icon},
     review::Page,
     state::{Action, App},
     theme,
-    views::home,
+    views::kit::Kit,
 };
 use bevy::prelude::*;
 
@@ -16,11 +16,11 @@ use bevy::prelude::*;
 const PITCH: f32 = 34.0;
 const DOT: f32 = 12.0;
 const PILL: f32 = 40.0;
-/// What a finger or a mouse can hit.
+/// The size that can be clicked or touched.
 const HIT: f32 = 44.0;
 
 struct Parts {
-    /// The page that a click turns, below everything else.
+    /// The area for a click that turns the page, below everything else.
     sheet: Entity,
     row: Entity,
     close: Entity,
@@ -34,38 +34,27 @@ pub struct Memory {
     x: Spring,
 }
 
-pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
-    app: Res<App>,
-    screens: Query<(Entity, &Screen)>,
-    mut flows: Query<&mut Flow>,
-    mut poses: Query<&mut Pose>,
-    mut commands: Commands,
-    mut memory: Local<Memory>,
-) {
+pub fn update(app: Res<App>, screens: Query<(Entity, &Screen)>, mut kit: Kit, mut memory: Local<Memory>) {
     let memory = &mut *memory;
     let count = app.review.as_ref().map_or(0, |review| review.pages.len());
     if let Some(old) = memory.parts.take_if(|parts| parts.count != count) {
-        commands.entity(old.sheet).despawn();
+        kit.commands.entity(old.sheet).despawn();
         for (part, way) in [(old.row, 60.0), (old.close, -150.0)] {
-            if let Ok(mut flow) = flows.get_mut(part) {
-                flow.leave(0, Vec2::new(0.0, way));
-            }
+            kit.leave(part, 0, Vec2::new(0.0, way));
         }
     }
     let Some(review) = &app.review else { return };
     if memory.parts.is_none() {
         let Some((screen, _)) = screens.iter().find(|(_, screen)| **screen == Screen::Review) else { return };
         memory.x = Spring::rest(review.at as f32 * PITCH);
-        memory.parts = Some(spawn(&mut commands, screen, count));
+        memory.parts = Some(spawn(&mut kit.commands, screen, count));
     }
     let Some(parts) = &memory.parts else { return };
-    memory.x.follow(review.at as f32 * PITCH, still.feel(Feel::QUICK), time.delta_secs().min(0.05));
-    home::put(&mut commands, &mut poses, parts.pill, Vec2::new(memory.x.at, 0.0), stretch(memory.x.speed()).yx());
-    // Nothing is turned by a click next to the button of the last page.
+    memory.x.follow(review.at as f32 * PITCH, kit.still.feel(Feel::QUICK), kit.dt());
+    kit.put(parts.pill, Vec2::new(memory.x.at, 0.0), stretch(memory.x.speed()).yx());
+    // A click next to the button of the last page turns nothing.
     let turns = review.page() != Page::Picture;
-    let mut sheet = commands.entity(parts.sheet);
+    let mut sheet = kit.commands.entity(parts.sheet);
     if turns {
         sheet.insert(Pickable::default())
     } else {
@@ -95,14 +84,8 @@ fn spawn(commands: &mut Commands, screen: Entity, count: usize) -> Parts {
     }
     let pill = parts::pill(at((PITCH - PILL) / 2.0, top, PILL, DOT), theme::WHITE);
     let pill = commands.spawn((pill, Pickable::IGNORE, ChildOf(row))).id();
-    let round = Node {
-        right: px(INSET + 40.0),
-        left: auto(),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..at(0.0, INSET + 40.0, 66.0, 66.0)
-    };
-    // The menu is away, and a mouse has no other way out.
+    let round = Node { right: px(INSET + 40.0), left: auto(), ..centered(at(0.0, INSET + 40.0, 66.0, 66.0)) };
+    // The menu is hidden, so a mouse has no other way to leave.
     let close = (
         dark_pill(round),
         Press::default(),

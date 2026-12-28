@@ -1,7 +1,7 @@
-//! Where everyone stands in the closed and in the open panel. Only numbers, nothing is drawn here.
+//! The positions of everyone in the closed and in the open panel.
 //!
-//! Both use the same coordinates: units from the top of the panel, and from the left edge of the open one. The panel
-//! is held at its right edge, so what stands still in these numbers also stands still while the panel grows.
+//! Both use the same coordinates: units from the top of the panel, and from the left edge of the open one. The panel is
+//! fixed at its right edge, so parts with constant coordinates do not move while the panel grows.
 use super::Side;
 use crate::friends::{Entry, Friends, Group};
 use bevy::prelude::*;
@@ -18,13 +18,13 @@ pub const CELL: Vec2 = Vec2::new(367.0, 72.0);
 const ROWS: usize = 5;
 pub const ACROSS: usize = 4;
 const LINES: usize = 2;
-/// Faces that fit when there is room for nothing else.
+/// Faces that fit when there are no rows.
 const DOWN: usize = 8;
 const PITCH: f32 = FACE + 20.0;
-/// Where the rows of the closed panel start, and the space around them.
+/// Top of the rows in the closed panel, and the space around them.
 pub const HEAD: f32 = 64.0;
 const PADDING: f32 = 24.0;
-/// Space around everything in the open panel, and around its words.
+/// Space around everything in the open panel, and around its text.
 const SIDE: f32 = 28.0;
 pub const WORDS: f32 = SIDE + 8.0;
 /// Height of a heading, and the space above it.
@@ -32,10 +32,10 @@ const HEADING: f32 = 28.0;
 const ABOVE: f32 = 20.0;
 /// Between two offline faces.
 const FAINT_PITCH: Vec2 = Vec2::new((WIDTH - 2.0 * WORDS - FACE) / 9.0, 76.0);
-/// Height of the sentence about what is wrong, which may take two lines.
+/// Height of the sentence about a problem, which may take two lines.
 pub const TROUBLE: f32 = 76.0;
 
-/// What stands around a face.
+/// The content around a face.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     /// Closed: name, game and cover.
@@ -53,7 +53,7 @@ pub struct Spot {
     pub kind: Kind,
     /// Top left of the face.
     pub face: Vec2,
-    /// What the white plate covers.
+    /// The area for the white plate.
     pub area: Rect,
     pub radius: f32,
 }
@@ -72,13 +72,13 @@ pub struct Heading {
     pub count: usize,
 }
 
-/// Everything in one state of the panel.
+/// All positions for one state of the panel.
 #[derive(Default, PartialEq, Debug)]
 pub struct Plan {
-    /// One for each of `Panel::people`. None for those who don't show.
+    /// One for each of `Panel::people`. None for hidden ones.
     pub spots: Vec<Option<Spot>>,
     pub headings: Vec<Heading>,
-    /// Faces to show while friends load.
+    /// Placeholders while friends load.
     pub ghosts: Vec<Vec2>,
     pub height: f32,
 }
@@ -118,7 +118,7 @@ pub fn closed(people: &[Entry], friends: &Friends, side: Side) -> Plan {
     let faces = (here - rows).min(ACROSS * LINES).max(plan.ghosts.len());
     plan.height = match (here, faces) {
         (0, 0) => {
-            // About as many letters fit in one line.
+            // About the number of letters that fit in one line.
             let lines = friends.problem.as_ref().map_or(1, |problem| crate::words::count(problem).div_ceil(27));
             HEAD + lines as f32 * 26.25 + 24.0
         }
@@ -137,7 +137,7 @@ pub fn open(people: &[Entry], friends: &Friends) -> Plan {
         return plan;
     }
     if people.first().is_none_or(|person| person.group == Group::Offline) {
-        // Room for the words that say so.
+        // Room for the text about that.
         top += 34.0 + ABOVE + 6.0;
     }
     let mut first = 0;
@@ -189,9 +189,9 @@ fn cell(at: usize, top: f32) -> (Vec2, Rect) {
     (corner + Vec2::new(8.0, 7.0), Rect::from_corners(corner, corner + CELL))
 }
 
-/// How far to scroll so that `area` is well inside a view of this height. `now` is where it is scrolled to already.
+/// The scroll position that puts `area` well inside a view of this height. `now` is the current one.
 pub fn scrolled(area: Rect, now: f32, view: f32, content: f32) -> f32 {
-    // Room for a heading, or for a part of what comes next.
+    // Room for a heading, or for a part of the next one.
     let room = 74.0;
     let least = area.max.y + room - view;
     let most = (area.min.y - room).max(least);
@@ -211,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn nobody_stands_on_anybody_or_outside() {
+    fn people_never_overlap_or_leave_the_panel() {
         for (playing, here, offline) in [(3, 4, 10), (0, 0, 0), (0, 0, 25), (9, 0, 0), (1, 13, 3)] {
             for side in [Side::Full, Side::Faces] {
                 for (plan, left) in plans(playing, here, offline, side).into_iter().zip([WIDTH - side.width(), 0.0]) {
@@ -239,7 +239,7 @@ mod tests {
             open.headings.iter().map(|h| (h.top, h.count)).collect::<Vec<_>>(),
             [(28.0, 3), (508.0, 4), (710.0, 10)]
         );
-        // It all fits in the 842 there are on a 1080 screen, without scrolling.
+        // It all fits on a 1080 screen, without scrolling.
         assert!((820.0..842.0).contains(&open.height), "{}", open.height);
         assert_eq!(closed.height, HEAD + 3.0 * ROW + 10.0 + FACE + PADDING);
     }

@@ -1,10 +1,14 @@
-//! What stands above the chart: which time it is about, the hours, and what else is known about them.
-use super::{BELOW, CHART, Layout, OUT, fact, leave, root};
+//! The text above the chart: the period, the hours, and other facts about them.
+use super::{BELOW, CHART, Layout, fact, root};
 use crate::{
-    parts::{Count, Flow, Paint, label, tag},
+    parts::{Count, Flow, Paint, fit, label, tag},
     state::App,
     theme,
-    views::{Screen, Slide, home::fit},
+    views::{
+        Screen, Slide,
+        kit::{Kit, Leaving},
+        list::OUT,
+    },
     you::{self, Report, View},
 };
 use bevy::{
@@ -16,7 +20,7 @@ use onlauncher_core::history::Period;
 const BIG: f32 = 200.0;
 const SMALL: f32 = 84.0;
 
-/// A number and what it says.
+/// A number and its label.
 type Fact = (String, String);
 
 #[derive(Clone, PartialEq, Debug)]
@@ -27,35 +31,33 @@ struct Shown {
     /// In minutes, as nothing smaller is shown.
     minutes: u64,
     facts: Vec<Fact>,
-    /// In place of the facts and the chart's colours.
+    /// In place of the facts and the colours of the chart.
     sentence: Option<&'static str>,
     /// Several games share the bars.
     several: bool,
     layout: Layout,
 }
 
-/// What the time is called. While counting began in it, that is worth more than its name.
+/// The name of the period, or when counting began if that was in it.
 fn title(report: &Report, view: View) -> String {
     match (report.since, view) {
         (Some(since), _) if since == report.today => "Since today".into(),
-        (Some(since), _) => format!("Since {}", you::day(since, report.today)),
+        (Some(since), _) => format!("Since {}", since.text(report.today)),
         (None, View::Week) => "This week".into(),
         (None, View::Year) => report.from.year.to_string(),
-        (None, _) => you::month(report.from).into(),
+        (None, _) => report.from.month_name().into(),
     }
 }
 
 fn facts(report: &Report, view: View, wide: bool, saved: Option<String>) -> Vec<Fact> {
     let fact = |number: String, words: &str| (number, words.to_owned());
-    let many =
-        |count: usize, one: &str, more: &str| if count == 1 { format!("1 {one}") } else { format!("{count} {more}") };
     if report.never {
         return vec![];
     }
     let mut facts = match report.days {
         // The longest session of a single day says little.
-        0 | 1 if report.since.is_some() => vec![fact(many(report.games.len(), "game", "games"), "so far")],
-        days => vec![fact(you::time(report.longest), "longest session"), fact(many(days, "day", "days"), "played")],
+        0 | 1 if report.since.is_some() => vec![fact(crate::words::games(report.games.len()), "so far")],
+        days => vec![fact(you::time(report.longest), "longest session"), fact(crate::words::days(days), "played")],
     };
     if report.seconds == 0 {
         facts.clear();
@@ -69,7 +71,7 @@ fn facts(report: &Report, view: View, wide: bool, saved: Option<String>) -> Vec<
             Some(Period::Week) => ("last week".into(), "as last week".into()),
             Some(Period::Year) => ((report.from.year - 1).to_string(), format!("as in {}", report.from.year - 1)),
             _ => {
-                let month = you::month(report.from.plus(-1));
+                let month = report.from.plus(-1).month_name();
                 (month.to_owned(), format!("as in {month}"))
             }
         };
@@ -83,7 +85,7 @@ fn facts(report: &Report, view: View, wide: bool, saved: Option<String>) -> Vec<
     facts
 }
 
-/// The big number in pieces: figures, and the letters after them.
+/// The large number in parts: digits, and the unit after them.
 pub fn pieces(minutes: u64) -> Vec<(u32, &'static str)> {
     match (minutes / 60, minutes % 60) {
         (0, minutes @ 1..) => vec![(minutes as u32, "m")],
@@ -92,12 +94,12 @@ pub fn pieces(minutes: u64) -> Vec<(u32, &'static str)> {
     }
 }
 
-/// Such as "4 h 10 m" in the largest letters there are. `count` lets it run up to that.
+/// Such as "4 h 10 m" in very large letters. `count` lets it count up.
 pub fn number(commands: &mut Commands, row: Entity, pieces: &[(u32, &'static str)], count: bool) {
     number_of(commands, row, pieces, count, [BIG, SMALL]);
 }
 
-/// The same with sizes of its own for figures and letters.
+/// The same with separate sizes for digits and units.
 pub fn number_of(
     commands: &mut Commands,
     row: Entity,
@@ -107,12 +109,12 @@ pub fn number_of(
 ) {
     for &(number, letter) in pieces {
         let tight = (LetterSpacing::Px(big * -0.05), LineHeight::RelativeToFont(0.95));
-        // The unseen final number keeps the space, so that the letter stays put while it counts.
+        // The invisible final number reserves the space, so that the unit does not move while it counts.
         let space = commands.spawn((Node::default(), Pickable::IGNORE, ChildOf(row))).id();
         let last = if count { Color::NONE } else { theme::WHITE };
         commands.spawn((label(number.to_string(), big, 800, last), ChildOf(space))).insert(tight);
         if count {
-            // It ends where the final one does: some figures are wider, and must not run into the letter.
+            // Aligned at the right end: some digits are wider, and must not run into the unit.
             let place = Node { position_type: PositionType::Absolute, right: px(0), top: px(0), ..default() };
             let running = (label("", big, 800, theme::WHITE), Count::new(number, ""), place, ChildOf(space));
             commands.spawn(running).insert(tight);
@@ -120,7 +122,7 @@ pub fn number_of(
         if letter.is_empty() {
             continue;
         }
-        // On the same line as the number, whose letters stand a quarter of the difference in size higher.
+        // On the same baseline as the number, which is higher by a quarter of the difference in size.
         let margin = UiRect { left: px(8), right: px(22), bottom: px((big - small) * 0.125), ..default() };
         commands
             .spawn((label(letter, small, 800, theme::WHITE), Node { margin, ..default() }, ChildOf(row)))
@@ -131,9 +133,9 @@ pub fn number_of(
 struct Group {
     shown: Shown,
     root: Entity,
-    /// Everything that moves on its own, from top to bottom.
+    /// The parts that animate separately, from top to bottom.
     parts: Vec<Entity>,
-    /// Holds the colours of the bars, and the game named there.
+    /// Contains the colours of the bars, and the name of the game.
     key: Entity,
     game: Option<String>,
 }
@@ -141,29 +143,18 @@ struct Group {
 #[derive(Default)]
 pub struct Memory {
     group: Option<Group>,
-    /// Groups on their way out, and the seconds they have left.
-    old: Vec<(Entity, f32)>,
-    /// The visit on which the hours were counted up.
+    /// The visit in which the hours were counted up.
     counted: u32,
 }
 
 pub fn update(
-    time: Res<Time>,
     app: Res<App>,
     layout: Res<Layout>,
     screens: Query<(Entity, &Screen, &Slide)>,
-    mut flows: Query<&mut Flow>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
     let memory = &mut *memory;
-    memory.old.retain_mut(|(root, left)| {
-        *left -= time.delta_secs();
-        if *left <= 0.0 {
-            commands.entity(*root).despawn();
-        }
-        *left > 0.0
-    });
     let shown = app.you.report.as_ref().map(|report| Shown {
         view: app.you.view,
         visit: app.you.visits,
@@ -176,22 +167,22 @@ pub fn update(
     });
     if let Some(group) = memory.group.take_if(|group| shown.as_ref() != Some(&group.shown)) {
         for (order, part) in group.parts.iter().enumerate() {
-            leave(&mut flows, *part, order, Vec2::new(0.0, -40.0));
+            kit.leave(*part, order, Vec2::new(0.0, -40.0));
         }
-        // From an earlier visit nothing is left to see.
+        // Nothing of an earlier visit is visible.
         let earlier = shown.as_ref().is_some_and(|shown| shown.visit != group.shown.visit);
-        memory.old.push((group.root, if earlier { 0.0 } else { 1.0 }));
+        kit.commands.entity(group.root).insert(Leaving(if earlier { 0.0 } else { 1.0 }));
     }
     let Some(shown) = shown else { return };
     if memory.group.is_none() {
         let Some(screen) = root(&screens) else { return };
         let count = std::mem::replace(&mut memory.counted, shown.visit) != shown.visit;
-        memory.group = Some(spawn(&mut commands, screen, shown, count));
+        memory.group = Some(spawn(&mut kit.commands, screen, shown, count));
     }
     let Some(group) = &mut memory.group else { return };
     let game = app.you.item().map(|item| item.title.clone()).filter(|_| group.shown.several);
     if group.game != game {
-        commands.entity(group.key).despawn_related::<Children>();
+        kit.commands.entity(group.key).despawn_related::<Children>();
         if let Some(game) = &game {
             let (game, _) = fit(&crate::words::name(game), 620.0, &[(19.0, 1)]);
             let entries = [(game, theme::WHITE), ("Other games".into(), theme::WHITE.with_alpha(super::chart::OTHER))];
@@ -199,7 +190,7 @@ pub fn update(
                 let square =
                     Node { width: px(14), height: px(14), border_radius: BorderRadius::all(px(5)), ..default() };
                 let entry = Node { column_gap: px(10), align_items: AlignItems::Center, ..default() };
-                commands.spawn((entry, Pickable::IGNORE, ChildOf(group.key))).with_children(|entry| {
+                kit.commands.spawn((entry, Pickable::IGNORE, ChildOf(group.key))).with_children(|entry| {
                     entry.spawn((square, BackgroundColor(Color::NONE), Paint(color), Pickable::IGNORE));
                     entry.spawn(label(words, 19.0, 600, theme::WHITE.with_alpha(0.8)));
                 });
@@ -223,7 +214,7 @@ fn spawn(commands: &mut Commands, screen: Entity, shown: Shown, count: bool) -> 
     let root = commands.spawn((column, Pickable::IGNORE, ChildOf(screen))).id();
     let mut parts = vec![];
     let mut part = |commands: &mut Commands, node: Node| {
-        // The words before need a moment to leave.
+        // The old text needs a moment to leave.
         let flow = Flow::arrive(parts.len() + 1, Vec2::new(0.0, 40.0));
         let part = commands.spawn((node, flow, Pickable::IGNORE, ChildOf(root))).id();
         parts.push(part);
@@ -277,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_days_are_told_as_such() {
+    fn the_first_days_have_their_own_text() {
         // Noon in UTC on the 15th of January 2027.
         let start = 1_800_014_400;
         let today = Date::of_play(start);

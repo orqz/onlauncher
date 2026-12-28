@@ -117,13 +117,13 @@ fn a_changed_letter_in_a_backup_is_noticed() {
     let (dir, saves, home) = setup("saves-flipped");
     let backup = save(&home, &dir, Reason::Asked, 100).unwrap();
     fs::write(saves.join("slot.json"), "later").unwrap();
-    // As long as before, so only the contents tell.
+    // The same length as before, so only the contents differ.
     fs::write(backup.folder.join("1/slot.json"), "firsu").unwrap();
     let error = restore_from(&home, &game(&dir), &finder(&dir), &backup, 200).unwrap_err();
     assert!(error.contains("damaged"), "{error}");
     assert_eq!(fs::read(saves.join("slot.json")).unwrap(), b"later");
     assert_eq!(backups_in(&home).len(), 1);
-    // Also when it happens after that was checked.
+    // Also when it happens after the check.
     let sums = about(&backup.folder).unwrap().sums;
     assert!(copy::replace(&copy_of(&backup.folder, 1), &saves, 1, sums.as_ref()).is_err());
     assert_eq!(fs::read(saves.join("slot.json")).unwrap(), b"later");
@@ -158,7 +158,7 @@ fn never_follows_links() {
     let error = restore_from(&home, &game(&dir), &finder(&dir), &backup, 200).unwrap_err();
     assert!(error.contains("links") && link.exists() && secret.exists());
 
-    // Neither when the save folder itself becomes one.
+    // The same when the save folder itself becomes a link.
     fs::remove_file(&link).unwrap();
     fs::rename(&saves, saves.with_file_name("moved")).unwrap();
     std::os::unix::fs::symlink(secret.parent().unwrap(), &saves).unwrap();
@@ -177,7 +177,7 @@ fn old_ones_make_room_unless_they_were_asked_for() {
     }
     let kept = backups_in(&home);
     assert_eq!(kept.iter().map(|backup| backup.at).collect::<Vec<_>>(), [19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 1]);
-    // The same second twice still makes two backups.
+    // Two backups within a second get different folders.
     fs::write(saves.join("slot.json"), "again").unwrap();
     assert_ne!(save(&home, &dir, Reason::Asked, 19).unwrap().folder, kept[0].folder);
 }

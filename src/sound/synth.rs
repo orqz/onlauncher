@@ -1,14 +1,14 @@
-//! Makes every sound from sine waves and soft noise when the app starts.
+//! Generates every sound from sine waves and soft noise when the app starts.
 //!
-//! All of them share a few materials: a felt pad, a small block of wood and a little glass, tuned to notes that
-//! go together.
+//! All of them share a few materials, a felt pad, a small block of wood and a little glass, tuned to notes that fit
+//! together.
 use super::Cue;
 use std::f32::consts::{PI, TAU};
 
 pub const RATE: u32 = 48_000;
 pub type Sound = Vec<[f32; 2]>;
 
-// Notes of D major without the ones that clash, in Hz.
+// Notes of D major that sound good together, in Hz.
 const D3: f32 = 146.83;
 const A3: f32 = 220.0;
 const D4: f32 = 293.66;
@@ -21,17 +21,17 @@ const E5: f32 = 659.26;
 const FS5: f32 = 739.99;
 const A5: f32 = 880.0;
 
-/// How a struck thing rings: pitch, loudness and length of each part, compared with the main one.
+/// The partials of a struck material: pitch, loudness and length, relative to the main one.
 type Material = [(f32, f32, f32); 4];
 const WOOD: Material = [(1.0, 1.0, 1.0), (2.42, 0.26, 0.5), (3.93, 0.18, 0.35), (6.7, 0.05, 0.2)];
 const GLASS: Material = [(1.0, 1.0, 1.0), (2.0, 0.2, 0.7), (2.76, 0.1, 0.45), (5.4, 0.025, 0.25)];
 
-/// Overtones above this only make a sound sharp.
+/// Overtones above this only sound harsh.
 const BRIGHTEST: f32 = 4500.0;
 
 pub fn make(cue: Cue) -> Sound {
     let mut c;
-    // Loudness each sound ends up with, in dB, by the measure in `loudness`.
+    // The final loudness of each sound in dB, as measured by `loudness`.
     let level = match cue {
         Cue::Move => {
             c = Canvas::new(0.055);
@@ -112,17 +112,36 @@ pub fn make(cue: Cue) -> Sound {
             c.room(0.3);
             -18.0
         }
+        Cue::Land => {
+            c = Canvas::new(0.36);
+            c.felt(0.0, 420.0, 0.022, 1.0, 0.0);
+            c.strike(0.0, D3, 0.05, 0.9, 0.0, WOOD);
+            c.felt(0.14, 700.0, 0.008, 0.16, 0.0);
+            -23.5
+        }
+        Cue::Peek => {
+            c = Canvas::new(0.2);
+            c.brush(0.0, 0.09, 1100.0, 0.1);
+            c.strike(0.03, FS4, 0.03, 0.35, 0.0, WOOD);
+            -28.0
+        }
+        Cue::Paw => {
+            c = Canvas::new(0.12);
+            c.felt(0.0, 900.0, 0.01, 0.8, 0.0);
+            c.strike(0.0, A3, 0.02, 0.5, 0.0, WOOD);
+            -26.5
+        }
         Cue::Start => {
             c = Canvas::new(2.0);
-            // The circle appears, opens up into the window, and the parts float in.
-            c.felt(0.0, 1300.0, 0.008, 0.5, 0.0);
-            c.strike(0.0, D4, 0.05, 0.6, 0.0, WOOD);
-            c.brush(0.3, 0.4, 800.0, 0.04);
-            c.swell(0.34, D3, 0.35, 0.35, 0.26, -0.2);
-            c.swell(0.34, A3, 0.4, 0.4, 0.2, 0.2);
-            c.strike(0.68, A4, 0.26, 0.28, -0.3, GLASS);
-            c.strike(0.82, D5, 0.28, 0.22, 0.3, GLASS);
-            c.strike(0.96, E5, 0.3, 0.16, 0.0, GLASS);
+            // The button is pressed, the window opens, and the parts move in.
+            c.felt(0.0, 1300.0, 0.008, 0.6, 0.0);
+            c.strike(0.0, D4, 0.06, 0.7, 0.1, WOOD);
+            c.brush(0.0, 0.4, 800.0, 0.04);
+            c.swell(0.02, D3, 0.3, 0.35, 0.26, -0.2);
+            c.swell(0.02, A3, 0.35, 0.4, 0.2, 0.2);
+            c.strike(0.24, A4, 0.26, 0.28, -0.3, GLASS);
+            c.strike(0.38, D5, 0.28, 0.22, 0.3, GLASS);
+            c.strike(0.52, E5, 0.3, 0.16, 0.0, GLASS);
             c.room(0.3);
             -21.0
         }
@@ -151,12 +170,12 @@ impl Canvas {
         }
     }
 
-    /// Something hit once. `ring` is the time it takes to fall to a third.
+    /// A single hit. `ring` is the time it takes to fall to a third.
     fn strike(&mut self, at: f32, pitch: f32, ring: f32, level: f32, side: f32, material: Material) {
         for (ratio, share, length) in material {
             let pitch = pitch * ratio;
             if pitch < BRIGHTEST {
-                // Falls into its note, which is heard as a tap and not as a beep.
+                // Slides down to its note, which sounds like a tap and not like a beep.
                 let bend = |t: f32| t + 0.0018 * (1.0 - (-t / 0.006).exp());
                 self.add(at, side, |t| {
                     (TAU * pitch * bend(t)).sin() * rise(t, 0.002) * (-t / (ring * length)).exp() * level * share
@@ -165,7 +184,7 @@ impl Canvas {
         }
     }
 
-    /// A note that fades in, then away.
+    /// A note that fades in and out.
     fn swell(&mut self, at: f32, pitch: f32, fade_in: f32, ring: f32, level: f32, side: f32) {
         self.add(at, side, |t| {
             let wave =
@@ -174,12 +193,12 @@ impl Canvas {
         });
     }
 
-    /// The dull tap of a soft pad: a very short burst of noise without its highs.
+    /// The dull tap of a soft pad: a very short burst of low-passed noise.
     fn felt(&mut self, at: f32, cutoff: f32, ring: f32, level: f32, side: f32) {
         self.hush(at, cutoff, level, side, |t| rise(t, 0.0015) * (-t / ring).exp());
     }
 
-    /// A finger across cloth.
+    /// A soft swish.
     fn brush(&mut self, at: f32, length: f32, cutoff: f32, level: f32) {
         self.hush(at, cutoff, level, 0.0, |t| if t < length { (PI * t / length).sin().powi(2) } else { 0.0 });
     }
@@ -187,7 +206,7 @@ impl Canvas {
     fn hush(&mut self, at: f32, cutoff: f32, level: f32, side: f32, shape: impl Fn(f32) -> f32) {
         let mut noise = Random(self.noise.next());
         let keep = 1.0 - (-TAU * cutoff / RATE as f32).exp();
-        // Low-passing takes loudness away, so darker noise is made up for.
+        // Low-passing reduces the loudness, so darker noise is amplified.
         let level = 2.5 * level / keep.sqrt();
         let mut soft = [0.0; 3];
         self.add(at, side, |t| {
@@ -238,13 +257,13 @@ impl Canvas {
     }
 }
 
-/// From 0 to 1 over `length`, without corners.
+/// From 0 to 1 over `length`, with a smooth start and end.
 fn rise(t: f32, length: f32) -> f32 {
     0.5 - 0.5 * (PI * (t / length).clamp(0.0, 1.0)).cos()
 }
 
-/// Loudness in dB of the loudest 200 ms, which is about how long the ear adds sound up for.
-/// Weighted as in ITU-R BS.1770, so low notes count for less.
+/// Loudness in dB of the loudest 200 ms, which is about how long the ear integrates loudness. Weighted as in ITU-R
+/// BS.1770, so low notes count for less.
 pub fn loudness(sound: &[[f32; 2]]) -> f32 {
     const SHELF: [f64; 5] = [1.535_124_86, -2.691_696_19, 1.198_392_81, -1.690_659_29, 0.732_480_77];
     const LOW_CUT: [f64; 5] = [1.0, -2.0, 1.0, -1.990_047_45, 0.990_072_25];
@@ -273,7 +292,7 @@ pub fn loudness(sound: &[[f32; 2]]) -> f32 {
     (10.0 * (most / window as f64).max(1e-12).log10()) as f32
 }
 
-/// Small and repeatable, which is all that noise and tiny variations need.
+/// Small and repeatable, which is enough for noise and tiny variations.
 pub struct Random(pub u32);
 
 impl Random {

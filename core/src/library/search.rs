@@ -3,7 +3,7 @@
 use super::arrange::Shown;
 use crate::model::*;
 
-/// Letters that make no difference: capitals, accents and signs. Words have one space between them.
+/// Leaves out what should not matter: capitals, accents and signs. Words have one space between them.
 pub fn plain(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     for c in text.chars().flat_map(char::to_lowercase) {
@@ -28,7 +28,7 @@ pub fn plain(text: &str) -> String {
     plain
 }
 
-/// What people call consoles, next to their full names.
+/// Common names of consoles, next to their full names.
 const NICKNAMES: &[(&str, &[&str])] = &[
     ("Nintendo Entertainment System", &["nes", "famicom"]),
     ("Super Nintendo", &["snes"]),
@@ -60,7 +60,7 @@ const GENRE_NICKNAMES: &[(&str, &[&str])] =
 /// The words of one game, ready to be searched. Make them once and keep them while the library stays the same.
 struct Entry {
     title: String,
-    /// What a renamed game is really called, which still finds it.
+    /// The real title of a renamed game, which still finds it.
     original: Option<String>,
     words: Vec<Vec<char>>,
     initials: String,
@@ -100,7 +100,7 @@ impl Index {
             about.retain(|word| !matches!(word.as_str(), "on" | "this" | "to" | ""));
             let original = game.original.as_deref().map(plain);
             about.extend(original.iter().flat_map(|title| title.split(' ')).map(str::to_owned));
-            // "gta5" and "botw", with the small words as people use them.
+            // "gta5" and "botw", with small words as people use them.
             let initials = words.iter().filter_map(|word| match word.first() {
                 Some(c) if c.is_ascii_digit() => Some(word.iter().collect::<String>()),
                 first => first.map(char::to_string),
@@ -110,9 +110,9 @@ impl Index {
         Self { entries: shown.games.iter().map(entry).collect() }
     }
 
-    /// The best first, and equally good ones in the order of `among`. Without any words that is all of them.
+    /// The best first, and equally good ones in the order of `among`. All of them without any words.
     pub fn find(&self, text: &str, among: &[usize]) -> Vec<usize> {
-        // People write it both ways, and with a sign it would become two words.
+        // People write it both ways, and with the hyphen it would become two words.
         let text = plain(&text.to_lowercase().replace("co-op", "coop"));
         if text.is_empty() {
             return among.to_vec();
@@ -125,7 +125,7 @@ impl Index {
             found.sort_by_key(|(rank, _)| *rank);
             found.into_iter().map(|(_, at)| at).collect::<Vec<_>>()
         };
-        // Guessing is only of use when nothing fits as it is.
+        // Allow mistakes only when nothing fits exactly.
         let exact = found(false);
         if exact.is_empty() { found(true) } else { exact }
     }
@@ -157,7 +157,7 @@ impl Entry {
             return Some(0);
         }
         let text: String = wanted.iter().collect();
-        // Two letters are in nearly every title, and one starts nearly every genre.
+        // Two letters are in nearly every title.
         if wanted.len() > 2 && self.title.contains(&text) {
             return Some(4);
         }
@@ -189,7 +189,7 @@ impl Entry {
 fn numeral(word: &str) -> &str {
     const NUMERALS: [&str; 12] = ["ii", "iii", "iv", "vi", "vii", "viii", "ix", "xi", "xii", "xiii", "xiv", "xv"];
     const NUMBERS: [&str; 12] = ["2", "3", "4", "6", "7", "8", "9", "11", "12", "13", "14", "15"];
-    // "v" is typed as 5 often enough, and hardly any title starts with it.
+    // "v" is often typed for 5, and hardly any title starts with it.
     if word == "v" {
         return "5";
     }
@@ -216,7 +216,7 @@ fn mistakes(wanted: &[char], word: &[char], most: usize) -> Option<usize> {
         }
         before = std::mem::replace(&mut last, now);
     }
-    // Whatever follows has simply not been typed yet.
+    // The rest of the word has not been typed yet.
     last.into_iter().min().filter(|mistakes| *mistakes <= most)
 }
 

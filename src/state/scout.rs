@@ -1,4 +1,4 @@
-//! Looks into folders on background threads, only for as long as somebody wants to know.
+//! Scans folders on background threads, only for as long as the results are needed.
 use crate::worker::{Msg, Worker};
 use onlauncher_core::{Config, library};
 use std::{
@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Condvar, Mutex},
 };
 
-/// Two, so that one slow drive does not hold up everything else.
+/// Two, so that one slow drive does not block everything else.
 const THREADS: usize = 2;
 
 #[derive(Default)]
@@ -27,13 +27,13 @@ struct Desk {
 #[derive(Default)]
 pub struct Scout {
     desk: Arc<Desk>,
-    /// What was asked for last.
+    /// The last request.
     asked: (u64, Vec<PathBuf>),
 }
 
 impl Scout {
-    /// Replaces everything asked for before. What is not wanted any more is dropped, also half way.
-    /// Answers carry the `round`, which goes up whenever `config` changes.
+    /// Replaces the previous request. Scans that are no longer wanted stop at once. Answers carry the `round`, which
+    /// goes up whenever `config` changes.
     pub fn send(&mut self, wanted: Vec<PathBuf>, round: u64, config: &Config, worker: &Worker) {
         let now = (round, wanted);
         if self.asked == now {
@@ -57,7 +57,7 @@ impl Scout {
 }
 
 impl Desk {
-    /// Blocks until there is an answer. None only when another thread broke down.
+    /// Waits for an answer. None only when another thread panicked.
     fn work(&self) -> Option<Msg> {
         loop {
             let (path, round, config) = self.next()?;

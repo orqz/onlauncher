@@ -1,12 +1,11 @@
-//! The quick menu, which comes in from the right over any screen.
+//! The quick menu, which comes in from the right on top of any screen.
 use super::{Draw, unit};
-use crate::words::name;
 use crate::{
-    backdrop::{Boot, INSET, Stage},
+    backdrop::{INSET, Stage},
     clock,
     friends::{Friends, Group},
     input::Click,
-    motion::{Feel, Spring, Still, snap},
+    motion::{Feel, Spring, Still, passed, snap},
     parts::{
         Fade, Icon, Paint, Pose,
         board::{self, Board, Card, End as Tail, Face, Head, How, Items, Row, Touched},
@@ -16,6 +15,8 @@ use crate::{
     rest::Rest,
     state::{Action, App},
     theme,
+    views::booted,
+    words::name,
     worker::Worker,
 };
 use bevy::{
@@ -25,9 +26,9 @@ use bevy::{
 };
 use onlauncher_core::desk::{Power, Press};
 
-/// Near black, one step in how much a single veil lets through would show as a stripe on something white.
+/// Close to black, one step in the opacity of a single veil would be visible as a stripe on something white.
 const VEILS: usize = 2;
-/// From the right edge of the screen to the board.
+/// Distance of the board from the right edge of the screen.
 const SIDE: f32 = INSET + 46.0;
 
 /// Height of a row with a friend.
@@ -35,7 +36,7 @@ pub const FRIEND: f32 = 84.0;
 
 #[derive(Component)]
 struct Shade;
-/// Everything goes black before the PC turns off.
+/// The screen turns black before the PC turns off.
 #[derive(Component)]
 struct Night;
 #[derive(Component)]
@@ -44,7 +45,7 @@ struct Menu;
 pub fn plugin(app: &mut bevy::app::App) {
     app.add_systems(PostStartup, setup)
         .add_systems(Update, touch.before(Draw))
-        .add_systems(Update, (menu, shade).chain().in_set(Draw).run_if(|boot: Res<Boot>| boot.ready()));
+        .add_systems(Update, (menu, shade).chain().in_set(Draw).run_if(booted));
 }
 
 fn setup(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
@@ -103,7 +104,8 @@ fn night() -> Image {
     picture(UVec2::new(256, 144), [0; 3], |x, y| (Vec2::new(x - 0.5, y - 0.5).length() * 1.7).clamp(0.0, 1.0).powi(2))
 }
 
-/// Hides what is behind the board and dims the rest, on a window this wide. There are several on top of each other.
+/// Hides what is behind the board and dims the rest, for a window of this width. There are several on top of each
+/// other.
 fn veil(wide: f32) -> Image {
     picture(UVec2::new(1024, 1), [7, 7, 10], |x, _| {
         let from_right = (1.0 - x) * wide;
@@ -113,7 +115,7 @@ fn veil(wide: f32) -> Image {
             + 0.02 * part(0.0, edge)
             + 0.33 * part(edge, edge + 460.0)
             + 0.18 * part(edge + 460.0, wide.max(edge + 900.0));
-        // The interface mixes light and not numbers, which needs a stronger shade for the same look.
+        // The interface mixes colours in linear light, which needs a stronger shade for the same look.
         1.0 - seen.powf(2.2 / VEILS as f32)
     })
 }
@@ -133,7 +135,7 @@ fn menu(
     mut commands: Commands,
 ) {
     let open = app.quick.open;
-    let dt = time.delta_secs().min(0.05);
+    let dt = passed(&time);
     seen.follow(open as u8 as f32, if open { Feel::NORMAL } else { Feel::QUICK }, dt);
     let here = seen.at.clamp(0.0, 1.0);
     if stage.sunk != here {
@@ -172,7 +174,7 @@ fn menu(
         commands.entity(entity).despawn();
         return;
     }
-    // On its way out it keeps showing what it had.
+    // While it leaves, it keeps its content.
     if open {
         board.set_if_neq(contents(&app, &friends, &rest));
     }
@@ -204,7 +206,7 @@ fn shade(
     for (mut fade, _) in &mut shades {
         fade.set_if_neq(Fade(stage.sunk));
     }
-    let step = time.delta_secs().min(0.05) / DARK;
+    let step = passed(&time) / DARK;
     *dark = if app.quick.ending.is_some() { (*dark + step).min(1.0) } else { (*dark - step).max(0.0) };
     for (mut fade, edges) in &mut nights {
         let part = if edges { *dark * 2.0 } else { (*dark - 0.25) / 0.7 };
@@ -212,7 +214,7 @@ fn shade(
     }
 }
 
-/// What the mouse did.
+/// Handles the mouse.
 fn touch(mut touched: MessageReader<Touched>, menus: Query<(), With<Menu>>, worker: Res<Worker>, mut app: ResMut<App>) {
     for touch in touched.read().filter(|touch| menus.contains(touch.board)) {
         let spot = app.quick_rows().into_iter().flatten().find(|spot| id(*spot) == touch.id);
@@ -227,7 +229,7 @@ fn touch(mut touched: MessageReader<Touched>, menus: Query<(), With<Menu>>, work
     }
 }
 
-/// Tells one thing on the board from the next.
+/// A number to tell the elements of the board apart.
 pub fn id(spot: Spot) -> u32 {
     match spot {
         Spot::Song(press) => match press {
@@ -290,7 +292,7 @@ fn contents(app: &App, friends: &Friends, rest: &Rest) -> Board {
     Board { head: Head::Time(clock::now(app.config.comfort.clock), notes), cards, focus, ..default() }
 }
 
-/// What plays, if something does.
+/// The song that is playing, if there is one.
 pub fn song(app: &App) -> Option<Card> {
     let song = app.quick.facts.song.as_ref()?;
     let rows = app.quick_rows();
@@ -310,7 +312,7 @@ pub fn song(app: &App) -> Option<Card> {
     Some(Card { id: 1, items: Items::Song(sleeve), last: false })
 }
 
-/// The volume, and where the sound goes.
+/// The volume, and the device for the sound.
 pub fn sound(app: &App) -> Option<Card> {
     let speakers = app.quick.facts.speakers.as_ref()?;
     let picture = if speakers.muted { Icon::Muted } else { Icon::Speaker };
@@ -330,7 +332,7 @@ pub fn sound(app: &App) -> Option<Card> {
     Some(Card { id: 2, items: Items::Rows(sound), last: false })
 }
 
-/// Friends that play something, `most` at the most.
+/// Friends who play something, up to `most`.
 pub fn people(app: &App, friends: &Friends, most: usize) -> Option<Card> {
     let people = app.quick_rows().into_iter().flatten().filter_map(|spot| {
         let Spot::Friend(at) = spot else { return None };

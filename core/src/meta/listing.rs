@@ -1,10 +1,10 @@
-//! What Steam's store publicly says about a game, for telling others about it.
+//! The public store page of a game on Steam, for the Discord status.
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Listing {
     pub appid: u32,
-    /// As the store writes it, whatever the game is called on this PC.
+    /// The title in the store, whatever the game is called on this PC.
     pub title: String,
     /// Mostly nudity or sexual content.
     pub adult: bool,
@@ -12,7 +12,7 @@ pub(crate) struct Listing {
     pub picture: Option<String>,
 }
 
-/// None when the game is not on Steam, or when Steam does not say. Blocking.
+/// None when the game is not on Steam, or when Steam does not answer. Blocking.
 pub(crate) fn listing(game: &Game) -> Option<Listing> {
     let appid = sure_appid(game).ok()?;
     let mut listing = parse(appid, &steam_app(appid).ok()?)?;
@@ -23,15 +23,18 @@ pub(crate) fn listing(game: &Game) -> Option<Listing> {
 }
 
 fn parse(appid: u32, app: &Value) -> Option<Listing> {
-    // Steam's numbers for "adult only sexual content" and "frequent nudity or sexual content".
-    let adult = |id: &Value| matches!(number(id), Some(3.0 | 4.0));
     let title = text(&app["name"]);
     (!title.is_empty()).then(|| Listing {
         appid,
         title,
-        adult: list(&app["content_descriptors"]["ids"]).iter().any(adult),
+        adult: is_adult(&app["content_descriptors"]["ids"]),
         picture: None,
     })
+}
+
+pub(super) fn is_adult(descriptors: &Value) -> bool {
+    // Steam's numbers for "adult only sexual content" and "frequent nudity or sexual content".
+    list(descriptors).iter().any(|id| matches!(number(id), Some(3.0 | 4.0)))
 }
 
 #[cfg(test)]

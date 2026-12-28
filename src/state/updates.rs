@@ -1,7 +1,7 @@
-//! Which games wait for an update, by the files of Steam. Nothing is ever updated from here.
+//! Shows which games wait for an update, from Steam's files. Updates are never started from here.
 use super::App;
 use crate::{
-    choices::{Job, entry},
+    choices::{Job, MOST, entry},
     parts::Icon,
     words,
     worker::{Msg, Worker},
@@ -14,8 +14,6 @@ use onlauncher_core::{
 use std::time::{Duration, Instant};
 
 const PAUSE: Duration = Duration::from_secs(120);
-/// A longer list is no help.
-const MOST: usize = 60;
 
 #[derive(Default)]
 pub struct Updates {
@@ -29,10 +27,10 @@ impl App {
         self.updates.waiting.get(&game.id).copied()
     }
 
-    /// Looks again after a while, and when the library was read again.
+    /// Checks again after a while, and when the library was scanned again.
     pub(super) fn look_for_updates(&mut self, worker: &Worker) {
         let soon = self.updates.asked.is_some_and(|asked| asked.elapsed() < PAUSE);
-        if soon || self.loading || self.playing.is_some() || cfg!(test) || onlauncher_core::desk::is_scripted() {
+        if soon || self.loading || self.playing.is_some() || cfg!(test) {
             return;
         }
         self.updates.asked = Some(Instant::now());
@@ -53,7 +51,7 @@ impl App {
         self.updates.asked = None;
     }
 
-    /// The games with an update, to go to their page.
+    /// Lists the games with an update, to open their pages.
     pub fn offer_updates(&mut self) {
         let waiting = self.games.iter().filter_map(|game| Some((game, self.update_of(game)?)));
         let entries: Vec<_> = waiting

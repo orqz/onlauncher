@@ -1,4 +1,4 @@
-//! Countries to choose prices for, by name. Others can be written into the settings file.
+//! The countries to choose prices for. Others can be written into the settings file.
 
 const COUNTRIES: [(&str, &str); 71] = [
     ("AR", "Argentina"),
@@ -78,7 +78,7 @@ pub fn name(code: &str) -> Option<&'static str> {
     COUNTRIES.iter().find(|(known, _)| known.eq_ignore_ascii_case(code.trim())).map(|(_, name)| *name)
 }
 
-/// The country before or after this one. None, which is the computer's own, comes before the first.
+/// The next or previous country. None, which follows the system, comes before the first.
 pub fn next(code: Option<&str>, on: bool) -> Option<String> {
     let at =
         code.map(|code| COUNTRIES.iter().position(|(known, _)| known.eq_ignore_ascii_case(code.trim())).unwrap_or(0));

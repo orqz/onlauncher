@@ -3,13 +3,13 @@ use crate::files;
 use crate::history::{Date, now};
 use crate::model::*;
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const LARGEST: u64 = 32 << 20;
-/// Backups made by onlauncher itself that are kept.
 const KEPT: usize = 10;
 /// The first ones had no `sum`.
 const VERSION: u32 = 2;
@@ -23,7 +23,7 @@ pub struct Backup {
     pub onlauncher: u32,
     /// Unix seconds.
     pub made: u64,
-    /// Tells a damaged file, which may well be readable but wrong.
+    /// Tells a damaged file from a good one, as both may be readable.
     #[serde(default)]
     pub sum: String,
     #[serde(default)]
@@ -52,7 +52,7 @@ impl Backup {
         }
     }
 
-    /// Puts everything back as it was then. The caller saves `config`.
+    /// The caller saves `config`.
     pub fn restore(self, config: &mut Config) {
         config.shelves = self.shelves;
         config.finished = self.finished;
@@ -90,7 +90,6 @@ fn sum(text: &str) -> String {
     format!("{:016x}", files::hash(text))
 }
 
-/// How the sum stands in the file.
 fn line(sum: &str) -> String {
     format!("\"sum\": \"{sum}\"")
 }
@@ -99,7 +98,7 @@ fn dir() -> PathBuf {
     data_dir().join("backups")
 }
 
-/// Keeps the library as it is now, for before something large is changed. Old ones make way, but not `needed`.
+/// Keeps the library as it is now, before a large change. Deletes the oldest backups, but not `needed`.
 pub fn back_up(config: &Config, needed: Option<&Path>) -> Result<PathBuf, String> {
     back_up_and_tidy(&dir(), config, needed)
 }
@@ -125,7 +124,6 @@ pub(super) fn all_texts(dir: &Path) -> Option<Vec<Vec<u8>>> {
     files.iter().map(|path| fs::read(path).ok()).collect()
 }
 
-/// Writes a backup to a folder of the user's choice.
 pub fn back_up_in(dir: &Path, config: &Config) -> Result<PathBuf, String> {
     let sorry = || "The backup could not be written.".to_owned();
     let backup = Backup::of(config);
@@ -133,7 +131,7 @@ pub fn back_up_in(dir: &Path, config: &Config) -> Result<PathBuf, String> {
     let sum = sum(&empty);
     let text = empty.replacen(&line(NO_SUM), &line(&sum), 1);
     let path = save(dir, "onlauncher library", "json", text.as_bytes())?;
-    // One that can't be read again would only be found out when it is needed.
+    // Read again at once, or a bad copy would only be noticed when it is needed.
     if Backup::read(&path) != Ok(Backup { sum, ..backup }) {
         let _ = fs::remove_file(&path);
         return Err(sorry());
@@ -152,11 +150,11 @@ fn backups_in(dir: &Path) -> Vec<PathBuf> {
         .filter(|path| path.extension().is_some_and(|ending| ending == "json"))
         .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
         .collect();
-    found.sort_by(|a, b| b.cmp(a));
+    // Of two from the same moment, the later one has the higher number in its name.
+    found.sort_by_key(|(time, path)| Reverse((*time, path.as_os_str().len(), path.clone())));
     found.into_iter().map(|(_, path)| path).collect()
 }
 
-/// Never writes over a file that is there.
 pub(super) fn save(dir: &Path, name: &str, ending: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     use std::io::Write;
     let Date { year, month, day } = Date::today();
@@ -169,7 +167,7 @@ pub(super) fn save(dir: &Path, name: &str, ending: &str, bytes: &[u8]) -> Result
             Ok(mut file) => {
                 let written = file.write_all(bytes).and_then(|()| file.sync_all());
                 return written.map(|()| path.clone()).map_err(|error| {
-                    // Half a file is of no use to anyone.
+                    // Half a file is useless.
                     let _ = fs::remove_file(&path);
                     sorry(error)
                 });
@@ -218,6 +216,17 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_newest_is_first_even_within_one_moment() {
+        let dir = TempDir::new("backup-order");
+        let mut made: Vec<_> = (0..11).map(|_| back_up_in(&dir.0, &rated()).unwrap()).collect();
+        for path in &made {
+            fs::File::options().write(true).open(path).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        }
+        made.reverse();
+        assert_eq!(backups_in(&dir.0), made);
+    }
+
+    #[test]
     fn the_backup_in_use_outlives_the_tidying() {
         let dir = TempDir::new("backup-needed");
         let made: Vec<_> = (0..KEPT as u64)
@@ -237,7 +246,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn no_damage_goes_unnoticed() {
+    fn all_damage_is_noticed() {
         let dir = TempDir::new("backup-damage");
         let path = back_up_in(&dir.0, &rated()).unwrap();
         let good = fs::read(&path).unwrap();
@@ -251,7 +260,7 @@ pub(super) mod tests {
         }
         fs::write(&path, &good[..good.len() / 2]).unwrap();
         assert!(Backup::read(&path).is_err());
-        // Those from before there was a sum.
+        // From before backups had a sum.
         let old = dir.file("old.json", br#"{"onlauncher":1,"made":1,"favourites":["a"]}"#);
         assert!(Backup::read(&old).is_ok_and(|backup| backup.favourites.contains("a")));
     }

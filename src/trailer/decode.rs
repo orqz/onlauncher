@@ -1,4 +1,4 @@
-//! Lets ffmpeg decode a trailer, and brings the frames and the sound here on threads of their own.
+//! Decodes a trailer with ffmpeg, and reads the frames and the sound on threads.
 use crate::{
     art::Card,
     sound::track::{PIECE, Piece},
@@ -23,15 +23,16 @@ use std::{
     time::Duration,
 };
 
-/// Pictures on the graphics card that take turns. One is shown, one or two were shown just now, and the others wait.
+/// Pictures on the graphics card that are reused. One is visible, one or two were visible just now, and the others
+/// wait.
 pub const PICTURES: usize = 8;
-/// The longest rest between two pieces of a frame on their way to the graphics card.
+/// The longest pause between two pieces of a frame on their way to the graphics card.
 const REST: Duration = Duration::from_millis(2);
 /// Bytes in one frame of sound.
 const SOUND: usize = 8;
 
 pub enum News {
-    /// What is about to come, and the pictures it will be in.
+    /// The stream, and the pictures for its frames.
     Found(Stream, Vec<GpuImage>),
     /// The next frame is in the picture with this number.
     Frame(usize),
@@ -40,9 +41,9 @@ pub enum News {
     Failed(String),
 }
 
-/// Holds one ffmpeg, which never outlives it. Should the app crash, the pipe breaks and ffmpeg ends by itself.
+/// Holds one ffmpeg process, which never outlives it. If the app crashes, the pipe breaks and ffmpeg ends by itself.
 #[derive(Default)]
-struct Leash(Mutex<Held>);
+struct Process(Mutex<Held>);
 
 #[derive(Default)]
 struct Held {
@@ -50,8 +51,8 @@ struct Held {
     over: bool,
 }
 
-impl Leash {
-    /// None when it was to end before it even started, or can't start.
+impl Process {
+    /// None if it was ended before the start, or can't start.
     fn start(&self, mut command: Command) -> Option<ChildStdout> {
         let mut held = self.0.lock().ok()?;
         if held.over {
@@ -76,7 +77,7 @@ impl Leash {
         self.0.lock().is_ok_and(|held| held.over)
     }
 
-    /// Ends it and clears it away.
+    /// Ends it and collects the process.
     fn finish(&self) {
         self.end();
         let child = self.0.lock().ok().and_then(|mut held| held.child.take());
@@ -90,18 +91,18 @@ impl Leash {
 pub struct Decoder {
     news: Mutex<mpsc::Receiver<News>>,
     free: mpsc::Sender<usize>,
-    leashes: Arc<[Leash; 2]>,
+    processes: Arc<[Process; 2]>,
 }
 
 impl Drop for Decoder {
     fn drop(&mut self) {
-        self.leashes.iter().for_each(Leash::end);
+        self.processes.iter().for_each(Process::end);
     }
 }
 
 impl Decoder {
     /// Finds the trailer at `address` and starts to decode it for a place `height` pixels tall. The sound goes to
-    /// `sound`, if anybody listens.
+    /// `sound`, if there is one.
     pub fn start(
         ffmpeg: PathBuf,
         address: String,
@@ -111,40 +112,40 @@ impl Decoder {
     ) -> Self {
         let (tx, news) = mpsc::channel();
         let (free, pictures) = mpsc::channel();
-        let leashes: Arc<[Leash; 2]> = default();
-        let held = leashes.clone();
+        let processes: Arc<[Process; 2]> = default();
+        let held = processes.clone();
         thread::spawn(move || {
             let last = catch(|| read(&ffmpeg, &address, height, &card, sound, &held, &tx, &pictures));
             held[0].finish();
             let _ = tx.send(last.unwrap_or_else(|| News::Failed("reading it went wrong".into())));
         });
-        Self { news: Mutex::new(news), free, leashes }
+        Self { news: Mutex::new(news), free, processes }
     }
 
     #[cfg(test)]
     pub fn stub() -> Self {
-        Self { news: Mutex::new(mpsc::channel().1), free: mpsc::channel().0, leashes: default() }
+        Self { news: Mutex::new(mpsc::channel().1), free: mpsc::channel().0, processes: default() }
     }
 
-    /// The next thing that came in, if any. Never waits.
+    /// The next event, if there is one. Never waits.
     pub fn next(&mut self) -> Option<News> {
         self.news.get_mut().ok()?.try_recv().ok()
     }
 
-    /// Nobody looks at this picture any more, so another frame can go there.
+    /// This picture is no longer visible, so it can hold another frame.
     pub fn free(&self, picture: usize) {
         let _ = self.free.send(picture);
     }
 }
 
-/// Returns the last thing to say.
+/// Returns the final event.
 fn read(
     ffmpeg: &std::path::Path,
     address: &str,
     height: u32,
     card: &Card,
     sound: Option<mpsc::SyncSender<Piece>>,
-    leashes: &Arc<[Leash; 2]>,
+    processes: &Arc<[Process; 2]>,
     tx: &mpsc::Sender<News>,
     free: &mpsc::Receiver<usize>,
 ) -> News {
@@ -157,17 +158,17 @@ fn read(
     let like = Image::new_fill(extent, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, usage);
     let pictures: Vec<_> = (0..PICTURES).map(|_| card.make(&like)).collect();
     let mut frame = like.data.unwrap_or_default();
-    // Pieces are about a megabyte. All of them take half the time a frame lasts at most.
+    // Pieces are about a megabyte. Together they take at most half the time of a frame.
     let pieces = (frame.len() >> 20) as f64 + 1.0;
     let rest = REST.min(Duration::from_secs_f64(0.5 / stream.rate / pieces));
-    let Some(mut output) = leashes[0].start(stream.frames(ffmpeg)) else {
+    let Some(mut output) = processes[0].start(stream.frames(ffmpeg)) else {
         return News::Failed("ffmpeg did not start".into());
     };
     if let Some((sound, command)) = sound.zip(stream.sound(ffmpeg)) {
-        let leashes = leashes.clone();
+        let processes = processes.clone();
         thread::spawn(move || {
-            catch(|| listen(&leashes[1], command, &sound));
-            leashes[1].finish();
+            catch(|| listen(&processes[1], command, &sound));
+            processes[1].finish();
         });
     }
     if tx.send(News::Found(stream, pictures.clone())).is_err() {
@@ -181,7 +182,7 @@ fn read(
             _ => return News::Failed("ffmpeg could not read it".into()),
         }
         any = true;
-        // Waits here while the app has enough, and ffmpeg waits for this.
+        // Waits here while the app has enough frames, and ffmpeg waits for this.
         let Ok(place) = free.recv() else { return News::End };
         let Some(picture) = pictures.get(place) else { continue };
         card.write(picture, &frame, rest);
@@ -191,8 +192,8 @@ fn read(
     }
 }
 
-fn listen(leash: &Leash, command: Command, sound: &mpsc::SyncSender<Piece>) {
-    let Some(mut output) = leash.start(command) else { return };
+fn listen(process: &Process, command: Command, sound: &mpsc::SyncSender<Piece>) {
+    let Some(mut output) = process.start(command) else { return };
     let mut bytes = Vec::with_capacity(PIECE * SOUND);
     loop {
         bytes.clear();
@@ -200,10 +201,10 @@ fn listen(leash: &Leash, command: Command, sound: &mpsc::SyncSender<Piece>) {
             return;
         }
         let mut piece = frames(&bytes);
-        // Nobody may ever listen, so it must not wait for good.
+        // The sound may never be used, so this must not wait forever.
         while let Err(error) = sound.try_send(piece) {
             let mpsc::TrySendError::Full(back) = error else { return };
-            if leash.is_over() {
+            if process.is_over() {
                 return;
             }
             piece = back;
@@ -233,32 +234,32 @@ mod tests {
     }
 
     #[test]
-    fn the_program_ends_with_its_leash() {
-        let leash = Leash::default();
-        let mut output = leash.start(endless()).unwrap();
+    fn ending_a_process_stops_the_program() {
+        let process = Process::default();
+        let mut output = process.start(endless()).unwrap();
         let begun = Instant::now();
-        leash.end();
+        process.end();
         // Its end of the pipe closes only when it is gone.
         output.read_to_end(&mut vec![]).unwrap();
-        leash.finish();
+        process.finish();
         assert!(begun.elapsed() < Duration::from_secs(5));
-        assert!(leash.0.lock().unwrap().child.is_none());
-        assert!(leash.start(endless()).is_none(), "it was over already");
+        assert!(process.0.lock().unwrap().child.is_none());
+        assert!(process.start(endless()).is_none(), "it was over already");
     }
 
     #[test]
-    fn sound_that_nobody_hears_does_not_hold_the_program() {
-        let leashes: Arc<[Leash; 2]> = default();
+    fn unused_sound_does_not_block_the_program() {
+        let processes: Arc<[Process; 2]> = default();
         let (tx, _rx) = mpsc::sync_channel(1);
         let mut command = Command::new("cat");
         command.arg("/dev/zero").stdin(Stdio::null()).stdout(Stdio::piped());
-        let held = leashes.clone();
+        let held = processes.clone();
         let thread = thread::spawn(move || listen(&held[0], command, &tx));
         thread::sleep(Duration::from_millis(100));
         assert!(!thread.is_finished());
-        leashes[0].end();
+        processes[0].end();
         thread.join().unwrap();
-        leashes[0].finish();
+        processes[0].finish();
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Records a game and takes pictures of it, with programs that are made for that.
+//! Records a game and takes pictures of it, with other programs.
 use crate::emulators::host::Host;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -10,7 +10,6 @@ const FINISH: Duration = Duration::from_secs(20);
 /// A recorder that can't start says so within this time.
 const START: Duration = Duration::from_millis(1500);
 
-/// What a recording is of.
 #[derive(Clone, Debug)]
 pub struct Take {
     pub title: String,
@@ -28,13 +27,10 @@ pub struct Recording {
 
 #[derive(Debug, PartialEq)]
 pub enum News {
-    /// The file is complete.
     Saved(PathBuf),
-    /// A sentence for the user.
     Failed(String),
 }
 
-/// Where recordings and pictures go.
 pub fn folder() -> Option<PathBuf> {
     Some(std::env::home_dir()?.join("Videos/onlauncher"))
 }
@@ -64,7 +60,7 @@ impl Recording {
         self.begun.elapsed()
     }
 
-    /// Ends it. The file is there once `news` says so.
+    /// The file is complete once `news` says so.
     pub fn stop(&self) {
         let _ = self.stop.send(());
     }
@@ -83,7 +79,6 @@ fn arguments(take: &Take, path: &Path) -> Vec<std::ffi::OsString> {
     args
 }
 
-/// Other words have a meaning of their own to the recorder.
 fn is_screen(name: &str) -> bool {
     name.contains('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
@@ -101,7 +96,7 @@ fn run(program: &Path, args: &[std::ffi::OsString], path: &Path, stop: &mpsc::Re
         if let Ok(Some(status)) = child.try_wait() {
             break Some(status);
         }
-        // Also when nobody is left to tell it.
+        // Also stops when the sender is gone.
         if !matches!(stop.recv_timeout(Duration::from_millis(200)), Err(mpsc::RecvTimeoutError::Timeout)) {
             break finish(&mut child);
         }
@@ -115,7 +110,6 @@ fn run(program: &Path, args: &[std::ffi::OsString], path: &Path, stop: &mpsc::Re
     }
 }
 
-/// Asks the recorder to complete the file and close.
 fn finish(child: &mut Child) -> Option<ExitStatus> {
     #[cfg(unix)]
     // SAFETY: a plain call. The number is still that of our child, as nobody has waited for it yet.
@@ -306,7 +300,6 @@ mod tests {
     fn a_recording_ends_with_a_whole_file() {
         let folder = crate::testing::TempDir::new("capture");
         let path = folder.0.join("film");
-        // Completes its file only when it is asked to stop.
         let script = r#"trap 'printf whole > "$0"; exit 0' INT; printf half > "$0"; while :; do sleep 0.05; done"#;
         let args = ["-c".into(), script.into(), path.clone().into_os_string()];
         let (stop, stopped) = mpsc::channel();

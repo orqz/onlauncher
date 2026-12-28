@@ -1,20 +1,20 @@
-//! The pages of `sheet.rs`: a board in the middle of a dark screen, and the test of the controller.
+//! Draws the pages of `crate::sheet`: a board in the centre of a dark screen, and the controller test.
 use super::Draw;
 use crate::{
-    backdrop::Boot,
     input::HELD_TO_LEAVE,
     lock::CODE,
-    motion::{Feel, Spring, Still},
+    motion::{Feel, Spring},
     parts::{
         Fade, Icon, Paint, Pose, at,
         board::{self, Board, Card, End, Face, Head, How, Items, Row, Touched},
-        filling, icon, label, pill,
+        centered, filling, icon, label, pill,
         prompt::{Prompt, prompt},
     },
     settings::{Control, title},
     sheet::{Line, Page},
     state::{Action, App},
     theme,
+    views::{booted, kit::Kit},
     worker::Worker,
 };
 use bevy::prelude::*;
@@ -27,7 +27,7 @@ struct Sheet;
 
 pub fn plugin(app: &mut bevy::app::App) {
     app.add_systems(Update, touch.before(Draw))
-        .add_systems(Update, (sheet, light_up).chain().in_set(Draw).run_if(|boot: Res<Boot>| boot.ready()));
+        .add_systems(Update, (sheet, light_up).chain().in_set(Draw).run_if(booted));
 }
 
 fn touch(
@@ -53,56 +53,41 @@ struct Shown {
     seen: Spring,
 }
 
-fn sheet(
-    app: Res<App>,
-    time: Res<Time>,
-    still: Res<Still>,
-    mut fades: Query<&mut Fade>,
-    mut boards: Query<&mut Board, With<Sheet>>,
-    mut poses: Query<&mut Pose>,
-    mut shown: Local<Shown>,
-    mut commands: Commands,
-) {
+fn sheet(app: Res<App>, mut boards: Query<&mut Board, With<Sheet>>, mut kit: Kit, mut shown: Local<Shown>) {
     if app.sheet.is_none() && shown.root.is_none() {
         return;
     }
     let shown = &mut *shown;
     let open = app.sheet.is_some();
-    shown.seen.follow(open as u8 as f32, Feel::NORMAL, time.delta_secs().min(0.05));
+    shown.seen.follow(open as u8 as f32, Feel::NORMAL, kit.dt());
     let seen = shown.seen.at.clamp(0.0, 1.0);
     if !open && seen < 0.01 {
         if let Some(root) = shown.root {
-            commands.entity(root).despawn();
+            kit.commands.entity(root).despawn();
         }
         *shown = default();
         return;
     }
     let root = *shown.root.get_or_insert_with(|| {
-        // It takes every click, so that nothing below it is pressed.
-        let root = commands.spawn((filling(), Fade(0.0), GlobalZIndex(38))).id();
-        commands.spawn((filling(), BackgroundColor(Color::NONE), Paint(DARK), Pickable::IGNORE, ChildOf(root)));
+        // It takes every click, so that nothing behind it is pressed.
+        let root = kit.commands.spawn((filling(), Fade(0.0), GlobalZIndex(38))).id();
+        kit.commands.spawn((filling(), BackgroundColor(Color::NONE), Paint(DARK), Pickable::IGNORE, ChildOf(root)));
         root
     });
-    if let Ok(mut fade) = fades.get_mut(root) {
-        fade.set_if_neq(Fade(seen));
-    }
-    if let Some(inside) = shown.inside
-        && let Ok(mut pose) = poses.get_mut(inside)
-    {
-        let at = Vec2::new(0.0, if still.0 { 0.0 } else { (1.0 - seen) * 60.0 });
-        if pose.at != at {
-            pose.at = at;
-        }
+    kit.fade(root, seen);
+    if let Some(inside) = shown.inside {
+        let below = if kit.still.0 { 0.0 } else { (1.0 - seen) * 60.0 };
+        kit.put(inside, Vec2::new(0.0, below), Vec2::ONE);
     }
     let Some(page) = app.sheet.as_ref().map(|sheet| sheet.page) else { return };
-    // Every page of the first start is the same board, whose cards replace each other.
+    // All pages of the first start use the same board, whose cards replace each other.
     let same = shown.page.is_some_and(|old| old == page || matches!((old, page), (Page::Tour(_), Page::Tour(_))));
     if !same {
         if let Some(old) = shown.inside.take() {
-            commands.entity(old).despawn();
+            kit.commands.entity(old).despawn();
         }
         shown.inside = Some(match page {
-            Page::Test => test(&mut commands, root, &app),
+            Page::Test => test(&mut kit.commands, root, &app),
             _ => {
                 let node = Node {
                     position_type: PositionType::Absolute,
@@ -113,7 +98,7 @@ fn sheet(
                     width: px(board::WIDTH),
                     ..default()
                 };
-                commands.spawn((Sheet, node, contents(&app, page), Pickable::IGNORE, ChildOf(root))).id()
+                kit.commands.spawn((Sheet, node, contents(&app, page), Pickable::IGNORE, ChildOf(root))).id()
             }
         });
     } else if let Some(mut board) = shown.inside.and_then(|inside| boards.get_mut(inside).ok()) {
@@ -151,7 +136,7 @@ fn contents(app: &App, page: Page) -> Board {
         Page::Tour(_) => ("Make it yours", "Settings has all of this and more".into()),
     };
     let lines = app.sheet_lines();
-    // As high as they can be, up to the usual height.
+    // As high as possible, up to the usual height.
     let height = (860.0 / lines.len().max(1) as f32).min(88.0);
     let listening = app.sheet.as_ref().is_some_and(|sheet| sheet.listening);
     let focus = app.sheet_at();
@@ -187,7 +172,7 @@ fn contents(app: &App, page: Page) -> Board {
     }
 }
 
-/// What lights up in the test.
+/// The parts that light up in the test.
 #[derive(Component, Clone, Copy)]
 enum Lamp {
     Button(GamepadButton),
@@ -200,20 +185,9 @@ enum Lamp {
 const FIELD: f32 = 220.0;
 
 fn test(commands: &mut Commands, root: Entity, app: &App) -> Entity {
-    let node = Node {
-        flex_direction: FlexDirection::Column,
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        row_gap: px(44),
-        ..filling()
-    };
+    let node = Node { flex_direction: FlexDirection::Column, row_gap: px(44), ..centered(filling()) };
     let quiet = theme::WHITE.with_alpha(0.03);
-    let middle = || Node {
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        column_gap: px(18),
-        ..default()
-    };
+    let middle = || Node { column_gap: px(18), ..centered(default()) };
     commands
         .spawn((node, Pose::default(), Pickable::IGNORE, ChildOf(root)))
         .with_children(|page| {

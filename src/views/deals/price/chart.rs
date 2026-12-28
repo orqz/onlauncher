@@ -1,11 +1,12 @@
-//! What the game has cost since onlauncher first saw it: a stepped line, the lowest price ever as a dotted one, and
-//! the wished price in green. It draws itself from left to right.
+//! The price of the game since onlauncher first saw it: a stepped line, the lowest price ever as a dotted one, and the
+//! wished price in green. The line is drawn from left to right.
 use super::{BELOW, LEFT, Layout, Root, Screen};
 use crate::{
-    motion::{Feel, Spring, Still},
-    parts::{Fade, Flow, Paint, Pose, at, filling, label, pill},
+    motion::{Feel, Spring},
+    parts::{Fade, Flow, Paint, Pose, at, centered, filling, label, pill},
     state::{App, prices::Part},
     theme::{self},
+    views::kit::Kit,
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -21,12 +22,11 @@ const HEIGHT: f32 = 190.0;
 const THICK: f32 = 5.0;
 const BUBBLE: f32 = 540.0;
 const CORNER: f32 = 14.0;
-const GREEN: Color = Color::srgb(0.373, 0.843, 0.529);
 const YEAR: u64 = 365 * 24 * 60 * 60;
 
 struct Parts {
     root: Entity,
-    /// Cuts the line off where it has got to, and holds the picture.
+    /// Clips the line during the animation, and contains the picture.
     window: Entity,
     line: Entity,
     dot: Entity,
@@ -46,7 +46,7 @@ pub struct Memory {
     said: String,
 }
 
-/// Turns times and amounts into places.
+/// Converts times and amounts to positions.
 struct Scale {
     from: u64,
     until: u64,
@@ -69,7 +69,7 @@ impl Scale {
         (time.saturating_sub(self.from) as f32 / (self.until - self.from) as f32).min(1.0) * self.width
     }
 
-    /// Down from the top. Everything stays inside.
+    /// From the top. Everything stays inside.
     fn y(&self, cents: u64) -> f32 {
         let part = (cents as f32 - self.low as f32) / (self.high - self.low).max(1) as f32;
         let edge = THICK * 2.0;
@@ -83,69 +83,56 @@ fn lowest(prices: &Prices) -> Option<&Money> {
 }
 
 pub fn update(
-    time: Res<Time>,
-    still: Res<Still>,
     layout: Res<Layout>,
     app: Res<App>,
     screens: Query<(Entity, &Screen)>,
     mut images: ResMut<Assets<Image>>,
-    mut flows: Query<&mut Flow>,
-    mut poses: Query<&mut Pose>,
-    mut fades: Query<&mut Fade>,
-    mut commands: Commands,
+    mut kit: Kit,
     mut memory: Local<Memory>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = kit.dt();
     let memory = &mut *memory;
     let Some((screen, _)) = screens.iter().find(|(_, s)| **s == Screen::Price) else { return };
-    let Some((root, new)) = memory.root.keep(&app, &layout, screen, &mut commands) else { return };
+    let Some((root, new)) = memory.root.keep(&app, &layout, screen, &mut kit.commands) else { return };
     if new {
         *memory = Memory { root: std::mem::take(&mut memory.root), ..default() };
     }
     let Some(sheet) = &app.shop.sheet else { return };
     let prices = sheet.known().filter(|_| sheet.charts());
     let Some(prices) = prices else {
-        if let Some(parts) = memory.parts.take()
-            && let Ok(mut flow) = flows.get_mut(parts.root)
-        {
-            flow.leave(0, Vec2::ZERO);
+        if let Some(parts) = memory.parts.take() {
+            kit.leave(parts.root, 0, Vec2::ZERO);
         }
         return;
     };
     let history = &prices.history;
     let Some(scale) = Scale::new(history, lowest(prices), layout.room().floor()) else { return };
     if memory.parts.is_none() {
-        memory.parts = Some(spawn(&mut commands, &mut images, root, prices, &scale, layout.unit));
+        memory.parts = Some(spawn(&mut kit.commands, &mut images, root, prices, &scale, layout.unit));
         memory.drawn = Spring::rest(0.0);
         let last = history.points.last().map_or(0, |point| point.now);
         memory.dot = [Spring::rest(scale.width), Spring::rest(scale.y(last))];
         return;
     }
     let Some(parts) = &memory.parts else { return };
-    memory.drawn.follow(1.0, still.feel(Feel::SOFT), dt);
+    memory.drawn.follow(1.0, kit.still.feel(Feel::SOFT), dt);
     let hidden = (1.0 - memory.drawn.at.clamp(0.0, 1.0)) * (scale.width + 20.0);
     for (part, x) in [(parts.window, -hidden), (parts.line, hidden)] {
-        if let Ok(mut pose) = poses.get_mut(part) {
-            pose.set_if_neq(Pose::at(x, 0.0));
-        }
+        kit.put(part, Vec2::new(x, 0.0), Vec2::ONE);
     }
 
-    // The dot is where the price is now, or what is looked at.
+    // The dot marks the current price, or the selected point.
     let walks = sheet.part == Part::Chart && !app.menu;
     let last = history.points.len() - 1;
     let point = &history.points[if walks { sheet.point.min(last) } else { last }];
     let end = point.until.max(scale.from);
     let middle = if walks { scale.x(point.from.max(scale.from) / 2 + end / 2) } else { scale.x(end) };
-    memory.dot[0].follow(middle, still.feel(Feel::QUICK), dt);
-    memory.dot[1].follow(scale.y(point.now), still.feel(Feel::QUICK), dt);
+    memory.dot[0].follow(middle, kit.still.feel(Feel::QUICK), dt);
+    memory.dot[1].follow(scale.y(point.now), kit.still.feel(Feel::QUICK), dt);
     let dot = Vec2::new(memory.dot[0].at, memory.dot[1].at);
     let landed = (memory.drawn.at * 6.0 - 5.0).clamp(0.0, 1.0);
-    if let Ok(mut pose) = poses.get_mut(parts.dot) {
-        pose.set_if_neq(Pose { at: dot, scale: Vec2::splat(1.5 - 0.5 * landed), ..default() });
-    }
-    if let Ok(mut fade) = fades.get_mut(parts.dot) {
-        fade.set_if_neq(Fade(landed));
-    }
+    kit.put(parts.dot, dot, Vec2::splat(1.5 - 0.5 * landed));
+    kit.fade(parts.dot, landed);
 
     let target = sheet.wished.as_ref().or_else(|| app.wish(&sheet.title, sheet.appid)?.target.as_ref());
     let target = target.filter(|target| target.currency == history.currency);
@@ -154,14 +141,12 @@ pub fn update(
         if memory.wished.at < 0.02 {
             memory.wish = Spring::rest(scale.y(target.cents));
         }
-        // It may be lower than anything so far.
+        // It may be lower than any price so far.
         let below = scale.low.saturating_sub(target.cents) as f32 / scale.low.max(1) as f32;
-        memory.wish.follow(scale.y(target.cents) + below * HEIGHT * 0.34, still.feel(Feel::QUICK), dt);
+        memory.wish.follow(scale.y(target.cents) + below * HEIGHT * 0.34, kit.still.feel(Feel::QUICK), dt);
     }
-    if let (Ok(mut pose), Ok(mut fade)) = (poses.get_mut(parts.wish), fades.get_mut(parts.wish)) {
-        pose.set_if_neq(Pose::at(0.0, memory.wish.at));
-        fade.set_if_neq(Fade(memory.wished.at.clamp(0.0, 1.0)));
-    }
+    kit.put(parts.wish, Vec2::new(0.0, memory.wish.at), Vec2::ONE);
+    kit.fade(parts.wish, memory.wished.at);
 
     memory.bubble.follow(walks as u8 as f32, Feel::QUICK, dt);
     if walks {
@@ -173,16 +158,14 @@ pub fn update(
             format!("{price} on Steam, {} to {}", days.0, days.1)
         };
         if memory.said != words {
-            commands.entity(parts.bubble).despawn_related::<Children>();
-            commands.entity(parts.bubble).with_child(label(words.clone(), 21.0, 600, theme::DARK));
+            kit.commands.entity(parts.bubble).despawn_related::<Children>();
+            kit.commands.entity(parts.bubble).with_child(label(words.clone(), 21.0, 600, theme::DARK));
             memory.said = words;
         }
     }
-    if let (Ok(mut pose), Ok(mut fade)) = (poses.get_mut(parts.bubble), fades.get_mut(parts.bubble)) {
-        let x = (dot.x - BUBBLE / 2.0).clamp(0.0, (scale.width - BUBBLE).max(0.0));
-        pose.set_if_neq(Pose::at(x, dot.y - 66.0));
-        fade.set_if_neq(Fade(memory.bubble.at.clamp(0.0, 1.0)));
-    }
+    let x = (dot.x - BUBBLE / 2.0).clamp(0.0, (scale.width - BUBBLE).max(0.0));
+    kit.put(parts.bubble, Vec2::new(x, dot.y - 66.0), Vec2::ONE);
+    kit.fade(parts.bubble, memory.bubble.at);
 }
 
 fn spawn(
@@ -213,7 +196,7 @@ fn spawn(
     for (x, name) in months(scale) {
         commands.spawn((label(name, 20.0, 500, theme::SOFT), ChildOf(root))).insert(at(x, HEIGHT + 14.0, 140.0, 26.0));
     }
-    let wish = (pill(at(0.0, -1.5, scale.width, 3.0), GREEN), Fade(0.0), Pickable::IGNORE, ChildOf(root));
+    let wish = (pill(at(0.0, -1.5, scale.width, 3.0), theme::GREEN), Fade(0.0), Pickable::IGNORE, ChildOf(root));
     let wish = commands.spawn(wish).id();
     let ring = Node { border: px(4).all(), ..at(-13.0, -13.0, 26.0, 26.0) };
     let dot = (
@@ -225,13 +208,12 @@ fn spawn(
         ChildOf(root),
     );
     let dot = commands.spawn(dot).id();
-    let node =
-        Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..at(0.0, 0.0, BUBBLE, 44.0) };
+    let node = centered(at(0.0, 0.0, BUBBLE, 44.0));
     let bubble = commands.spawn((pill(node, theme::WHITE), Fade(0.0), Pickable::IGNORE, ChildOf(root))).id();
     Parts { root, window, line, dot, wish, bubble }
 }
 
-/// Where months start, as long as there is room for their names.
+/// Labels at the start of months, as long as there is room for them.
 fn months(scale: &Scale) -> Vec<(f32, String)> {
     let day = 24 * 60 * 60;
     let mut found: Vec<(f32, String)> = vec![(0.0, String::new())];
@@ -248,13 +230,13 @@ fn months(scale: &Scale) -> Vec<(f32, String)> {
     found
 }
 
-/// The line, with corners as many short pieces.
+/// The points of the line, with each rounded corner as many short pieces.
 fn path(history: &History, scale: &Scale) -> Vec<Vec2> {
     let mut steps: Vec<Vec2> = vec![];
     let shown: Vec<_> = history.points.iter().filter(|point| point.until >= scale.from).collect();
     for (index, point) in shown.iter().enumerate() {
         let y = scale.y(point.now);
-        // Nobody looked in between, so the old price is taken to have stayed.
+        // There are no prices in between, so the old one is taken to have stayed.
         let end = shown.get(index + 1).map_or(point.until, |next| next.from);
         steps.push(Vec2::new(scale.x(point.from), y));
         steps.push(Vec2::new(scale.x(end), y));
@@ -278,13 +260,13 @@ fn path(history: &History, scale: &Scale) -> Vec<Vec2> {
     line
 }
 
-/// Draws the line and the light below it, white on nothing. `low` is the height of the dotted line.
+/// Draws the line and the glow below it, in white on a transparent background. `low` is the height of the dotted line.
 fn pixels(line: &[Vec2], size: UVec2, unit: f32, low: Option<f32>) -> Vec<u8> {
     let (wide, high) = (size.x as usize, size.y as usize);
     let mut ink = vec![0.0_f32; wide * high];
     let place = |at: Vec2| (at + Vec2::new(10.0, 0.0)) * unit;
     let half = THICK / 2.0 * unit;
-    // The height of the line above every column, for what is below it.
+    // The height of the line in every column, for the glow below it.
     let mut tops = vec![f32::MAX; wide];
     for pair in line.windows(2) {
         let (a, b) = (place(pair[0]), place(pair[1]));
@@ -315,7 +297,7 @@ fn pixels(line: &[Vec2], size: UVec2, unit: f32, low: Option<f32>) -> Vec<u8> {
             let dotted =
                 inside && low.is_some_and(|low| (at - low * unit).abs() < unit && (x as f32 / unit) % 11.0 < 4.0);
             let alpha = ink[y * wide + x].max(below).max(if dotted { 0.6 } else { 0.0 });
-            // So faint a light would show its steps as stripes.
+            // Noise, as such a faint gradient would show stripes.
             let grain = ((x * 13 + y * 7) % 16) as f32 / 16.0;
             bytes[(y * wide + x) * 4..][..4].copy_from_slice(&[255, 255, 255, (alpha * 255.0 + grain).floor() as u8]);
         }

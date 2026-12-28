@@ -5,7 +5,6 @@ const EPIC: &str = "https://store-site-backend-static.ak.epicgames.com/freeGames
 const GAMER_POWER: &str = "https://www.gamerpower.com/api/giveaways?platform=pc&type=game";
 const HOURS: Duration = Duration::from_secs(3 * 60 * 60);
 
-/// A game to keep.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gift {
     pub title: String,
@@ -13,7 +12,7 @@ pub struct Gift {
     /// Set when it is not free yet. Unix seconds, like the end.
     pub starts: Option<u64>,
     pub ends: Option<u64>,
-    /// The hour of the end is known, not only the day.
+    /// Whether the hour of the end is known, not only the day.
     pub exact: bool,
     /// What it costs otherwise.
     pub worth: Option<Money>,
@@ -24,7 +23,7 @@ pub struct Gift {
 }
 
 impl Gift {
-    /// The same for one game in one store, whoever told about it.
+    /// The same for one game in one store, whichever source it came from.
     pub fn id(&self) -> String {
         format!("{}:{}", match_key(&self.store), match_key(&self.title))
     }
@@ -32,7 +31,7 @@ impl Gift {
     /// The day it ends, such as "4 January".
     pub fn until(&self) -> Option<String> {
         let ends = self.ends?;
-        // Without a time zone the date is taken as it was written, instead of moving it into ours.
+        // Without a time zone the date is taken as written.
         let written = || date_words(Date::from_number((ends / (24 * 60 * 60)) as i64));
         Some(if self.exact { day(ends) } else { written() })
     }
@@ -77,7 +76,7 @@ pub fn weekends(items: &HashMap<u32, Item>, now: u64) -> Vec<(u32, u64)> {
 
 type Pictured = (Gift, Vec<String>);
 
-/// The store itself knows best, so its own entries win.
+/// The store's own entries win.
 fn join(epic: Vec<Pictured>, others: Vec<Pictured>, time: u64) -> Vec<Pictured> {
     let mut seen = HashSet::new();
     let mut found: Vec<Pictured> = epic
@@ -154,8 +153,8 @@ fn parse_others(raw: &Value) -> Vec<Pictured> {
     list(raw).iter().filter_map(parse_other).collect()
 }
 
-/// "Memoria (GOG) Giveaway". Only from stores that give the game itself: a "Key Giveaway" is run by
-/// someone else, who may want an account or a newsletter for it.
+/// Such as "Memoria (GOG) Giveaway". Only from stores that give the game itself: a "Key Giveaway" is run by someone
+/// else, who may want an account or a newsletter for it.
 fn parse_other(raw: &Value) -> Option<Pictured> {
     let (title, place) =
         text(&raw["title"]).strip_suffix(" Giveaway")?.rsplit_once(" (").map(|(a, b)| (a.to_owned(), b.to_owned()))?;
@@ -257,7 +256,7 @@ mod tests {
         wishes.claim(&gift);
         let again = Gift { title: "MEMORIA™".into(), ends: Some(5), ..gift };
         assert!(wishes.has_claimed(&again));
-        wishes.unclaim(&again);
+        wishes.undo_claim(&again);
         assert!(!wishes.has_claimed(&again));
     }
 

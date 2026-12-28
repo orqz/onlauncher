@@ -1,4 +1,4 @@
-//! The on-screen keyboard: which keys it has, and what each press does to the text. No drawing here.
+//! The on-screen keyboard: which keys it has, and what each press does to the text.
 use crate::desk::run;
 
 pub const COLUMNS: usize = 11;
@@ -53,8 +53,8 @@ impl Layout {
     }
 }
 
-/// Its name on the key that leads to it, and its keys. The second row leaves room for the key that deletes at its
-/// end, and the fourth for shift at its start.
+/// The name on the key that leads to it, and its keys. The second row leaves room for delete at its end, and the fourth
+/// for shift at its start.
 type Page = (&'static str, [&'static str; 4]);
 
 const SIGNS: Page = ("#+=", ["1234567890-", "@#€$%&*()/", "+=\"':;_[]|?", "<>~^\\{},.!"]);
@@ -98,7 +98,6 @@ pub enum Key {
     Letter(char),
     Delete,
     Shift,
-    /// Goes to the next page.
     Page,
     Space,
     Done,
@@ -108,7 +107,6 @@ pub enum Key {
 pub enum Shift {
     #[default]
     Off,
-    /// For one letter.
     Once,
     Locked,
 }
@@ -126,16 +124,16 @@ pub struct Typist {
     layout: Layout,
     page: usize,
     pub shift: Shift,
-    /// The key in focus. The column stays while a wide key is crossed, so that going on ends where it began.
+    /// The column stays while a wide key is crossed, so that the way back leads to the same key.
     row: usize,
     column: usize,
     text: Vec<char>,
-    /// Before which letter the next one goes.
+    /// Position in letters, not bytes.
     cursor: usize,
     longest: usize,
-    /// It must not be shown.
+    /// Shown as dots.
     pub secret: bool,
-    /// Other forms of the key that is held, and which of them is in focus.
+    /// Other forms of the held key, and which one is in focus.
     pub choice: Option<(Vec<char>, usize)>,
 }
 
@@ -143,7 +141,7 @@ impl Typist {
     pub fn new(layout: Layout, text: &str, longest: usize, secret: bool) -> Self {
         let text: Vec<char> = text.chars().filter(|c| !c.is_control()).take(longest).collect();
         let shift = if text.is_empty() && !secret { Shift::Once } else { Shift::Off };
-        // The middle of the keyboard, near everything.
+        // The middle of the keyboard.
         Self { layout, page: 0, shift, row: 2, column: 5, cursor: text.len(), text, longest, secret, choice: None }
     }
 
@@ -162,7 +160,6 @@ impl Typist {
         self.text[..self.cursor].last().copied()
     }
 
-    /// The name of the page that the page key leads to.
     pub fn next_page(&self) -> &'static str {
         let pages = self.layout.pages();
         pages[(self.page + 1) % pages.len()].0
@@ -189,7 +186,7 @@ impl Typist {
     }
 
     fn cased(&self, letter: char) -> char {
-        // The capital of ß is two letters, and nobody expects one from a sign.
+        // The capital of ß is two letters.
         let mut upper = letter.to_uppercase();
         match (self.shift, upper.next(), upper.next()) {
             (Shift::Once | Shift::Locked, Some(capital), None) => capital,
@@ -202,7 +199,6 @@ impl Typist {
         self.caps().into_iter().find(here).unwrap_or(Cap { row: 4, column: 2, width: 6, key: Key::Space })
     }
 
-    /// Goes to a key that was clicked.
     pub fn point(&mut self, row: usize, column: usize) {
         (self.row, self.column) = (row.min(ROWS - 1), column.min(COLUMNS - 1));
         self.choice = None;
@@ -244,7 +240,7 @@ impl Typist {
         false
     }
 
-    /// The key in focus is held after its letter was typed. That letter becomes the first of the forms to choose from.
+    /// The key in focus is held after its letter was typed. That letter becomes the first of the forms.
     pub fn hold(&mut self) -> bool {
         let Key::Letter(letter) = self.focus().key else { return false };
         let typed = self.cursor.checked_sub(1).map(|at| self.text[at]);
@@ -290,7 +286,6 @@ impl Typist {
         std::mem::replace(&mut self.cursor, next) != next
     }
 
-    /// Once for one letter, twice for all, a third time for none.
     pub fn shift(&mut self) {
         self.shift = match self.shift {
             Shift::Off => Shift::Once,

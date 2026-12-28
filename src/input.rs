@@ -1,4 +1,4 @@
-//! Controller, keyboard and mouse all become the same actions.
+//! Turns input from controller, keyboard and mouse into actions.
 use crate::{
     aside::Trip,
     backdrop::Boot,
@@ -24,7 +24,7 @@ use onlauncher_core::pad::{Brand, Buttons, Place};
 #[derive(Component)]
 pub struct Click(pub Action);
 
-/// Buttons of a controller by their place. What each does is in `job`, after the user's own changes.
+/// Buttons of a controller by their place. `job` has the action of each, after the user's own changes.
 pub const PAD: [(GamepadButton, Place); 10] = [
     (GamepadButton::South, Place::Bottom),
     (GamepadButton::East, Place::Right),
@@ -45,26 +45,32 @@ const CROSS: [(GamepadButton, Action); 4] = [
     (GamepadButton::DPadDown, Action::Down),
 ];
 
-/// Keys that stand for a button, also when they are held.
-const KEYS: [(KeyCode, Place); 15] = [
-    (KeyCode::Enter, Place::Bottom),
-    (KeyCode::NumpadEnter, Place::Bottom),
-    (KeyCode::Escape, Place::Right),
-    (KeyCode::Backspace, Place::Right),
-    (KeyCode::KeyX, Place::Left),
-    (KeyCode::KeyY, Place::Top),
-    (KeyCode::KeyT, Place::Top),
-    (KeyCode::KeyQ, Place::LeftShoulder),
-    (KeyCode::KeyE, Place::RightShoulder),
-    (KeyCode::Tab, Place::RightShoulder),
-    (KeyCode::BracketLeft, Place::LeftTrigger),
-    (KeyCode::PageUp, Place::LeftTrigger),
-    (KeyCode::BracketRight, Place::RightTrigger),
-    (KeyCode::PageDown, Place::RightTrigger),
-    (KeyCode::Space, Place::SmallRight),
+/// Keys that stand for a button, also when held, with their labels.
+const KEYS: [(KeyCode, &str, Place); 16] = [
+    (KeyCode::Enter, "Enter", Place::Bottom),
+    (KeyCode::NumpadEnter, "Enter", Place::Bottom),
+    (KeyCode::Escape, "Esc", Place::Right),
+    (KeyCode::Backspace, "Backspace", Place::Right),
+    (KeyCode::KeyX, "X", Place::Left),
+    (KeyCode::KeyY, "Y", Place::Top),
+    (KeyCode::KeyT, "T", Place::Top),
+    (KeyCode::KeyQ, "Q", Place::LeftShoulder),
+    (KeyCode::KeyE, "E", Place::RightShoulder),
+    (KeyCode::Tab, "Tab", Place::RightShoulder),
+    (KeyCode::BracketLeft, "[", Place::LeftTrigger),
+    (KeyCode::PageUp, "Page Up", Place::LeftTrigger),
+    (KeyCode::BracketRight, "]", Place::RightTrigger),
+    (KeyCode::PageDown, "Page Down", Place::RightTrigger),
+    (KeyCode::Space, "Space", Place::SmallRight),
+    (KeyCode::KeyV, "V", Place::SmallLeft),
 ];
 
-/// Keys with a job of their own, most of them for what a controller does by holding a button.
+/// The label of the first key for a button.
+pub fn key(place: Place) -> &'static str {
+    KEYS.iter().find(|(.., other)| *other == place).map_or("", |(_, name, _)| name)
+}
+
+/// Keys with an action of their own. Most are for actions that need a held button on a controller.
 const SHORTCUTS: [(KeyCode, Action); 11] = [
     (KeyCode::ArrowLeft, Action::Left),
     (KeyCode::ArrowRight, Action::Right),
@@ -79,7 +85,7 @@ const SHORTCUTS: [(KeyCode, Action); 11] = [
     (KeyCode::F1, Action::Help),
 ];
 
-/// What a button does when it is pressed.
+/// The action of a pressed button.
 fn job(place: Place) -> Action {
     match place {
         Place::Bottom => Action::Accept,
@@ -95,20 +101,20 @@ fn job(place: Place) -> Action {
     }
 }
 
-/// The screen saver ends when something was touched this short a time ago.
+/// Input this soon after the screensaver only ends it.
 const WAKING: std::time::Duration = std::time::Duration::from_millis(200);
-/// Seconds back is held until the test of the controller ends.
+/// Seconds to hold back to leave the controller test.
 pub const HELD_TO_LEAVE: f32 = 0.8;
-/// Seconds a button is held until it does its other job.
+/// Seconds to hold a button for its second action.
 const HOLD: f32 = 0.4;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 enum Grip {
     #[default]
     Up,
-    /// Down, and it is not clear yet whether this is a press or a hold.
+    /// Down, and it may still become a press or a hold.
     Waiting,
-    /// It did its job, and has to come up before the next one.
+    /// Its action was done, and it has to be released first.
     Spent,
 }
 
@@ -118,16 +124,15 @@ enum Touch {
     Hold,
 }
 
-/// Tells pressing from holding, for every button.
+/// Tells a press from a hold, for every button.
 #[derive(Default)]
 pub struct Grips([(Grip, f32); Place::ALL.len()]);
 
 impl Grips {
-    /// `holds` is whether holding this button means something here. Only then does a press wait for the button to
-    /// come up again.
+    /// `holds` is whether holding this button has an action here. Only then does a press wait for the release.
     fn feel(&mut self, place: Place, down: bool, holds: bool, dt: f32) -> Option<Touch> {
         let (grip, age) = &mut self.0[place as usize];
-        // More than nothing from the first moment, so that this tells whether it is down.
+        // Above zero from the first moment, as this also tells whether it is down.
         *age = if !down {
             0.0
         } else if *grip == Grip::Up {
@@ -147,8 +152,8 @@ impl Grips {
         touch
     }
 
-    /// Whatever is down now was meant for something else.
-    fn spend(&mut self) {
+    /// Ignores all buttons that are down now until they are released.
+    fn ignore_held(&mut self) {
         self.0 = [(Grip::Spent, 0.0); Place::ALL.len()];
     }
 
@@ -157,7 +162,7 @@ impl Grips {
     }
 }
 
-/// What still does something while letters are typed.
+/// Keys that keep their action while text is typed.
 const WHILE_TYPING: [KeyCode; 8] = [
     KeyCode::Enter,
     KeyCode::NumpadEnter,
@@ -171,19 +176,19 @@ const WHILE_TYPING: [KeyCode; 8] = [
 
 const DIRECTIONS: [Action; 4] = [Action::Left, Action::Right, Action::Up, Action::Down];
 
-/// Seconds before a held direction starts to run.
+/// Seconds before a held direction repeats.
 const PATIENCE: f32 = 0.24;
-/// Items per second when a held direction starts to run, and at full speed.
+/// Items per second when a held direction starts to repeat, and at full speed.
 const SPEEDS: (f32, f32) = (6.0, 20.0);
-/// Layout units for one notch of the wheel.
+/// Layout units per notch of the wheel.
 const NOTCH: f32 = 120.0;
 
-/// A held direction runs through items at an even speed. `App::lean` has the way to the next one.
+/// Moves through items at an even speed while a direction is held. `App::lean` has the progress to the next one.
 #[derive(Default)]
 pub struct Held {
     direction: Option<Action>,
     age: f32,
-    /// How much of the way to the next item is done.
+    /// Progress to the next item.
     part: f32,
 }
 
@@ -191,7 +196,7 @@ impl Held {
     /// Returns how many items to move now.
     fn step(&mut self, direction: Option<Action>, dt: f32) -> u32 {
         if direction != self.direction {
-            // Letting go rounds to the nearest item, so nothing turns back noticeably.
+            // Releasing rounds to the nearest item, so nothing visibly turns back.
             let last = (self.part > 0.5) as u32;
             *self = Self { direction, ..default() };
             return if direction.is_none() { last } else { 0 };
@@ -208,20 +213,20 @@ impl Held {
     }
 }
 
-/// Scrolling with the wheel or a touchpad, spread over frames so that it is smooth on every screen.
-/// Pass `delta` to `motion::ScrollView::scroll`.
+/// Scrolling with the wheel or a touchpad, spread over frames so that it is smooth. Pass `delta` to
+/// `motion::ScrollView::scroll`.
 #[derive(Resource, Default)]
 pub struct Scroll {
     /// Layout units to move in this frame. Positive goes down or to the right.
     pub delta: Vec2,
     wheel: Vec2,
     touchpad: Vec2,
-    /// Notches that did not make a whole item yet, from -0.5 to 0.5.
+    /// The part of an item that is left over, from -0.5 to 0.5.
     part: f32,
 }
 
 impl Scroll {
-    /// For things that move one at a time: how many items to move in this frame.
+    /// For lists that move item by item: how many items to move in this frame.
     fn items(&mut self, dt: f32) -> i32 {
         self.part += (self.delta.x + self.delta.y) / NOTCH;
         let whole = self.part.round();
@@ -233,10 +238,10 @@ impl Scroll {
     }
 }
 
-/// Units a second with the right stick all the way down.
+/// Units per second with the right stick fully down.
 const FASTEST: f32 = 2600.0;
 
-/// Tells when a controller goes, or needs to be charged.
+/// Shows a message when a controller disconnects or its battery is low.
 pub fn notice(rest: Res<Rest>, mut gone: RemovedComponents<Gamepad>, mut app: ResMut<App>, mut low: Local<usize>) {
     if gone.read().count() > 0 {
         app.say("Controller disconnected");
@@ -273,13 +278,13 @@ pub fn scroll(
     let dt = time.delta_secs();
     let scroll = &mut *scroll;
     scroll.delta = Vec2::ZERO;
-    // A notch is a jump that needs smoothing. Fingers are smooth already and want to be followed closely.
+    // A wheel jumps by notches and needs smoothing. A touchpad is smooth already and should be followed closely.
     for (left, speed) in [(&mut scroll.wheel, 17.0), (&mut scroll.touchpad, 45.0)] {
         let now = if left.length() < 0.5 { *left } else { *left * (1.0 - (-speed * dt).exp()) };
         *left -= now;
         scroll.delta += now;
     }
-    // Only where a page scrolls freely. Going from item to item is for the left one.
+    // Only where a page scrolls freely. The left stick moves from item to item.
     if !app.covered() && (Screen::of(&app) == Screen::Search || app.listing()) {
         for pad in &pads {
             let tilt = ((pad.right_stick().y.abs() - 0.15) / 0.85).max(0.0) * -pad.right_stick().y.signum();
@@ -288,8 +293,8 @@ pub fn scroll(
     }
 }
 
-/// Puts what is typed into the search or the field that is open, and `read` leaves these keys alone. Runs before it, so
-/// that the key that opens the search is not typed.
+/// Sends typed text to the search or the open field, whose keys `read` then ignores. Runs before it, so that the key
+/// that opens the search is not typed.
 pub fn write(
     keys: Res<ButtonInput<KeyCode>>,
     window: Option<Single<&Window>>,
@@ -308,19 +313,19 @@ pub fn write(
             (KeyV, _) if control && !key.repeat => app.paste(),
             (Insert, _) if shift && !key.repeat => app.paste(),
             (Backspace, _) => app.erase(control),
-            // Some letters are made with Control and Alt together.
+            // Some letters are typed with Control and Alt together.
             (_, Some(text)) if !control || keys.pressed(AltRight) => app.typed(text),
             _ => {}
         }
     }
 }
 
-/// What a line drawn with the right mouse button means, as a share of the height of the window.
+/// The action for a line drawn with the right mouse button. The line is measured in window heights.
 fn stroke(line: Vec2) -> Option<Action> {
     if line.length() < 0.06 {
         return Some(Action::Back);
     }
-    // Lines that go neither way mean nothing.
+    // Diagonal lines have no action.
     match line.abs().normalize() {
         way if way.x > 0.85 => Some(Action::TabStep(if line.x > 0.0 { 1 } else { -1 })),
         way if way.y > 0.85 && line.y < 0.0 => Some(Action::Quick),
@@ -346,26 +351,30 @@ pub fn read(
     mut typed: Local<bool>,
     mut drawn: Local<Option<Vec2>>,
 ) {
-    // A running game owns the controller; don't move around behind it.
-    if !window.focused || !boot.ready() || trip.is_deaf() {
+    // A running game owns the controller, so nothing moves behind it.
+    let any = keys.get_pressed().next().is_some()
+        || mouse.get_pressed().next().is_some()
+        || pads.iter().any(|(_, pad, _)| pad.get_pressed().next().is_some());
+    if boot.ignores_input(any) || !window.focused || trip.ignores_input() {
         let pressed = keys.get_just_pressed().next().is_some()
+            || mouse.get_just_pressed().next().is_some()
             || pads.iter().any(|(_, pad, _)| pad.get_just_pressed().next().is_some());
-        if window.focused && pressed {
+        if window.focused && pressed && !boot.ready() {
             boot.skip();
         }
         *held = default();
-        grips.spend();
+        grips.ignore_held();
         app.lean = Vec2::ZERO;
         return;
     }
     if app.asleep {
-        // What wakes it does nothing else.
+        // The input that ends the screensaver has no other effect.
         if rest.untouched() < WAKING {
             app.asleep = false;
             app.touch();
         }
         *held = default();
-        grips.spend();
+        grips.ignore_held();
         app.lean = Vec2::ZERO;
         return;
     }
@@ -383,19 +392,19 @@ pub fn read(
     let mut direction = None;
     let mut down = [false; Place::ALL.len()];
     let typing = app.typing();
-    // A letter that opened a field is not a button any more, and the other way round.
+    // The key that opened a field is not a button any more, and the other way round.
     if std::mem::replace(&mut *typed, typing) != typing {
-        grips.spend();
+        grips.ignore_held();
     }
     let control =
         keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    // Going to the menu would throw away half a key.
+    // Going to the menu would lose half-typed keys.
     let means = |key: KeyCode| !typing || WHILE_TYPING.contains(&key) && !(key == KeyCode::Tab && app.filling());
     let mut keyboard = false;
-    for (key, place) in KEYS.into_iter().filter(|(key, _)| !control && means(*key)) {
+    for (key, _, place) in KEYS.into_iter().filter(|(key, ..)| !control && means(*key)) {
         keyboard |= keys.just_pressed(key);
-        // Everywhere else in the world this key stops a video.
+        // Space pauses videos in most programs.
         let place = if key == KeyCode::Space && app.trailer.is_some() { Place::Bottom } else { place };
         // A quick press can be over within a frame.
         down[place as usize] |= keys.pressed(key) || keys.just_pressed(key);
@@ -415,7 +424,7 @@ pub fn read(
             direction = Some(action);
         }
     }
-    // A right click goes back. Drawing a line with it does more.
+    // A right click goes back. Drawn lines have more actions.
     if mouse.just_pressed(MouseButton::Right) {
         *drawn = window.cursor_position();
     }
@@ -425,7 +434,7 @@ pub fn read(
         None if mouse.just_pressed(MouseButton::Back) => Some(Action::Back),
         None => None,
     };
-    // Nobody wants to quit with these.
+    // Nobody expects to quit with these.
     if let Some(action) = gesture.filter(|action| *action != Action::Back || !app.at_root()) {
         keyboard = true;
         actions.push(action);
@@ -446,7 +455,7 @@ pub fn read(
         if app.sheet.as_ref().is_some_and(|sheet| sheet.listening) {
             if let Some((_, place)) = PAD.iter().find(|(button, _)| pad.just_pressed(*button)) {
                 app.give_button(*place);
-                grips.spend();
+                grips.ignore_held();
             }
             continue;
         }
@@ -485,7 +494,7 @@ pub fn read(
     for place in Place::ALL {
         let other = app.held(place);
         match grips.feel(place, down[place as usize], other.is_some(), dt) {
-            // There every button only shows itself. Holding back leaves.
+            // In the controller test every button only shows itself. Holding back leaves.
             Some(_) if testing => {}
             Some(Touch::Press) => actions.push(job(place)),
             Some(Touch::Hold) => actions.extend(other),
@@ -497,7 +506,7 @@ pub fn read(
         actions.clear();
         if app.down[Place::Right as usize] >= HELD_TO_LEAVE || keys.just_pressed(KeyCode::Escape) {
             app.close_sheet();
-            grips.spend();
+            grips.ignore_held();
         }
         *held = default();
         return;
@@ -509,7 +518,7 @@ pub fn read(
         app.act(action, &worker);
     }
 
-    // Screens with free scrolling read `Scroll` themselves. On the others the wheel goes from item to item.
+    // Screens with free scrolling read `Scroll` themselves. On the others the wheel moves from item to item.
     if app.covered() {
         scroll.delta = Vec2::ZERO;
     }
@@ -530,7 +539,7 @@ pub fn read(
         Screen::Picker | Screen::Review => Some((Action::Up, Action::Down)),
         Screen::You if app.you.is_shelf() => Some((Action::Left, Action::Right)),
         Screen::You => Some((Action::Up, Action::Down)),
-        // It scrolls freely, line by line of covers.
+        // It scrolls freely.
         Screen::Search => None,
     };
     let turned = if wheel.is_some() { scroll.items(dt) } else { 0 };
@@ -540,7 +549,7 @@ pub fn read(
         }
     }
     app.lean = match held.direction {
-        // In the menu a direction changes screens, one press at a time.
+        // In the menu every press changes the screen once.
         _ if app.menu || app.launching || app.covered() => Vec2::ZERO,
         Some(Action::Left) => Vec2::new(-held.part, 0.0),
         Some(Action::Right) => Vec2::new(held.part, 0.0),
@@ -553,9 +562,17 @@ pub fn read(
     };
 }
 
-pub fn click(mut event: On<PointerClick>, targets: Query<&Click>, worker: Res<Worker>, mut app: ResMut<App>) {
-    if let Ok(target) = targets.get(event.entity) {
-        // What is around it may be a button too.
+pub fn click(
+    mut event: On<PointerClick>,
+    targets: Query<&Click>,
+    boot: Res<Boot>,
+    worker: Res<Worker>,
+    mut app: ResMut<App>,
+) {
+    if let Ok(target) = targets.get(event.entity)
+        && !boot.is_waking()
+    {
+        // The parent may be a button too.
         event.propagate(false);
         app.gamepad = false;
         app.menu = false;
@@ -596,35 +613,34 @@ mod tests {
             let touches = down.iter().filter_map(|down| grips.feel(Place::Left, *down, holds, 0.1));
             touches.collect::<Vec<_>>()
         };
-        // Without another job it acts at once, and only once.
+        // Without a second action it acts at once, and only once.
         assert_eq!(feel(&[true], false), [Touch::Press]);
         assert_eq!(feel(&[true; 9], false), []);
         assert_eq!(feel(&[false, true, true], true), []);
         assert_eq!(feel(&[false], true), [Touch::Press]);
         assert_eq!(feel(&[true; 9], true), [Touch::Hold]);
         assert_eq!(feel(&[false, false], true), []);
-        // What was down before something else had the controller does nothing when it comes up.
+        // A button that was down before does nothing when it is released.
         grips.feel(Place::Top, true, true, 0.1);
-        grips.spend();
+        grips.ignore_held();
         assert_eq!([true, false].map(|down| grips.feel(Place::Top, down, true, 0.5)), [None, None]);
         assert_eq!(grips.feel(Place::Top, true, false, 0.1), Some(Touch::Press));
     }
 
     #[test]
     fn every_key_and_button_is_used_once() {
-        let mut keys: Vec<_> = KEYS.iter().map(|(key, _)| key).chain(SHORTCUTS.iter().map(|(key, _)| key)).collect();
+        let mut keys: Vec<_> = KEYS.iter().map(|(key, ..)| key).chain(SHORTCUTS.iter().map(|(key, _)| key)).collect();
         let count = keys.len();
         keys.sort();
         keys.dedup();
         assert_eq!(keys.len(), count);
         assert!(Place::ALL.iter().all(|place| PAD.iter().filter(|(_, other)| other == place).count() == 1));
-        assert!(
-            Place::ALL.iter().all(|place| *place == Place::SmallLeft || KEYS.iter().any(|(_, other)| other == place))
-        );
+        // The hints need a key for every button.
+        assert!(Place::ALL.into_iter().all(|place| !key(place).is_empty()));
     }
 
     #[test]
-    fn one_notch_is_one_item() {
+    fn one_wheel_step_is_one_item() {
         let mut scroll = Scroll::default();
         for wanted in [1, -1] {
             let mut items = 0;

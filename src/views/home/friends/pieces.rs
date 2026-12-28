@@ -1,36 +1,36 @@
-//! What the panel is made of. Everything starts out unseen; `mod.rs` moves and shows it.
+//! The parts of the panel. Everything is invisible at first; `mod.rs` moves and shows it.
 use super::places::{ART, CARD, CELL, FACE, HEAD, Heading, Kind, ROW, Spot, TROUBLE, WIDTH, WORDS};
-use crate::words::name;
 use crate::{
     friends::{Friend, Group},
-    parts::{self, Covered, Fade, Fit, Line, Paint, Pose, Press, at, filling, label, picture, pill, plate},
+    parts::{
+        self, Covered, Cut, Fade, Fit, Line, Paint, Pose, Press, at, centered, filling, label, picture, pill, plate,
+        sized,
+    },
     theme::{self, text},
-    views::parts::Cut,
+    words::name,
 };
 use bevy::{prelude::*, text::LineHeight};
 
-/// Small words on the white plate.
-const GREY: Color = Color::srgb(0.353, 0.353, 0.384);
-/// A card that is not selected. Colours are mixed as light, where a little white goes a long way.
+/// A card that is not selected. Colours are mixed in linear light, where a little white is already bright.
 const CARD_FILL: Color = Color::srgba(1.0, 1.0, 1.0, 0.0115);
-/// Behind the letter of somebody who is not here, and the letter.
+/// The background of the letter for somebody who is offline, and the letter.
 pub const AWAY_FACE: Color = Color::srgb(0.149, 0.149, 0.173);
 
 /// The panel and its layers, from back to front.
 pub struct Parts {
     pub panel: Entity,
-    /// Cuts off what does not fit. The sentence about trouble is below it.
+    /// Clips the content. The message about a problem is below it.
     pub body: Entity,
     pub back: Entity,
     pub light: Entity,
     pub plate: Entity,
     pub top: Entity,
     pub faces: Entity,
-    /// The words of the closed panel.
+    /// The text of the closed panel.
     pub title: Entity,
     pub count: Entity,
     pub note: Entity,
-    /// The words of the open one when nobody is here.
+    /// The text of the open one when nobody is online.
     pub nobody: Entity,
     pub trouble: Entity,
     pub sentence: Entity,
@@ -38,7 +38,7 @@ pub struct Parts {
 
 pub fn panel(commands: &mut Commands, screen: Entity, node: Node) -> Parts {
     let panel = commands.spawn((parts::panel(node), ZIndex(1), ChildOf(screen))).id();
-    // Held at the right edge, so that nothing in it moves by itself while the panel grows.
+    // Fixed at the right edge, so that nothing in it moves while the panel grows.
     let body = Node {
         right: px(0),
         left: Val::Auto,
@@ -62,7 +62,7 @@ pub fn panel(commands: &mut Commands, screen: Entity, node: Node) -> Parts {
         .id();
     let node = Node { left: Val::Auto, right: px(28), ..place(0.0, 26.0) };
     let count = commands.spawn((label("", 23.0, 600, theme::MUTED), node, Fade(0.0), ChildOf(light))).id();
-    // This one wraps, for a sentence about what is wrong.
+    // This one wraps, for a sentence about a problem.
     let words = (text("", 21.0, 600, Color::NONE), LineHeight::RelativeToFont(1.25), Paint(theme::MUTED), Fade(0.0));
     let node = Node { width: px(300), ..place(closed, HEAD) };
     let note = commands.spawn((words, node, ChildOf(light))).id();
@@ -81,14 +81,14 @@ pub fn panel(commands: &mut Commands, screen: Entity, node: Node) -> Parts {
         ..at(0.0, 0.0, WIDTH, TROUBLE)
     };
     let trouble = commands.spawn((node, Fade(0.0), Pickable::IGNORE, ChildOf(panel))).id();
-    let dot = Node { width: px(11), height: px(11), flex_shrink: 0.0, ..default() };
+    let dot = sized(11.0, 11.0);
     commands.spawn((pill(dot, theme::BAD), Pickable::IGNORE, ChildOf(trouble)));
     let words = (text("", 19.0, 500, Color::NONE), LineHeight::RelativeToFont(1.25), Paint(theme::MUTED));
     let sentence = commands.spawn((words, ChildOf(trouble))).id();
     Parts { panel, body, back, light, plate: white, top, faces, title, count, note, nobody, trouble, sentence }
 }
 
-/// Words above a group, and something on the right.
+/// The title of a group, and a text on the right.
 pub fn heading(commands: &mut Commands, light: Entity, heading: &Heading) -> (Entity, Entity) {
     let words = match heading.group {
         Group::Playing => "Playing",
@@ -103,7 +103,7 @@ pub fn heading(commands: &mut Commands, light: Entity, heading: &Heading) -> (En
     (root, side)
 }
 
-/// A grey circle in place of somebody.
+/// A grey circle as a placeholder for a person.
 pub fn ghost(commands: &mut Commands, faces: Entity, place: Vec2) -> Entity {
     let circle = pill(at(place.x, place.y, FACE, FACE), AWAY_FACE);
     commands.spawn((circle, Fade(0.0), Pickable::IGNORE, ChildOf(faces))).id()
@@ -115,14 +115,13 @@ pub struct Face {
     pub root: Entity,
     pub letter: Entity,
     pub picture: Entity,
-    /// Holds the picture, so that it can fade while it also loads.
+    /// Contains the picture, so that it can fade while it also loads.
     pub shade: Entity,
     pub dot: Entity,
 }
 
 pub fn face(commands: &mut Commands, layer: Entity, friend: &Friend) -> Face {
-    let node =
-        Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..at(0.0, 0.0, FACE, FACE) };
+    let node = centered(at(0.0, 0.0, FACE, FACE));
     let root = commands.spawn((pill(node, AWAY_FACE), Press::default(), Pickable::IGNORE, ChildOf(layer))).id();
     commands.entity(root).insert(Pose { scale: Vec2::ZERO, ..default() });
     let letter: String = friend.name.chars().take(1).flat_map(char::to_uppercase).collect();
@@ -145,7 +144,7 @@ pub fn face(commands: &mut Commands, layer: Entity, friend: &Friend) -> Face {
     Face { root, letter, picture, shade, dot }
 }
 
-/// The entities of what stands around a face. `top` takes clicks in the open panel.
+/// The entities of the content around a face. `top` takes clicks in the open panel.
 #[derive(Clone, Copy)]
 pub struct Around {
     pub back: Option<Entity>,
@@ -188,11 +187,7 @@ pub fn around(commands: &mut Commands, parts: &Parts, friend: &Friend, spot: &Sp
             if wide.is_none() {
                 let letter: String = title.chars().take(1).flat_map(char::to_uppercase).collect();
                 commands
-                    .spawn((
-                        Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..filling() },
-                        Pickable::IGNORE,
-                        ChildOf(window),
-                    ))
+                    .spawn((centered(filling()), Pickable::IGNORE, ChildOf(window)))
                     .insert((BackgroundColor(Color::NONE), Paint(theme::tint(title))))
                     .with_child(label(letter, 40.0, 700, theme::SOFT));
             }
@@ -211,7 +206,7 @@ pub fn around(commands: &mut Commands, parts: &Parts, friend: &Friend, spot: &Sp
     }
 }
 
-/// The same words below and above the white plate.
+/// The same text below and above the white plate.
 fn sides(
     commands: &mut Commands,
     parts: &Parts,
@@ -239,7 +234,8 @@ fn words(commands: &mut Commands, parent: Entity, column: Node, name: (&str, f32
         ..column
     };
     // Dark letters on white look thinner than white ones on dark.
-    let (first, weight, second) = if dark { (theme::DARK, 700, GREY) } else { (theme::WHITE, 600, theme::MUTED) };
+    let (first, weight, second) =
+        if dark { (theme::DARK, 700, theme::QUIET_DARK) } else { (theme::WHITE, 600, theme::MUTED) };
     commands.spawn((node, Pickable::IGNORE, ChildOf(parent))).with_children(|column| {
         column.spawn((label(name.0, name.1, weight, first), Cut::new(name.0)));
         column.spawn((label(below.0, below.1, 500, second), Cut::new(below.0)));

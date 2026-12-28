@@ -3,7 +3,7 @@ use super::*;
 use crate::steam_web::{self, NO_PROFILE, Profile, Trouble, parse_profile};
 
 const API: &str = "https://api.steampowered.com";
-/// Nobody looks through more than this.
+/// The most entries the list can hold.
 const MOST: usize = 2000;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -15,9 +15,9 @@ pub struct Wish {
     pub target: Option<Money>,
     /// Unix seconds.
     pub added: u64,
-    /// It was not out yet when it was last looked at.
+    /// Not out yet at the last check.
     pub waiting: bool,
-    /// It went under the wished price, at this price and time, and the user has not looked yet.
+    /// It went under the wished price, at this price and time, and the user has not seen it yet.
     pub news: Option<(Money, u64)>,
 }
 
@@ -30,12 +30,11 @@ impl Wish {
     }
 }
 
-/// How a wish stands today, best first.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Standing {
     /// At or under the wished price.
     Under,
-    /// This much above it.
+    /// Above it, by this much.
     ToGo(Money),
     /// No wished price: just on sale, with the percent saved, or not on sale with 0.
     Saving(u32),
@@ -71,11 +70,10 @@ impl Standing {
     }
 }
 
-/// What the whole list costs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Totals {
     pub now: Money,
-    /// With every game at the lowest price onlauncher has seen for it.
+    /// Every game at the lowest price onlauncher has seen for it.
     pub lowest: Money,
     /// Games without a price, which are not in the sums.
     pub without: usize,
@@ -146,7 +144,7 @@ impl Wishes {
     }
 
     /// Puts the game on the list if it is not there yet. None takes the price away.
-    pub fn wait_for(&mut self, title: &str, appid: Option<u32>, target: Option<Money>) {
+    pub fn set_target(&mut self, title: &str, appid: Option<u32>, target: Option<Money>) {
         self.add(title, appid);
         if let Some(wish) = self.list.iter_mut().find(|wish| wish.is(title, appid)) {
             wish.target = target;
@@ -188,10 +186,7 @@ impl Wishes {
         totals.map(|totals| Totals { without, ..totals })
     }
 
-    // ---- Money saved ----
-
-    /// The user says to have bought it at this price. Only then is it known what was saved. Gives the wish back that
-    /// is no longer needed.
+    /// Called when the user says to have bought it at this price. Returns the wish, which is no longer needed.
     pub fn buy(&mut self, deal: &Deal) -> Option<(usize, Wish)> {
         let wish = self.remove(&deal.title, deal.steam_appid);
         let paid = deal.now();
@@ -200,8 +195,7 @@ impl Wishes {
         wish
     }
 
-    /// It was not bought after all.
-    pub fn unbuy(&mut self, deal: &Deal) {
+    pub fn undo_buy(&mut self, deal: &Deal) {
         if let Some(at) = self.bought.iter().rposition(|bought| bought.title == deal.title) {
             self.bought.remove(at);
         }
@@ -216,13 +210,11 @@ impl Wishes {
         sums.into_iter().filter(|(_, cents)| *cents > 0).map(|(code, cents)| Money::new(cents, code)).collect()
     }
 
-    // ---- Free games ----
-
     pub fn claim(&mut self, gift: &Gift) {
         self.claimed.insert(gift.id());
     }
 
-    pub fn unclaim(&mut self, gift: &Gift) {
+    pub fn undo_claim(&mut self, gift: &Gift) {
         self.claimed.remove(&gift.id());
     }
 
@@ -230,8 +222,6 @@ impl Wishes {
         self.claimed.contains(&gift.id())
     }
 }
-
-// ---- From Steam ----
 
 /// The public Steam wishlist of a profile: an id, an address or a custom name. A custom name
 /// needs the user's own Steam key. Blocking.
@@ -243,7 +233,7 @@ pub fn from_steam(profile: &str, config: &Config) -> Result<Vec<Wish>, String> {
             let key =
                 key.ok_or("Steam only finds custom names with a key. Use the address with the long number instead.")?;
             steam_web::account(key, profile).map_err(|trouble| match trouble {
-                // It was typed just now, and is not in the settings.
+                // The address was typed just now, and is not in the settings.
                 Trouble::Lasting(problem) if problem == NO_PROFILE => "Steam does not know this profile.".into(),
                 Trouble::Lasting(problem) | Trouble::Passing(problem) => problem,
             })?
@@ -264,7 +254,7 @@ pub fn from_steam(profile: &str, config: &Config) -> Result<Vec<Wish>, String> {
             (wish.title, wish.waiting) = (item.title.clone(), item.coming);
         }
     }
-    // Without a name it cannot be shown.
+    // Without a name it can't be shown.
     wishes.retain(|wish| !wish.title.is_empty());
     match answer.problem {
         Some(problem) if wishes.is_empty() => Err(problem),
@@ -315,16 +305,16 @@ mod tests {
         list.put_back(gone.clone());
         list.put_back(gone);
         assert_eq!((list.list.len(), list.list[0].title.as_str()), (3, "Cake"));
-        list.wait_for("Milk", None, Some(eur(500)));
+        list.set_target("Milk", None, Some(eur(500)));
         assert_eq!(list.find("milk", None).unwrap().target, Some(eur(500)));
     }
 
     #[test]
     fn the_best_comes_first() {
         let mut list = wishes(&["Unknown", "Coming", "Half off", "Almost", "Cheap", "Dollars"]);
-        list.wait_for("Almost", Some(4), Some(eur(900)));
-        list.wait_for("Cheap", Some(5), Some(eur(1000)));
-        list.wait_for("Dollars", Some(6), Some(Money::new(9999, "USD")));
+        list.set_target("Almost", Some(4), Some(eur(900)));
+        list.set_target("Cheap", Some(5), Some(eur(1000)));
+        list.set_target("Dollars", Some(6), Some(Money::new(9999, "USD")));
         let mut items: HashMap<u32, Item> = [(3, 1000), (4, 1000), (5, 1000), (6, 2000)]
             .map(|(id, cents)| (id, item(id, "x", Some(price(cents, 2000)))))
             .into();
@@ -375,7 +365,7 @@ mod tests {
             {"appid": -1}, null]}});
         let ids: Vec<_> = parse(&raw).iter().filter_map(|wish| wish.steam_appid).collect();
         assert_eq!(ids, [7, 6, 5]);
-        // What a private one looks like.
+        // The answer for a private wishlist.
         assert!(parse(&json!({"response": {}})).is_empty());
         assert!(from_steam("https://example.com/x/y", &Config::default()).is_err());
         assert!(from_steam("somebody", &Config::default()).unwrap_err().contains("key"));

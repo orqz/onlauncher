@@ -1,10 +1,9 @@
-//! Short taps in the controller, for the few things that are worth feeling.
+//! Short vibrations of the controller for the most important events.
 use crate::{sound::Cue, state::App};
 use bevy::{
     input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
     prelude::*,
 };
-use onlauncher_core::desk;
 use std::time::Duration;
 
 /// Milliseconds, then the strength of the heavy and of the light motor.
@@ -17,7 +16,7 @@ fn tap(cue: Cue) -> Option<(u64, f32, f32)> {
     }
 }
 
-/// Something small goes by, as in "What should I play?".
+/// For each cover that passes in "What should I play?".
 pub fn tick(app: &App, taps: &mut MessageWriter<GamepadRumbleRequest>) {
     send(app, (18, 0.0, 0.16), taps);
 }
@@ -30,10 +29,7 @@ pub fn follow(app: Res<App>, mut taps: MessageWriter<GamepadRumbleRequest>) {
 }
 
 fn send(app: &App, (time, strong_motor, weak_motor): (u64, f32, f32), taps: &mut MessageWriter<GamepadRumbleRequest>) {
-    // Somebody may be holding the controller while a script takes screenshots.
-    let Some(gamepad) = app.pad.filter(|_| app.gamepad && app.config.comfort.rumble && !desk::is_scripted()) else {
-        return;
-    };
+    let Some(gamepad) = app.pad.filter(|_| app.gamepad && app.config.comfort.rumble) else { return };
     let intensity = GamepadRumbleIntensity { strong_motor, weak_motor };
     taps.write(GamepadRumbleRequest::Add { duration: Duration::from_millis(time), intensity, gamepad });
 }

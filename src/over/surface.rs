@@ -1,5 +1,5 @@
-//! A see-through surface above everything on the screen, full-screen games included. The game keeps the focus and
-//! notices nothing. Only desktops with `wlr-layer-shell` have this: Hyprland, Sway, KDE Plasma and others, not GNOME.
+//! A transparent surface above everything on the screen, even fullscreen games. The game keeps the focus. This needs
+//! `wlr-layer-shell`, which Hyprland, Sway, KDE Plasma and others have, but not GNOME.
 use super::hand::Hand;
 use bevy::window::{RawHandleWrapper, WindowWrapper};
 use raw_window_handle::{
@@ -8,7 +8,7 @@ use raw_window_handle::{
 };
 use std::{
     collections::HashMap,
-    ffi::c_void,
+    ffi::{CStr, c_void},
     fs::File,
     io::Write,
     os::fd::{AsFd, FromRawFd},
@@ -38,7 +38,7 @@ use wayland_protocols_wlr::{
 use zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1};
 use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1};
 
-/// Scales are told in parts of this.
+/// The desktop gives scales in 120ths.
 const WHOLE: f32 = 120.0;
 
 /// The connection to the desktop. It costs nothing while no surface is open.
@@ -49,11 +49,11 @@ pub struct Shell {
     compositor: wl_compositor::WlCompositor,
     layers: ZwlrLayerShellV1,
     heard: Heard,
-    /// The monitors, by the number that the desktop gave them.
+    /// The monitors, by their number in the protocol.
     outputs: HashMap<u32, wl_output::WlOutput>,
 }
 
-/// What the desktop said about the surfaces, by their id.
+/// Events about the surfaces, by their id.
 #[derive(Default)]
 pub struct Heard {
     surfaces: HashMap<ObjectId, Told>,
@@ -112,7 +112,7 @@ impl HasDisplayHandle for Sheet {
     }
 }
 
-/// Size in pixels, and how many of them make one of the desktop's own.
+/// Size in pixels, and how many of them make up one unit of the desktop.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Size {
     pub width: u32,
@@ -121,7 +121,7 @@ pub struct Size {
 }
 
 impl Shell {
-    /// None where the desktop has no such surfaces.
+    /// None if the desktop has no such surfaces.
     pub fn open() -> Option<Self> {
         let connection = Connection::connect_to_env().ok()?;
         let (globals, mut queue) = registry_queue_init::<Heard>(&connection).ok()?;
@@ -135,7 +135,7 @@ impl Shell {
         Some(shell)
     }
 
-    /// Learns the names of monitors that are new, and forgets those that are gone.
+    /// Adds new monitors and removes those that are gone.
     fn look(&mut self) {
         let there = self.globals.contents().with_list(|list| {
             let outputs = list.iter().filter(|global| global.interface == "wl_output" && global.version >= 4);
@@ -160,7 +160,7 @@ impl Shell {
         let _ = self.queue.roundtrip(&mut self.heard);
     }
 
-    /// Asks for a surface that covers this screen, or else the one in use. Wait for `size` before drawing on it.
+    /// Creates a surface that covers this monitor, or else the active one. Wait for `size` before drawing on it.
     pub fn cover(&mut self, screen: Option<&str>) -> WindowWrapper<Sheet> {
         self.look();
         let sheet = self.sheet(Anchor::all(), (0, 0), screen);
@@ -179,7 +179,7 @@ impl Shell {
         layer.set_anchor(anchor);
         layer.set_size(width, height);
         layer.set_exclusive_zone(-1);
-        // The game must not lose the focus. Many would minimise themselves or stop.
+        // The game must not lose the focus, as many would minimise themselves or stop.
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         let nothing = self.compositor.create_region(&handle, ());
         surface.set_input_region(Some(&nothing));
@@ -187,7 +187,7 @@ impl Shell {
         let viewporter: Option<wp_viewporter::WpViewporter> = self.globals.bind(&handle, 1..=1, ()).ok();
         let fractions: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1> =
             self.globals.bind(&handle, 1..=1, ()).ok();
-        // One is of no use without the other.
+        // Both are needed together.
         let (viewport, fraction) = match viewporter.zip(fractions) {
             Some((viewporter, fractions)) => (
                 Some(viewporter.get_viewport(&surface, &handle, ())),
@@ -199,9 +199,9 @@ impl Shell {
         Sheet { connection: self.connection.clone(), surface, layer, viewport, fraction }
     }
 
-    /// Hears what is new without waiting. False once the desktop is gone.
+    /// Reads new events without waiting. False once the desktop is gone.
     pub fn listen(&mut self) -> bool {
-        // Drawing reads from the same connection on a thread of its own.
+        // The renderer reads from the same connection on its own thread.
         if let Some(guard) = self.queue.prepare_read() {
             match guard.read() {
                 Ok(_) => {}
@@ -213,7 +213,7 @@ impl Shell {
         self.queue.dispatch_pending(&mut self.heard).is_ok() && self.connection.flush().is_ok()
     }
 
-    /// None until the desktop has said how large it is.
+    /// None until the desktop has sent the size.
     pub fn size(&self, sheet: &Sheet) -> Option<Size> {
         let told = self.heard.surfaces.get(&sheet.surface.id())?;
         let (width, height) = told.size?;
@@ -225,7 +225,7 @@ impl Shell {
         Some(Size { width: pixels(width), height: pixels(height), scale })
     }
 
-    /// The same, for a surface that was just asked for.
+    /// Waits for the size of a new surface.
     pub fn wait(&mut self, sheet: &Sheet) -> Option<Size> {
         for _ in 0..10 {
             self.queue.roundtrip(&mut self.heard).ok()?;
@@ -241,7 +241,7 @@ impl Shell {
         self.heard.surfaces.get(&sheet.surface.id()).is_none_or(|told| told.closed)
     }
 
-    /// Notes when the next picture on this surface reaches the screen, for `shown`.
+    /// Requests the time at which the next frame on this surface reaches the screen, for `shown`.
     pub fn time(&self, sheet: &Sheet) {
         sheet.surface.frame(&self.queue.handle(), sheet.surface.id());
     }
@@ -250,7 +250,7 @@ impl Shell {
         self.heard.surfaces.get(&sheet.surface.id())?.shown
     }
 
-    /// The name of the screen it is on, such as "DP-1".
+    /// The name of its monitor, such as "DP-1".
     pub fn screen(&self, sheet: &Sheet) -> Option<&str> {
         let output = self.heard.surfaces.get(&sheet.surface.id())?.output.as_ref()?;
         self.heard.outputs.get(output).map(String::as_str)
@@ -265,7 +265,7 @@ impl Shell {
         Hand::new(&self.connection, &self.globals, &self.queue.handle())
     }
 
-    /// A mouse that is moved from here. None where the desktop does not allow it.
+    /// A virtual mouse. None if the desktop does not allow it.
     pub fn mouse(&mut self) -> Option<Mouse> {
         let handle = self.queue.handle();
         let seat: wl_seat::WlSeat = self.globals.bind(&handle, 1..=1, ()).ok()?;
@@ -285,12 +285,7 @@ impl Shell {
         sheet.surface.commit();
         self.wait(&sheet)?;
         let pixels = dot_pixels(SIDE);
-        // SAFETY: the name is a valid text, and the new file belongs to nobody else.
-        let mut file = unsafe {
-            let file = libc::memfd_create(c"onlauncher-dot".as_ptr(), libc::MFD_CLOEXEC);
-            (file >= 0).then(|| File::from_raw_fd(file))?
-        };
-        file.write_all(&pixels).ok()?;
+        let file = shared(c"onlauncher-dot", &pixels)?;
         let pool = shm.create_pool(file.as_fd(), pixels.len() as i32, &handle, ());
         let buffer = pool.create_buffer(0, SIDE, SIDE, SIDE * 4, wl_shm::Format::Argb8888, &handle, ());
         pool.destroy();
@@ -326,7 +321,7 @@ impl Mouse {
         self.done();
     }
 
-    /// None lets go.
+    /// None releases the button.
     pub fn press(&mut self, click: Option<Click>) {
         let before = std::mem::replace(&mut self.down, click);
         if before == click {
@@ -355,7 +350,7 @@ impl Mouse {
 
 impl Drop for Mouse {
     fn drop(&mut self) {
-        // A button that stays down would hold on to whatever is below.
+        // A button that stays down would keep dragging whatever is below.
         self.press(None);
         self.device.destroy();
         let _ = self.connection.flush();
@@ -373,7 +368,18 @@ impl Drop for Dot {
     }
 }
 
-/// Red with a thin dark edge, so that it shows on anything. Blue, green, red and how solid, already multiplied.
+/// A file in memory that the desktop can read.
+pub(super) fn shared(name: &CStr, bytes: &[u8]) -> Option<File> {
+    // SAFETY: the name is a valid text, and the new file belongs to nobody else.
+    let mut file = unsafe {
+        let file = libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC);
+        (file >= 0).then(|| File::from_raw_fd(file))?
+    };
+    file.write_all(bytes).ok()?;
+    Some(file)
+}
+
+/// Red with a thin dark edge, so that it is visible on anything. Blue, green, red and alpha, premultiplied.
 fn dot_pixels(side: i32) -> Vec<u8> {
     let middle = side as f32 / 2.0;
     let mut pixels = vec![];
@@ -521,7 +527,7 @@ mod tests {
         assert_eq!(at(0, 0), [0, 0, 0, 0]);
         assert_eq!(at(9, 9)[3], 255);
         assert!(at(9, 9)[2] > 200);
-        // No colour is stronger than it is solid, or the edge would glow.
+        // No colour is above its alpha, or the edge would glow.
         assert!(pixels.chunks(4).all(|pixel| pixel[..3].iter().all(|part| *part <= pixel[3])));
     }
 }

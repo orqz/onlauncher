@@ -1,4 +1,4 @@
-//! What happens in the moment a game gets a star or goes to another shelf.
+//! Animations when a game becomes a favourite or moves to another shelf.
 use crate::{
     camera::Camera,
     input::Click,
@@ -31,7 +31,7 @@ pub fn mark(
         return;
     }
     let before = last.replace((game.id.clone(), starred, shelf));
-    // Another game just has other marks.
+    // Another game only has other marks.
     let Some((_, star, on)) = before.filter(|(id, ..)| *id == game.id) else { return };
     for (button, Click(action), place, seen) in &buttons {
         let pop: fn() -> Pop = match action {
@@ -45,7 +45,7 @@ pub fn mark(
         for icon in children.iter_descendants(button).filter(|part| icons.contains(*part)) {
             commands.entity(icon).insert(pop());
         }
-        // A game that is finished deserves more than a word: it goes through the whole picture.
+        // Finishing a game gets a wave through the whole picture, and not only a message.
         if shelf == Shelf::Finished && on != shelf && matches!(action, Action::Shelf) && !still.0 {
             camera.drop_at(place.translation);
         }

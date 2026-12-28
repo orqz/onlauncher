@@ -1,4 +1,4 @@
-//! Against a made-up Discord in a folder of its own. The real one is never looked for in tests.
+//! Against a made-up Discord in a folder of its own.
 use super::activity::tests::{game, listing};
 use super::*;
 use crate::model::Source;
@@ -64,7 +64,7 @@ mod pretend {
         }
     }
 
-    fn hear(client: &mut UnixStream) -> Value {
+    fn read_activity(client: &mut UnixStream) -> Value {
         pipe::read_frame(client).unwrap().1["args"]["activity"].take()
     }
 
@@ -76,12 +76,12 @@ mod pretend {
         pipe::write_frame(client, 1, &json!({ "evt": "ERROR", "data": { "code": 4000 } })).unwrap();
     }
 
-    /// Waits until the other side hangs up. What it may have said just before gets an answer.
-    fn see_off(client: &mut UnixStream) {
+    /// Waits until the other side hangs up, and answers what it still sent.
+    fn end_connection(client: &mut UnixStream) {
         loop {
             match pipe::read_frame(client) {
                 Ok((_, said)) => {
-                    // Nobody may be there any more to hear it.
+                    // The other side may be gone already.
                     let _ = pipe::write_frame(client, 1, &json!({ "evt": null, "data": said["args"]["activity"] }));
                 }
                 Err(error) => {
@@ -110,36 +110,36 @@ mod pretend {
         let presence = start(&dir, Discord::default());
         presence.play(&game(Source::Steam, "Crab"), 5);
         let mut client = discord.greet();
-        let shown = hear(&mut client);
+        let shown = read_activity(&mut client);
         assert_eq!((&shown["name"], &shown["timestamps"]["start"]), (&json!("Crab"), &json!(5)));
         answer(&mut client, &shown);
         // Said again after a while, unchanged.
-        assert_eq!(hear(&mut client), shown);
+        assert_eq!(read_activity(&mut client), shown);
         answer(&mut client, &shown);
         presence.clear();
-        see_off(&mut client);
+        end_connection(&mut client);
     }
 
     #[test]
-    fn goes_on_without_what_discord_does_not_take() {
+    fn continues_without_what_discord_rejects() {
         let dir = TempDir::new("discord-forms");
         let discord = Server::open(&dir);
         let presence = start(&dir, Discord::default());
         presence.play(&game(Source::Steam, "Crab"), 5);
         let mut client = discord.greet();
-        assert_eq!(hear(&mut client)["name"], "Crab");
+        assert_eq!(read_activity(&mut client)["name"], "Crab");
         // Taken, but under the name of the application.
         answer(&mut client, &json!({ "name": "onlauncher" }));
-        let second = hear(&mut client);
+        let second = read_activity(&mut client);
         assert_eq!((&second["name"], &second["details"]), (&Value::Null, &json!("Crab")));
         assert!(second["assets"].is_object());
         refuse(&mut client);
-        let third = hear(&mut client);
+        let third = read_activity(&mut client);
         assert!(third["status_display_type"].is_number());
         assert!(third["assets"].is_null() && third["buttons"].is_null());
         answer(&mut client, &third);
         // What did not work is not tried again.
-        assert_eq!(hear(&mut client), third);
+        assert_eq!(read_activity(&mut client), third);
     }
 
     #[test]
@@ -151,7 +151,7 @@ mod pretend {
         for _ in 0..2 {
             let discord = Server::open(&dir);
             let mut client = discord.greet();
-            let shown = hear(&mut client);
+            let shown = read_activity(&mut client);
             assert_eq!(shown["name"], "Crab");
             answer(&mut client, &shown);
         }
@@ -170,21 +170,21 @@ mod pretend {
         discord.0.set_nonblocking(false).unwrap();
         presence.browse();
         let mut client = discord.greet();
-        let shown = hear(&mut client);
+        let shown = read_activity(&mut client);
         assert_eq!((&shown["name"], &shown["details"]), (&json!("onlauncher"), &json!("Browsing games")));
         answer(&mut client, &shown);
         drop(presence);
-        see_off(&mut client);
+        end_connection(&mut client);
     }
 
     #[test]
-    fn a_neutral_line_says_nothing_else() {
+    fn a_neutral_line_has_no_other_facts() {
         let dir = TempDir::new("discord-neutral");
         let discord = Server::open(&dir);
         let presence = start(&dir, Discord { private: Private::Neutral, ..Discord::default() });
         presence.play(&game(Source::Local, "secret.exe"), 5);
         let mut client = discord.greet();
-        let shown = hear(&mut client);
+        let shown = read_activity(&mut client);
         assert_eq!(shown["name"], "a game");
         assert!(shown["details"].is_null() && shown["buttons"].is_null() && !shown.to_string().contains("secret"));
     }

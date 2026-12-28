@@ -41,7 +41,7 @@ fn entry(game: &Game, program: &str) -> Result<String, String> {
     if game.id.contains(char::is_control) {
         return Err("This game has an unreadable name.".into());
     }
-    // One line per value, whatever the title holds.
+    // One line per value, whatever is in the title.
     let line = |text: &str| {
         let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         text.trim().replace('\\', r"\\")

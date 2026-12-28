@@ -1,7 +1,7 @@
-//! What Steam sells and for how much, asked for up to fifty games at a time.
+//! Prices and facts from Steam's store, for up to fifty games per request.
 //!
-//! One file per country holds every answer, so a game that turns up in the deals, on the wishlist
-//! and in a search is asked about once.
+//! One file per country holds every answer, so a game in the deals, on the wishlist and in a search is asked about
+//! once.
 use super::*;
 use crate::files::write_atomic;
 
@@ -9,7 +9,7 @@ const TAGS: usize = 12;
 /// Games in the file, and how long one stays there unused.
 const KEPT: usize = 4000;
 const KEPT_FOR: u64 = 60 * 24 * 60 * 60;
-/// Games that always have a price, to learn which currency a country pays in.
+/// Games that always have a price, to find out the currency of a country.
 const PRICED: &str = "620,1145360,413150";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -31,7 +31,7 @@ pub struct Choice {
     pub price: Price,
 }
 
-/// A game, or something for one, in the store of one country.
+/// A game or an add-on, in the store of one country.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Item {
@@ -42,19 +42,29 @@ pub struct Item {
     pub title: String,
     /// Not out yet.
     pub coming: bool,
-    /// Costs nothing at any time.
+    /// Always free.
     pub free: bool,
-    /// Start and end of a free weekend, in Unix seconds.
     pub weekend: Option<(u64, u64)>,
     pub price: Option<Price>,
     pub choices: Vec<Choice>,
-    /// Percentage of good reviews.
     pub positive: Option<u32>,
     pub facts: StoreFacts,
 }
 
 impl Item {
-    /// None when there is no price.
+    pub fn listed(&self) -> Deal {
+        self.deal().unwrap_or_else(|| Deal {
+            title: self.title.clone(),
+            store: "Steam".into(),
+            steam_positive: self.positive,
+            steam_appid: Some(self.id),
+            url: format!("{STEAM}/app/{}/", self.id),
+            seen: Some(self.seen),
+            facts: Some(self.facts.clone()),
+            ..Deal::default()
+        })
+    }
+
     pub fn deal(&self) -> Option<Deal> {
         let price = self.price.as_ref()?;
         Some(Deal {
@@ -77,7 +87,7 @@ impl Item {
 
 #[derive(Clone, Debug, Default)]
 pub struct Answer {
-    /// By Steam id. Those that could not be asked about now are as old as their `seen` says.
+    /// By Steam id. `seen` tells how old each one is.
     pub items: HashMap<u32, Item>,
     /// One sentence when Steam could not be asked.
     pub problem: Option<String>,
@@ -101,8 +111,7 @@ pub fn ask(ids: &[u32], country: &str, max_age: Duration) -> Answer {
         match currency(country) {
             Ok(currency) => {
                 for ids in due.chunks(browse::AT_ONCE) {
-                    let answer = polite::fetch(&question(browse::games(ids), country, false), JSON_LIMIT);
-                    match answer.and_then(|bytes| read(&bytes, &currency, time)) {
+                    match fetch(ids, country, &currency) {
                         Ok(items) => fresh.extend(items),
                         Err(error) => {
                             problem = Some(error);
@@ -118,11 +127,17 @@ pub fn ask(ids: &[u32], country: &str, max_age: Duration) -> Answer {
         seen::note(&fresh);
         known.extend(fresh.into_iter().map(|item| (item.id, item)));
         tidy(&mut known, time);
-        // Without the file the next question is only slower.
+        // Without the file the next request is only slower.
         let _ = serde_json::to_vec(&known).map(|bytes| write_atomic(&path, &bytes));
     }
     let items = ids.iter().filter_map(|id| Some((*id, known.remove(id)?))).collect();
     Answer { items, problem }
+}
+
+/// Asks about at most fifty games. Saves nothing.
+pub(super) fn fetch(ids: &[u32], country: &str, currency: &str) -> Result<Vec<Item>, String> {
+    let bytes = polite::fetch_soon(&question(browse::games(ids), country, false), JSON_LIMIT)?;
+    read(&bytes, currency, now())
 }
 
 /// The ids to ask about, each once.
@@ -144,8 +159,8 @@ fn tidy(known: &mut HashMap<u32, Item>, time: u64) {
     }
 }
 
-fn question(ids: Value, country: &str, contents: bool) -> String {
-    let wanted = serde_json::json!({
+pub(super) fn wanted(contents: bool) -> Value {
+    serde_json::json!({
         "include_release": true,
         "include_platforms": true,
         "include_all_purchase_options": true,
@@ -153,8 +168,11 @@ fn question(ids: Value, country: &str, contents: bool) -> String {
         "include_reviews": true,
         "include_basic_info": true,
         "include_included_items": contents,
-    });
-    browse::address(ids, country, wanted)
+    })
+}
+
+fn question(ids: Value, country: &str, contents: bool) -> String {
+    browse::address(ids, country, wanted(contents))
 }
 
 /// A bundle and what is in it. Blocking.
@@ -172,12 +190,12 @@ fn parse_bundle(raw: &Value, currency: &str, time: u64) -> Option<(Price, Vec<It
     let price = parse_price(&item["best_purchase_option"], currency)?;
     let inside = list(&item["included_items"]["included_apps"]).iter();
     let inside: Vec<Item> = inside.filter_map(|item| parse(item, currency, time)).collect();
-    // A game left out here would make the bundle look worse than it is.
+    // A missing game would make the bundle look worse than it is.
     let whole = inside.len() == list(&item["included_appids"]).len();
     (whole && !inside.is_empty()).then_some((price, inside))
 }
 
-/// What the prices of a country are in. The store answer above does not say it outright.
+/// The currency of a country, which the store answer above does not name.
 pub(crate) fn currency(country: &str) -> Result<String, String> {
     let name = format!("currency-{country}.json");
     let url = format!("{STEAM}/api/appdetails?appids={PRICED}&cc={country}&filters=price_overview");
@@ -200,7 +218,7 @@ fn read(bytes: &[u8], currency: &str, time: u64) -> Result<Vec<Item>, String> {
 }
 
 /// None when it is not about a game Steam has a number for.
-fn parse(raw: &Value, currency: &str, time: u64) -> Option<Item> {
+pub(super) fn parse(raw: &Value, currency: &str, time: u64) -> Option<Item> {
     let id = raw["id"].as_u64().and_then(|id| u32::try_from(id).ok()).filter(|id| *id > 0)?;
     if raw["item_type"].as_u64() != Some(0) {
         return None;
@@ -232,7 +250,7 @@ fn parse(raw: &Value, currency: &str, time: u64) -> Option<Item> {
         coming: raw["is_coming_soon"] == true || raw["release"]["is_coming_soon"] == true,
         free,
         weekend: moment(&weekend["start_time"]).zip(moment(&weekend["end_time"])),
-        // What a free game sells is not the game.
+        // A free game has only extras for sale.
         price: parse_price(&raw["best_purchase_option"], currency).filter(|_| !free),
         choices,
         positive: (count > 0).then(|| score(&reviews["percent_positive"])).flatten(),
@@ -278,7 +296,7 @@ fn moment(value: &Value) -> Option<u64> {
 
 /// None without a price, or with one in another currency than expected.
 pub(crate) fn parse_price(option: &Value, currency: &str) -> Option<Price> {
-    // Countries do join the euro, and the currency was looked up days ago.
+    // A country can join the euro after the currency was looked up.
     let written = option["formatted_final_price"].as_str().unwrap_or_default();
     if written.contains('€') != (currency == "EUR") {
         return None;
@@ -340,7 +358,7 @@ pub mod tests {
     }
 
     #[test]
-    fn odd_items_do_no_harm() {
+    fn odd_items_are_skipped() {
         let gone = json!({"item_type": 0, "id": 9, "success": 15, "visible": false, "name": ""});
         assert_eq!(parse(&gone, "EUR", 5), Some(Item { id: 9, seen: 5, ..Item::default() }));
         let free =

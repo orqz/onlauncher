@@ -1,10 +1,10 @@
 //! Turns the [`StartOptions`] of a game into a command.
 //!
-//! A store starts its games itself and takes nothing from us, so options only work for programs and ROMs that
-//! onlauncher starts. For Steam there is a line to copy into the game's own launch options.
+//! A store starts its games itself, so options only work for programs and ROMs that onlauncher starts. For Steam there
+//! is a line to copy into the game's own launch options.
 //!
-//! Games with anti-cheat, or that could not be checked for it, get nothing around them or loaded into them: only
-//! their arguments and the Proton or Wine they need.
+//! Games with anti-cheat, or that could not be checked for it, get nothing around them or loaded into them: only their
+//! arguments and the Proton or Wine they need.
 use super::launch::command_for;
 use super::stores;
 use crate::emulators::Invocation;
@@ -15,7 +15,6 @@ use crate::overlay::anticheat::{self, Verdict};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// Who takes the options of a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     /// onlauncher starts the game and applies them.
@@ -26,15 +25,27 @@ pub enum Way {
     Store,
 }
 
-/// Which options would do something for a game. Each error is one sentence that says why not.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cannot {
+    /// Its own launcher starts the game, or this is not Linux.
+    Elsewhere,
+    /// The game has this anti-cheat.
+    Protected(String),
+    /// It is not known whether the game has anti-cheat.
+    Unchecked,
+    /// The tool that does it is not installed.
+    Missing(&'static str),
+}
+
+/// Which options work for a game.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Abilities {
     pub way: Way,
     /// Environment variables and a second program.
-    pub extras: Result<(), String>,
-    pub gamemode: Result<(), String>,
-    pub gamescope: Result<(), String>,
-    /// Whether it runs through Proton or Wine, so that both can be chosen.
+    pub extras: Result<(), Cannot>,
+    pub gamemode: Result<(), Cannot>,
+    pub gamescope: Result<(), Cannot>,
+    /// Whether it runs through Proton or Wine.
     pub windows: bool,
 }
 
@@ -45,15 +56,18 @@ pub fn abilities(game: &Game) -> Abilities {
 
 fn abilities_on(game: &Game, host: &Host, check: fn(&Game) -> Verdict) -> Abilities {
     let way = way(game);
-    let no = |reason: &str| Err(reason.to_owned());
     let extras = match way {
-        Way::Store => no("Its own launcher starts this game, so set this there."),
-        _ => untouched(check(game)).map_or(Ok(()), Err),
+        Way::Store => Err(Cannot::Elsewhere),
+        _ => match check(game) {
+            Verdict::Clear => Ok(()),
+            Verdict::Protected(name) => Err(Cannot::Protected(name)),
+            Verdict::Unknown => Err(Cannot::Unchecked),
+        },
     };
-    let tool = |command: &str, name: &str| match (&extras, host.os) {
+    let tool = |command: &str, name| match (&extras, host.os) {
         (Err(reason), _) => Err(reason.clone()),
-        (_, Os::Windows | Os::Mac) => Err(format!("{name} only works on Linux.")),
-        _ if host.which(command).is_none() => Err(format!("{name} is not installed.")),
+        (_, Os::Windows | Os::Mac) => Err(Cannot::Elsewhere),
+        _ if host.which(command).is_none() => Err(Cannot::Missing(name)),
         _ => Ok(()),
     };
     Abilities {
@@ -69,13 +83,13 @@ pub fn way(game: &Game) -> Way {
     match &game.launch {
         LaunchTarget::Uri(uri) if uri.starts_with("steam://rungameid/") => Way::Steam,
         LaunchTarget::Uri(_) => Way::Store,
-        // The program is a launcher here, not the game.
+        // Here the program is a launcher, not the game.
         _ if matches!(game.source, Source::BattleNet | Source::Minecraft) => Way::Store,
         _ => Way::Here,
     }
 }
 
-/// Why nothing may be put around a game, if so.
+/// Why nothing may be put around a game, if that is so.
 fn untouched(verdict: Verdict) -> Option<String> {
     match verdict {
         Verdict::Clear => None,
@@ -86,7 +100,6 @@ fn untouched(verdict: Verdict) -> Option<String> {
     }
 }
 
-/// Everything needed to start a game.
 #[derive(Debug, PartialEq)]
 pub(super) struct Plan {
     pub game: Invocation,
@@ -121,7 +134,7 @@ pub(super) fn plan(game: &Game, config: &Config, host: &Host, check: fn(&Game) -
     let in_flatpak = name_of(&command.program) == "flatpak";
     let before = command.program.clone();
     let hud = overlay::prepare(game, config, host, &mut command, gamescope.is_some());
-    // The overlay puts itself in front of a program, and then its arguments start one later.
+    // The overlay puts its command before the program, so its arguments start one later.
     let first = usize::from(command.program != before);
     if clear {
         let mut own = own_env(&options);
@@ -197,7 +210,7 @@ fn is_variable(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Applies the chosen Proton or Wine, and the folder it keeps its Windows in.
+/// Applies the chosen Proton or Wine, and the folder of its Windows.
 fn choose_windows(
     options: &StartOptions,
     host: &Host,
@@ -283,14 +296,14 @@ fn runners_in(host: &Host, protons: &[PathBuf], wines: &[PathBuf]) -> Vec<Runner
     let own = inside(wines).into_iter().map(|dir| (name_of(&dir), dir.join("bin/wine")));
     found.extend(own.filter(|(_, wine)| wine.is_file()).map(|(name, path)| Runner { name, path }));
     found.sort_by_key(|runner| std::cmp::Reverse(natural(&runner.name)));
-    // The same folder is often reached through several links.
+    // The same folder can often be reached through several links.
     let mut seen = std::collections::HashSet::new();
     found.retain(|runner| runner.path.canonicalize().is_ok_and(|path| seen.insert(path)));
     found.extend(host.which("wine").map(|path| Runner { name: "Wine".into(), path }));
     found
 }
 
-/// Compares 10 as more than 9.
+/// Sorts 10 after 9.
 fn natural(name: &str) -> Vec<(u64, String)> {
     let mut parts = vec![(0u64, String::new())];
     for c in name.to_lowercase().chars() {
@@ -333,7 +346,7 @@ pub fn steam_line(options: &StartOptions, abilities: &Abilities) -> String {
     before.into_iter().chain(args).collect::<Vec<_>>().join(" ")
 }
 
-/// Steam hands the line to a shell, so nothing in it may mean anything there.
+/// Steam hands the line to a shell, so nothing in it may have a meaning there.
 fn quote(text: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=+,@%".contains(c);
     if !text.is_empty() && text.chars().all(plain) {

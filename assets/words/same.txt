@@ -135,6 +135,7 @@ Mega Drive 32X
 Mesen
 Metacritic
 Metadata
+Microsoft
 Minecraft
 Minecraft {}
 Music
@@ -149,6 +150,7 @@ Nintendo 3DS
 Nintendo 64
 Nintendo DS
 Nintendo Entertainment System
+Not needed any more.
 One
 Only {} above the lowest{}.
 Open onlauncher with a controller
@@ -166,6 +168,7 @@ PlayStation Portable
 Playtime
 Previous
 Pro
+Product
 Programs
 Proton 
 Public
@@ -176,6 +179,7 @@ Ricochet
 Right Shift + F12
 Roaming
 Roblox
+Rockstar
 Rosalie's Mupen GUI
 Running
 SELECT DISTINCT ?steam ?page WHERE {}
@@ -217,8 +221,11 @@ Two
 Type
 Ubisoft
 Ubisoft Store
-Under {}10
-Under {}5
+Under {}{}
+Backspace
+Page Down
+Page Up
+Tab
 Utility
 Valve
 Vanguard
@@ -249,6 +256,7 @@ deal {} {}
 dedicated server
 disc 
 disk 
+early access
 ffmpeg can't start: {}
 ffmpeg could not read it
 ffmpeg did not start
@@ -304,7 +312,7 @@ Choose a {}
 all of them
 the {} with a price
 {} for {}{}
-{} game{} for “{}”{}
+{} for “{}”{}
 Left
 Return
 Right
@@ -317,10 +325,8 @@ togglespecialworkspace {}
 Discord
 , which is more than this computer has
 , which this computer has
- is not installed.
-, because it 
-Left as it is, because it {}
 Prism Launcher
+standard edition
 {} file{}
 {} game{}
 onlauncher: play 
@@ -328,7 +334,7 @@ Discord Updater
  emulator
 last week
 title {}
-{} in {} session{}
+{} in {}
 {} title
 {}% on Steam
 season pass
@@ -343,3 +349,17 @@ In a bundle{}{}
 {} is off your wishlist. The same button brings it back
 onlauncher {}.png
 onlauncher {} ({}).png
+Completed
+Failed
+SetLoginState: 
+Still replaying {} (
+changed task to 
+waiting for user response to 
+Arab
+Cyrl
+Hang
+Hani
+Hira
+Latn
+steam steamwebhelper epicgameslauncher epicwebhelper galaxyclient upc ubisoftconnect heroic lutris
+Icon

@@ -1,4 +1,3 @@
-//! What this computer looks like: its system, its folders and its programs.
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,12 +9,11 @@ pub enum Os {
     Mac,
 }
 
-/// Kept as data, so tests can describe any computer without touching this one.
+/// Kept as data, so tests can describe any computer.
 pub struct Host {
     pub os: Os,
     pub home: PathBuf,
     pub config: PathBuf,
-    /// The folders in `PATH`.
     pub path: Vec<PathBuf>,
     /// Folders that hold installed programs.
     pub programs: Vec<PathBuf>,

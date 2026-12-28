@@ -1,5 +1,4 @@
-//! The third part of a game's page, which is about the user: achievements, a rating with a note, and when the game
-//! was played. No drawing here.
+//! The third part of a game's page, about the user: achievements, a rating with a note, and when the game was played.
 use super::{Action, App, Strip, Tab};
 use crate::{
     parts::step_stars,
@@ -14,20 +13,17 @@ use bevy::{
 use onlauncher_core::{
     Game, Rating, Source,
     achievements::{self, Achievement, Achievements},
-    history::PlaySession,
+    history::{PlaySession, now},
 };
-use std::{
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::path::PathBuf;
 
-/// How many sessions there is room for.
+/// The number of visible sessions.
 pub const SESSIONS: usize = 14;
 /// A note has two lines.
 pub const NOTE: usize = 80;
 /// For games that are not from Steam.
 static NOTHING: Achievements = Achievements::None;
-/// Pictures fetched at once, so that the ones in view never wait for hundreds of others.
+/// Pictures fetched at once. Small batches keep the visible ones from waiting for hundreds of others.
 const PICTURES: usize = 24;
 
 /// Everything that can have the focus here, or be clicked.
@@ -39,12 +35,12 @@ pub enum Spot {
     /// One of the small pictures.
     Icon(usize),
     All,
-    /// The button in place of achievements that can't be shown.
+    /// The button that replaces achievements that can't be shown.
     Help,
     Rating,
     Note,
     Session(usize),
-    /// So many half stars. Only for the mouse.
+    /// This many half stars. Only for the mouse.
     Star(u8),
     /// An achievement in the long list. Only for the mouse.
     Listed(usize),
@@ -74,20 +70,20 @@ impl Filter {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct List {
     pub filter: Filter,
-    /// As places in the answer from Steam.
+    /// As indices into the answer from Steam.
     pub shown: Vec<usize>,
     pub at: usize,
     /// The filters have the focus.
     pub above: bool,
 }
 
-/// What the part shows of all achievements, as places in the answer from Steam.
+/// The summary of all achievements, as indices into the answer from Steam.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Summary {
     pub unlocked: usize,
     pub total: usize,
     pub latest: Option<usize>,
-    /// The one that the fewest players have, among those the user has. None when it is the latest.
+    /// The rarest of the user's achievements. None when it is also the latest.
     pub rarest: Option<usize>,
     /// The newest others, then the easiest ones that are still locked.
     pub icons: Vec<usize>,
@@ -98,18 +94,18 @@ pub struct Yours {
     /// The rating while it is being changed, in half stars.
     pub held: Option<u8>,
     pub list: Option<List>,
-    /// How many small pictures and how many cards of the list stand side by side. The drawing knows.
+    /// Small pictures and cards of the list per row. Set by the drawing.
     pub icons: usize,
     pub columns: usize,
-    known: HashMap<String, Achievements>,
-    /// When Steam was asked about a game, in Unix seconds.
+    pub known: HashMap<String, Achievements>,
+    /// When Steam was last asked about a game, in Unix seconds.
     asked: HashMap<String, u64>,
-    /// The game that was asked about since the page was opened.
-    current: Option<String>,
-    /// By address. None could not be fetched.
+    /// The game that was requested since the page opened.
+    pub current: Option<String>,
+    /// By address. None if it could not be fetched.
     pictures: HashMap<String, Option<PathBuf>>,
     fetching: bool,
-    /// Where to go back to from the settings.
+    /// The page to return to from the settings.
     from: Option<(Tab, String)>,
 }
 
@@ -131,7 +127,7 @@ impl Default for Yours {
     }
 }
 
-/// Everything an action can change here, to tell which sound it gets.
+/// Everything an action can change here, to choose its sound.
 #[derive(PartialEq)]
 pub struct Place(Spot, Option<u8>, Option<(Filter, usize, bool)>);
 
@@ -141,36 +137,29 @@ impl Yours {
         Place(self.spot, self.held, list)
     }
 
-    /// Forgets what was open, but not what Steam said. The page asks again.
+    /// Closes everything, but keeps Steam's answers. The page asks again.
     pub fn reset(&mut self) {
         (self.spot, self.held, self.list) = (Spot::Latest, None, None);
         self.current = None;
-        // Being offline earlier should not leave them empty for good.
+        // Failed pictures are tried again when the page opens.
         self.pictures.retain(|_, picture| picture.is_some());
     }
 
-    /// Something was played, which may have unlocked something.
+    /// A game was played, which may have unlocked something.
     pub fn ask_again(&mut self) {
         self.current = None;
     }
 
-    fn learn(&mut self, id: String, answer: Achievements) {
+    fn receive(&mut self, id: String, answer: Achievements) {
         self.known.insert(id, answer);
     }
 
-    pub fn learn_pictures(&mut self, pictures: Vec<(String, Option<PathBuf>)>) {
+    pub fn receive_pictures(&mut self, pictures: Vec<(String, Option<PathBuf>)>) {
         self.fetching = false;
         self.pictures.extend(pictures);
     }
 
-    /// Waits for an answer that never comes, for screenshots.
-    #[cfg(any(debug_assertions, feature = "measure"))]
-    pub fn forget(&mut self, id: &str) {
-        self.known.remove(id);
-        self.current = Some(id.into());
-    }
-
-    /// Nobody knows which answer is missing, so nothing is waited for any more.
+    /// Clears every loading state, as it is unknown whose answer is missing.
     pub fn give_up(&mut self) {
         self.fetching = false;
         if let Some(id) = self.current.clone() {
@@ -183,15 +172,11 @@ impl Yours {
     }
 }
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
-}
-
 fn share(achievement: &Achievement) -> f32 {
     achievement.share.unwrap_or(0.0)
 }
 
-/// `icons` is how many small pictures there is room for.
+/// `icons` is the number of small pictures that fit.
 pub fn summary(all: &[Achievement], icons: usize) -> Summary {
     // Unlocked ones come first, newest first, and then the easiest.
     let unlocked = all.iter().take_while(|achievement| achievement.unlocked).count();
@@ -222,7 +207,7 @@ fn sorted(all: &[Achievement], filter: Filter) -> Vec<usize> {
 }
 
 impl App {
-    /// What Steam says about the achievements. None while it is being asked.
+    /// Steam's answer about the achievements. None while it is loading.
     pub fn achievements(&self, game: &Game) -> Option<&Achievements> {
         if game.source != Source::Steam || game.steam_appid.is_none() {
             return Some(&NOTHING);
@@ -238,7 +223,7 @@ impl App {
         }
     }
 
-    /// Room for two rows of small pictures. The button at their end takes two places.
+    /// For two rows of small pictures. The button at their end takes two places.
     pub fn summary(&self) -> Summary {
         summary(self.achieved(), 2 * self.page.yours.icons - 2)
     }
@@ -252,7 +237,7 @@ impl App {
         sessions
     }
 
-    /// In half stars, as it is shown right now. 0 is no rating.
+    /// In half stars, as currently shown. 0 is no rating.
     pub fn halves(&self) -> u8 {
         let rated = || self.game().and_then(|game| self.config.rating(&game.id)).map_or(0, Rating::halves);
         self.page.yours.held.unwrap_or_else(rated)
@@ -262,7 +247,7 @@ impl App {
         self.game().map_or("", |game| self.config.note(&game.id))
     }
 
-    /// There is a line for a note. Somebody without an opinion is not asked for words.
+    /// Whether there is a line for a note. It only appears with a rating.
     pub fn has_note(&self) -> bool {
         self.halves() > 0 || !self.note().is_empty()
     }
@@ -272,7 +257,7 @@ impl App {
         self.in_yours() && self.page.yours.list.is_some()
     }
 
-    /// The list or the stars take every button.
+    /// Whether the list or the stars take every button.
     pub fn in_part_of_yours(&self) -> bool {
         let yours = &self.page.yours;
         self.in_yours() && (yours.list.is_some() || yours.held.is_some())
@@ -282,7 +267,7 @@ impl App {
         self.page_open && self.strip == Strip::Yours
     }
 
-    /// What has the focus, or will have it again after the menu. An answer from Steam can take away what had it.
+    /// The item in focus, or the one that gets it back after the menu. An answer from Steam can remove it.
     pub fn spot(&self) -> Option<Spot> {
         let spot = self.page.yours.spot;
         self.in_yours().then(|| if self.has(spot) { spot } else { self.first_spot() })
@@ -317,7 +302,7 @@ impl App {
         self.page.yours.spot = self.first_spot();
     }
 
-    /// True when that was all there is to do. What concerns the whole page is left to it.
+    /// True when the action is done. Actions for the whole page are left to the caller.
     pub(super) fn act_yours(&mut self, action: Action, worker: &Worker) -> bool {
         if self.page.yours.list.is_some() {
             return self.act_list(action);
@@ -336,7 +321,7 @@ impl App {
                 self.choose_spot(spot, worker);
                 return true;
             }
-            // The button for shelves takes the rating back where the rating is.
+            // On the rating, the button for shelves removes it.
             Action::Shelf if spot == Spot::Rating => {
                 if self.halves() > 0 {
                     self.rate(0);
@@ -350,11 +335,11 @@ impl App {
         next.is_some()
     }
 
-    /// Does what this one is for.
+    /// Runs the action of this item.
     fn choose_spot(&mut self, spot: Spot, worker: &Worker) {
         if let Spot::Star(halves) = spot {
             self.page.yours.spot = Spot::Rating;
-            // The same star again takes the rating back.
+            // Choosing the same star again removes the rating.
             let again = self.halves() == halves;
             return self.rate(if again { 0 } else { halves });
         }
@@ -387,7 +372,7 @@ impl App {
             self.page.yours.from = from;
             return;
         }
-        // The user may have changed something at Steam.
+        // The user may have changed something on Steam.
         let yours = &mut self.page.yours;
         yours.known.remove(&id);
         yours.asked.remove(&id);
@@ -395,7 +380,7 @@ impl App {
         self.cue = Some(Cue::Choose);
     }
 
-    /// From the settings back to the page that led there.
+    /// Returns from the settings to the page that opened them.
     pub fn back_to_yours(&mut self) -> bool {
         let Some((tab, id)) = self.page.yours.from.take() else { return false };
         let before = std::mem::replace(&mut self.tab, tab);
@@ -414,19 +399,19 @@ impl App {
         self.page.yours.from = None;
     }
 
-    /// What lies next to a spot on the screen. None where the page ends or its next part begins.
+    /// The next item in a direction. None where the page ends or its next part begins.
     fn beside(&self, spot: Spot, action: Action) -> Option<Spot> {
         let summary = self.summary();
         let (row, icons) = (self.page.yours.icons, summary.icons.len());
         let has = |spot: Spot| self.has(spot).then_some(spot);
         let cards = |right: bool| has(Spot::Rarest).filter(|_| right).or_else(|| has(Spot::Latest));
-        // The button stands right behind the last picture.
+        // The button comes right after the last picture.
         let small = |at: usize| if at < icons { Some(Spot::Icon(at)) } else { has(Spot::All) };
         let at = match spot {
             Spot::Icon(at) => at,
             _ => icons,
         };
-        // Where the focus lands when it comes from the other side.
+        // Where the focus goes when it comes from the other side.
         let sessions = || {
             let longest =
                 self.played().iter().enumerate().max_by_key(|(_, session)| session.seconds()).map(|(at, _)| at);
@@ -455,8 +440,6 @@ impl App {
             _ => None,
         }
     }
-
-    // ---- Rating and note ----
 
     fn act_rating(&mut self, action: Action) -> bool {
         let Some(held) = self.page.yours.held else { return false };
@@ -493,7 +476,7 @@ impl App {
 
     fn write_note(&mut self) {
         let Some(game) = self.game() else { return };
-        // It is written on one line.
+        // It is edited on one line.
         let (id, text) = (game.id.clone(), self.note().split_whitespace().collect::<Vec<_>>().join(" "));
         // A note from elsewhere may be longer.
         let longest = NOTE.max(text.chars().count());
@@ -505,20 +488,18 @@ impl App {
         });
     }
 
-    // ---- The long list ----
-
     fn open_list(&mut self, filter: Filter, chosen: Option<usize>) {
         let shown = sorted(self.achieved(), filter);
         let at = chosen.and_then(|chosen| shown.iter().position(|at| *at == chosen)).unwrap_or(0);
         self.page.yours.list = Some(List { filter, shown, at, above: false });
     }
 
-    /// Places in an open list belong to the old answer, so it is made again around the same achievement.
-    pub(super) fn learn_achievements(&mut self, id: String, answer: Achievements) {
+    /// An open list has indices into the old answer, so it is rebuilt around the same achievement.
+    pub(super) fn receive_achievements(&mut self, id: String, answer: Achievements) {
         let here = self.game().is_some_and(|game| game.id == id);
         let old = self.page.yours.list.clone().filter(|_| here);
         let chosen = old.as_ref().and_then(|list| Some(self.achieved().get(*list.shown.get(list.at)?)?.name.clone()));
-        self.page.yours.learn(id, answer);
+        self.page.yours.receive(id, answer);
         let Some(old) = old else { return };
         if self.achieved().is_empty() {
             self.page.yours.list = None;
@@ -527,7 +508,7 @@ impl App {
         let now = chosen.and_then(|name| self.achieved().iter().position(|one| one.name == name));
         self.open_list(old.filter, now);
         if let Some(list) = &mut self.page.yours.list {
-            // It may be gone from "Locked", and then the one that took its place is the closest.
+            // It may be gone from "Locked", and then the one in its place is the closest.
             if !now.is_some_and(|now| list.shown.contains(&now)) {
                 list.at = old.at.min(list.shown.len().saturating_sub(1));
             }
@@ -535,7 +516,7 @@ impl App {
         }
     }
 
-    /// How many achievements each filter has.
+    /// The number of achievements for each filter.
     pub fn list_counts(&self) -> [usize; 3] {
         let all = self.achieved();
         let unlocked = all.iter().filter(|achievement| achievement.unlocked).count();
@@ -556,7 +537,7 @@ impl App {
         }
     }
 
-    /// The wheel moved the list, and the focus comes along.
+    /// The wheel moved the list, and the focus follows.
     pub fn follow_list(&mut self, at: usize) {
         if let Some(list) = &mut self.page.yours.list {
             list.at = at.min(list.shown.len().saturating_sub(1));
@@ -584,14 +565,12 @@ impl App {
             Action::Up => list.at -= columns,
             // The last row may be shorter than the one above it.
             Action::Down if list.at / columns < last / columns => list.at = (list.at + columns).min(last),
-            // Play is not on the screen, but it still works.
+            // Play is not visible, but still works.
             Action::Play | Action::Favourite => return false,
             _ => {}
         }
         true
     }
-
-    // ---- Asking ----
 
     /// Asks once each time the page is opened. Until the answer comes, the last one stays.
     pub(super) fn fetch_yours(&mut self, game: &Game, worker: &Worker) {
@@ -628,7 +607,7 @@ impl App {
         });
     }
 
-    /// Those in view that were not fetched yet, and a few that are close.
+    /// Visible pictures that were not fetched yet, and a few close to them.
     fn wanted_pictures(&self) -> Vec<Achievement> {
         let all = self.achieved();
         let yours = &self.page.yours;
@@ -656,8 +635,9 @@ impl App {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::testing;
     use onlauncher_core::{
-        Config, LaunchTarget,
+        Config,
         history::{History, Part},
     };
 
@@ -673,29 +653,15 @@ pub mod tests {
         }
     }
 
-    /// As the core sorts them: twelve unlocked ones, the third of them the rarest, then the locked ones.
+    /// Sorted like in the core: twelve unlocked ones, the third of them the rarest, then the locked ones.
     pub fn many() -> Vec<Achievement> {
         let unlocked = (0..12).map(|at| one(&format!("u{at}"), true, if at == 2 { 0.8 } else { 70.0 - at as f32 }));
         unlocked.chain((0..20).map(|at| one(&format!("l{at}"), false, 90.0 - at as f32))).collect()
     }
 
-    /// The third part of the page, with this answer from Steam and so many sessions.
+    /// The third part of the page, with this answer from Steam and this many sessions.
     pub fn page(answer: Achievements, sessions: u64) -> App {
-        let game = Game {
-            id: "steam:7".into(),
-            title: "Cake".into(),
-            source: Source::Steam,
-            platform: "PC".into(),
-            launch: LaunchTarget::Uri(String::new()),
-            install_dir: None,
-            steam_appid: Some(7),
-            cover: None,
-            hero: None,
-            logo: None,
-            playtime: None,
-            last_played: None,
-            original: None,
-        };
+        let game = Game { steam_appid: Some(7), ..testing::game("steam:7", "Cake", Source::Steam) };
         let session = |at: u64| PlaySession {
             id: "steam:7".into(),
             title: "Cake".into(),
@@ -821,7 +787,7 @@ pub mod tests {
         app.typed(&"é".repeat(200));
         go(&mut app, &[Accept]);
         assert_eq!((app.note().chars().count(), app.spot()), (NOTE, Some(Spot::Note)));
-        // Leaving keeps the one from before.
+        // Leaving keeps the previous one.
         app.config.write_note("steam:7", "A\nb");
         go(&mut app, &[Accept]);
         app.typed("c");
@@ -829,7 +795,7 @@ pub mod tests {
         assert_eq!((app.note(), app.writing.is_none()), ("A\nb", true));
         go(&mut app, &[Accept, Accept]);
         assert_eq!(app.note(), "A b");
-        // One from elsewhere is not cut short.
+        // A longer note from elsewhere is not cut.
         app.config.write_note("steam:7", &"a".repeat(NOTE + 20));
         go(&mut app, &[Accept, Accept]);
         assert_eq!(app.note().len(), NOTE + 20);
@@ -882,7 +848,7 @@ pub mod tests {
         assert_eq!(named(&app), "l2");
         let shown = &app.page.yours.list.as_ref().unwrap().shown;
         assert!(shown.len() == 19 && shown.iter().all(|at| !app.achieved()[*at].unlocked));
-        // The one in focus leaves the filter: the next one takes its place.
+        // The one in focus leaves the filter, and the next one takes its place.
         let two = after.iter().position(|one| one.name == "l2").unwrap();
         after[two].unlocked = true;
         app.receive(Msg::Achievements("steam:7".into(), Achievements::Known(after)));
@@ -902,7 +868,7 @@ pub mod tests {
         assert_eq!((app.tab, app.page_open), (Tab::Settings, false));
         go(&mut app, &[Back, Back]);
         assert_eq!((app.tab, app.page_open, app.strip), (Tab::Library, true, Strip::Yours));
-        // Only the way back leads there.
+        // Only going back leads there.
         go(&mut app, &[Accept, Open(Tab::Library)]);
         assert!(!app.page_open);
         go(&mut app, &[Open(Tab::Settings), Back]);

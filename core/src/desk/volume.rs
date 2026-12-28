@@ -1,10 +1,10 @@
-//! The volume of the PC, in the words of `pactl`, which both PipeWire and PulseAudio understand.
+//! The volume of the PC, through `pactl`, which works with both PipeWire and PulseAudio.
 use super::tidy;
 use serde_json::Value;
 
-/// What `pactl` calls 100%.
+/// 100% for `pactl`.
 const FULL: u64 = 65536;
-/// One press.
+/// Percent per press.
 const STEP: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,18 +15,17 @@ pub struct Output {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Speakers {
-    /// Of the loudest channel. Can be over 100 when it was set so elsewhere.
+    /// Of the loudest channel. Can be over 100 when another program set it so.
     pub percent: u32,
     pub muted: bool,
-    /// How loud each channel is, in the system's own numbers.
+    /// In the units of `pactl`.
     pub(super) channels: Vec<u64>,
-    /// Which of the outputs is in use.
     pub at: usize,
     pub outputs: Vec<Output>,
 }
 
 impl Speakers {
-    /// One step louder or softer, on whole steps. It never goes over 100, and doesn't pull down what is over already.
+    /// One step up or down, in multiples of a step. Never raises it above 100, and leaves what is above already.
     pub fn step(&self, louder: bool) -> u32 {
         if !louder {
             (self.percent.saturating_sub(1) / STEP) * STEP
@@ -41,7 +40,7 @@ impl Speakers {
         self.outputs.get(self.at)
     }
 
-    /// The new number for each channel, so that one that was softer stays so.
+    /// The new value of each channel, which keeps their balance.
     pub(super) fn scaled(&self, percent: u32) -> Vec<u64> {
         let wanted = u64::from(percent) * FULL / 100;
         let loudest = self.channels.iter().copied().max().unwrap_or(0);
@@ -49,7 +48,6 @@ impl Speakers {
     }
 }
 
-/// Reads the list of sinks, and the name of the one in use.
 pub fn read(sinks: &[u8], current: &str) -> Option<Speakers> {
     let sinks: Vec<Value> = serde_json::from_slice(sinks).ok()?;
     let known: Vec<(Output, &Value)> = sinks
@@ -79,12 +77,12 @@ pub fn read(sinks: &[u8], current: &str) -> Option<Speakers> {
     })
 }
 
-/// It becomes an argument of a command, where a dash in front would mean something else.
+/// Checked because it becomes an argument of a command, where a dash in front would make it an option.
 pub fn is_safe(id: &str) -> bool {
     !id.is_empty() && id.len() < 300 && !id.starts_with(['-', '@']) && !id.chars().any(|c| c.is_control() || c == ' ')
 }
 
-/// The words people use, without what only a technician needs. A screen is called by its own name.
+/// The name without technical words. A screen is called by its own name.
 fn friendly(description: &str) -> String {
     let text = tidy(description);
     if let Some((_, screen)) =
@@ -125,7 +123,7 @@ mod tests {
         assert_eq!((speakers.percent, speakers.muted, speakers.at), (50, false, 0));
         let names: Vec<_> = speakers.outputs.iter().map(|output| &*output.name).collect();
         assert_eq!(names, ["PRO X 2 LIGHTSPEED", "27B3HA2"]);
-        // Right is half as loud as left, and in the order of the map.
+        // Right is half as loud as left, in the order of the map.
         assert_eq!(speakers.scaled(100), [32768, 65536]);
         let screen = read(SINKS.as_bytes(), "pci.hdmi").unwrap();
         assert_eq!((screen.percent, screen.muted), (150, true));

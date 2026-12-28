@@ -1,8 +1,8 @@
-//! Reads the controllers while a game has the screen, straight from the system.
+//! Reads the controllers directly from the system while a game has the screen.
 //!
-//! Waiting costs nothing here. Only a short press of the PS or Xbox button by itself reaches the rest of onlauncher,
-//! until the menu is open. The controllers are then taken away from every other program that reads them the same way.
-//! Programs with a way of their own, such as Steam and some games in Proton, still see what is pressed.
+//! It uses no processor time while it waits. Until the menu is open, only a short press of the PS or Xbox button alone
+//! is reported. The controllers are then taken away from every other program that reads them the same way. Programs
+//! with a way of their own, such as Steam and some games in Proton, still see the input.
 use onlauncher_core::pad::{Brand, Place};
 use std::{
     collections::{HashMap, HashSet},
@@ -24,15 +24,15 @@ use std::{
 const DEVICES: &str = "/dev/input";
 const FACTS: &str = "/sys/class/input";
 
-/// The button counts when it was down for less than this. Longer is for the system or Steam.
+/// The button counts when it was down for less than this. Holding it is for the system or Steam.
 const SHORT: Duration = Duration::from_millis(600);
-/// One controller can show up twice, once by itself and once as Steam's copy.
+/// One controller can appear twice, once by itself and once as Steam's copy.
 const TWICE: Duration = Duration::from_millis(250);
-/// How long to wait for a stick to come back, where the game can't be told that it did.
+/// How long to wait for a stick to return, if the game can't be told that it did.
 const COME_BACK: Duration = Duration::from_millis(400);
-/// Closer to the middle than this is at rest.
+/// A stick closer to the centre than this is at rest.
 const REST: f32 = 0.15;
-/// After the menu closed, how long to wait for buttons to come up before the game gets the controller back.
+/// After the menu closed, how long to wait for the buttons to be released before the game gets the controller back.
 const LET_GO: Duration = Duration::from_millis(1500);
 
 const KEY: u16 = 1;
@@ -40,7 +40,7 @@ const ABSOLUTE: u16 = 3;
 const GUIDE: u16 = 316;
 const FIRST_PAD_KEY: u32 = 0x130;
 const LETTER_A: u32 = 30;
-/// The four directions of the cross.
+/// The directions of the D-pad.
 const CROSS: [(u16, Button, Button); 2] = [(16, Button::Left, Button::Right), (17, Button::Up, Button::Down)];
 const EVENT: usize = size_of::<libc::input_event>();
 
@@ -55,23 +55,23 @@ pub enum Button {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum News {
-    /// The PS or Xbox button was pressed, at this moment.
+    /// When the PS or Xbox button was pressed.
     Guide(Instant),
     Button(Button, bool, Brand),
-    /// From -1 to 1, right and down are positive. The second is true for the right stick.
+    /// From -1 to 1, right and down are positive. The last value is true for the right stick.
     Stick(f32, f32, bool),
 }
 
 pub struct Pads {
     news: mpsc::Receiver<News>,
     taken: Arc<AtomicBool>,
-    bell: UnixStream,
+    waker: UnixStream,
 }
 
 impl Pads {
-    /// `wake` is called after each piece of news.
+    /// Calls `wake` after each event.
     pub fn watch(wake: impl Fn() + Send + 'static) -> Option<Self> {
-        let (bell, door) = UnixStream::pair().ok()?;
+        let (waker, door) = UnixStream::pair().ok()?;
         door.set_nonblocking(true).ok()?;
         let (tx, news) = mpsc::channel();
         let taken = Arc::new(AtomicBool::new(false));
@@ -82,7 +82,7 @@ impl Pads {
             }
         };
         std::thread::Builder::new().name("pads".into()).spawn(move || run(door, &theirs, say)).ok()?;
-        Some(Self { news, taken, bell })
+        Some(Self { news, taken, waker })
     }
 
     pub fn news(&self) -> Vec<News> {
@@ -92,11 +92,11 @@ impl Pads {
     /// Takes the controllers away from the game, or gives them back.
     pub fn take(&self, taken: bool) {
         self.taken.store(taken, SeqCst);
-        let _ = (&self.bell).write(&[1]);
+        let _ = (&self.waker).write(&[1]);
     }
 }
 
-/// Dropping `Pads` hangs up, which ends this.
+/// Ends when `Pads` is dropped, as that closes the connection.
 fn run(mut door: UnixStream, taken: &AtomicBool, say: impl Fn(News)) {
     let mut table = Table::default();
     let folder = Folder::watch();
@@ -139,7 +139,7 @@ fn wait_for(fd: RawFd) -> libc::pollfd {
     libc::pollfd { fd, events: libc::POLLIN, revents: 0 }
 }
 
-/// Tells when a controller was plugged in.
+/// Watches for new controllers.
 struct Folder(File);
 
 impl Folder {
@@ -150,7 +150,7 @@ impl Folder {
             let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
             (fd >= 0).then(|| File::from_raw_fd(fd))?
         };
-        // A new device may only be read a moment after it appeared, when its permissions are set.
+        // A new device can be read only a moment after it appeared, when its permissions are set.
         let kinds = libc::IN_CREATE | libc::IN_ATTRIB;
         // SAFETY: the name is a valid text.
         let watched = unsafe { libc::inotify_add_watch(file.as_raw_fd(), c"/dev/input".as_ptr(), kinds) };
@@ -170,16 +170,16 @@ struct Pad {
     copy: bool,
     taken: bool,
     down: HashSet<u16>,
-    /// When the PS or Xbox button went down, as long as nothing else was pressed with it.
+    /// When the PS or Xbox button went down, unless something else was pressed with it.
     alone: Option<Instant>,
     /// Lowest and highest value of an axis.
     ranges: HashMap<u16, (f32, f32)>,
     tilt: HashMap<u16, f32>,
-    /// Buttons and axes that were in use when the menu opened. They belong to the game until they rest.
+    /// Buttons and axes that were in use when the menu opened. They are ignored until they are released.
     before: HashSet<(u16, u16)>,
-    /// What was told to the game, until it was heard here as well.
+    /// Events written for the game that were not read back yet.
     echo: Vec<(u16, u16, i32)>,
-    /// Since when the controller waits for its sticks to rest, to be taken then.
+    /// Since when the sticks have to rest before the controller is taken.
     waiting: Option<Instant>,
 }
 
@@ -187,13 +187,13 @@ struct Pad {
 struct Table {
     pads: HashMap<PathBuf, Pad>,
     taken: bool,
-    /// The menu is gone, but the game waits until all buttons are up.
+    /// The menu is closed, but the game waits until all buttons are up.
     returning: Option<Instant>,
     pressed: Option<Instant>,
 }
 
 impl Table {
-    /// Opens what is new.
+    /// Opens new controllers.
     fn look(&mut self) {
         let Ok(files) = std::fs::read_dir(DEVICES) else { return };
         for path in files.flatten().map(|file| file.path()) {
@@ -224,7 +224,7 @@ impl Table {
         }
     }
 
-    /// The game must not get to know the button that closed the menu.
+    /// The game must not see the button that closed the menu.
     fn settle(&mut self) {
         self.pads.values_mut().for_each(Pad::settle);
         let Some(since) = self.returning else { return };
@@ -266,7 +266,7 @@ impl Table {
             let kind = u16::from_ne_bytes([rest[0], rest[1]]);
             let code = u16::from_ne_bytes([rest[2], rest[3]]);
             let value = i32::from_ne_bytes([rest[4], rest[5], rest[6], rest[7]]);
-            pad.hear(kind, code, value, taken, &mut news);
+            pad.handle_event(kind, code, value, taken, &mut news);
         }
         if pad.copy && real {
             return vec![];
@@ -291,7 +291,7 @@ impl Pad {
         }
         let mut how = File::options();
         how.read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
-        // Writing is only for `calm`.
+        // Writing is only needed for `calm`.
         let file = how.clone().write(true).open(path).or_else(|_| how.open(path)).ok()?;
         let vendor = u16::from_str_radix(read("id/vendor").trim(), 16).ok();
         let copy = std::fs::canonicalize(facts).is_ok_and(|place| place.starts_with("/sys/devices/virtual/input"));
@@ -315,7 +315,7 @@ impl Pad {
         Some(pad)
     }
 
-    /// The game must not go on with what was held when the menu opened, as it never hears the end of it.
+    /// Releases everything for the game when the menu opens, as it won't see the real release.
     fn take(&mut self, taken: bool) {
         self.waiting = None;
         if !taken {
@@ -344,8 +344,8 @@ impl Pad {
         }
     }
 
-    /// Tells every program that reads this controller that all of it was let go. False if that is not allowed.
-    /// The controller itself is not touched, and the next thing it says is only heard here.
+    /// Tells every program that reads this controller that everything was released. False if that is not allowed. The
+    /// controller itself does not change, and only onlauncher gets its next events.
     fn calm(&mut self) -> bool {
         const SYNC: u16 = 0;
         let rest = |axis: u16| match self.ranges.get(&axis) {
@@ -365,7 +365,7 @@ impl Pad {
         }
         let mut raw = vec![];
         for (kind, code, value) in told.iter().chain(&[(SYNC, 0, 0)]) {
-            // The system puts in the time.
+            // The system fills in the time.
             raw.extend([0; EVENT - 8]);
             raw.extend(kind.to_ne_bytes());
             raw.extend(code.to_ne_bytes());
@@ -378,7 +378,7 @@ impl Pad {
         done
     }
 
-    /// Everything that was held here comes up.
+    /// Releases everything that was held here.
     fn let_go(self) -> Vec<News> {
         let mut news: Vec<_> = self.down.iter().filter_map(|code| button(*code, self.brand)).collect();
         for (axis, less, more) in CROSS {
@@ -389,7 +389,7 @@ impl Pad {
         news.chain([News::Stick(0.0, 0.0, false), News::Stick(0.0, 0.0, true)]).collect()
     }
 
-    /// Without the axes of a second stick, these two are that stick.
+    /// Without the axes of a second stick, these two belong to that stick.
     fn is_trigger(&self, axis: u16) -> bool {
         matches!(axis, 2 | 5)
             && (self.ranges.is_empty() || self.ranges.contains_key(&3) && self.ranges.contains_key(&4))
@@ -401,7 +401,7 @@ impl Pad {
     }
 
     fn grab(&mut self, taken: bool) {
-        // EVIOCGRAB. Another program may already have the controller for itself, which is fine.
+        // EVIOCGRAB. Another program may already have exclusive access, which is fine.
         const GRAB: libc::Ioctl = 0x4004_4590;
         if std::mem::replace(&mut self.taken, taken) != taken {
             // SAFETY: the call takes a plain number.
@@ -409,10 +409,10 @@ impl Pad {
         }
     }
 
-    fn hear(&mut self, kind: u16, code: u16, value: i32, taken: bool, news: &mut Vec<News>) {
+    fn handle_event(&mut self, kind: u16, code: u16, value: i32, taken: bool, news: &mut Vec<News>) {
         if let Some(at) = self.echo.iter().position(|echo| *echo == (kind, code, value)) {
             self.echo.swap_remove(at);
-            // It may still be held, and is then told again. That is not a new press, so `before` stays.
+            // It may still be held and then reported again. That is not a new press, so `before` stays.
             if kind == KEY {
                 self.down.remove(&code);
                 self.alone = None;
@@ -421,7 +421,7 @@ impl Pad {
             }
             return;
         }
-        // What was held before the menu opened says nothing to it, not even when it comes up.
+        // Input from before the menu opened is ignored, even its release.
         let old = self.before.contains(&(kind, code));
         let taken = taken && !old;
         match kind {
@@ -486,7 +486,7 @@ impl Pad {
     }
 }
 
-/// Reads the list of keys a device has. A controller has its lowest button and is no keyboard.
+/// Reads the list of keys of a device. A controller has its lowest button and is no keyboard.
 fn is_pad(keys: &str) -> bool {
     // Words of 64 keys, the highest first.
     let words: Vec<u64> =
@@ -495,7 +495,7 @@ fn is_pad(keys: &str) -> bool {
     has(FIRST_PAD_KEY) && !has(LETTER_A)
 }
 
-/// The lowest and highest value, and the one now.
+/// The lowest, highest and current value.
 fn range(file: &File, axis: u16) -> Option<(f32, f32, i32)> {
     // EVIOCGABS
     const ABS: libc::Ioctl = 0x8018_4540;
@@ -506,7 +506,7 @@ fn range(file: &File, axis: u16) -> Option<(f32, f32, i32)> {
 }
 
 fn button(code: u16, brand: Brand) -> Option<Button> {
-    // The driver for Xbox names these two by their letters, which are swapped compared to the others.
+    // The driver for Xbox controllers names these two by their letters, which are swapped compared to the others.
     let (top, left) = if brand == Brand::Xbox { (308, 307) } else { (307, 308) };
     Some(match code {
         304 => Button::Place(Place::Bottom),
@@ -547,10 +547,10 @@ mod tests {
         }
     }
 
-    fn hear(pad: &mut Pad, events: &[(u16, u16, i32)], taken: bool) -> Vec<News> {
+    fn handle_event(pad: &mut Pad, events: &[(u16, u16, i32)], taken: bool) -> Vec<News> {
         let mut news = vec![];
         for (kind, code, value) in events {
-            pad.hear(*kind, *code, *value, taken, &mut news);
+            pad.handle_event(*kind, *code, *value, taken, &mut news);
         }
         news
     }
@@ -558,30 +558,30 @@ mod tests {
     #[test]
     fn only_the_button_by_itself_opens_the_menu() {
         let mut pad = pad();
-        assert!(matches!(hear(&mut pad, &[(KEY, GUIDE, 1), (KEY, GUIDE, 0)], false)[..], [News::Guide(_)]));
-        // All five together open onlauncher itself, in whatever order they are pressed.
+        assert!(matches!(handle_event(&mut pad, &[(KEY, GUIDE, 1), (KEY, GUIDE, 0)], false)[..], [News::Guide(_)]));
+        // All five together open onlauncher itself, whatever the order.
         let combo = [310, 311, 312, 313, GUIDE];
         for turn in 0..5 {
             let order = combo.iter().cycle().skip(turn).take(5);
             let down: Vec<_> = order.clone().map(|code| (KEY, *code, 1)).collect();
             let up: Vec<_> = order.map(|code| (KEY, *code, 0)).collect();
-            assert_eq!(hear(&mut pad, &[down, up].concat(), false), []);
+            assert_eq!(handle_event(&mut pad, &[down, up].concat(), false), []);
         }
-        // Triggers without buttons of their own.
+        // Triggers without buttons.
         assert_eq!(
-            hear(&mut pad, &[(ABSOLUTE, 2, 255), (KEY, GUIDE, 1), (KEY, GUIDE, 0), (ABSOLUTE, 2, 0)], false),
+            handle_event(&mut pad, &[(ABSOLUTE, 2, 255), (KEY, GUIDE, 1), (KEY, GUIDE, 0), (ABSOLUTE, 2, 0)], false),
             []
         );
-        // Held, which is for turning the controller off.
-        hear(&mut pad, &[(KEY, GUIDE, 1)], false);
+        // Holding it is for turning the controller off.
+        handle_event(&mut pad, &[(KEY, GUIDE, 1)], false);
         pad.alone = Instant::now().checked_sub(SHORT);
-        assert_eq!(hear(&mut pad, &[(KEY, GUIDE, 0)], false), []);
+        assert_eq!(handle_event(&mut pad, &[(KEY, GUIDE, 0)], false), []);
     }
 
     #[test]
     fn says_nothing_about_a_game_that_is_played() {
         let play = [(KEY, 304, 1), (KEY, 304, 0), (ABSOLUTE, 0, 255), (ABSOLUTE, 16, 1), (ABSOLUTE, 16, 0)];
-        assert_eq!(hear(&mut pad(), &play, false), []);
+        assert_eq!(handle_event(&mut pad(), &play, false), []);
     }
 
     #[test]
@@ -589,7 +589,7 @@ mod tests {
         let mut pad = pad();
         let brand = Brand::PlayStation;
         assert_eq!(
-            hear(&mut pad, &[(KEY, 305, 1), (KEY, 305, 0), (KEY, 307, 1)], true),
+            handle_event(&mut pad, &[(KEY, 305, 1), (KEY, 305, 0), (KEY, 307, 1)], true),
             [
                 News::Button(Button::Place(Place::Right), true, brand),
                 News::Button(Button::Place(Place::Right), false, brand),
@@ -597,18 +597,18 @@ mod tests {
             ]
         );
         assert_eq!(
-            hear(&mut pad, &[(ABSOLUTE, 16, -1), (ABSOLUTE, 16, 1)], true),
+            handle_event(&mut pad, &[(ABSOLUTE, 16, -1), (ABSOLUTE, 16, 1)], true),
             [
                 News::Button(Button::Left, true, brand),
                 News::Button(Button::Left, false, brand),
                 News::Button(Button::Right, true, brand)
             ]
         );
-        assert_eq!(hear(&mut pad, &[(ABSOLUTE, 1, 255)], true), [News::Stick(0.0, 1.0, false)]);
+        assert_eq!(handle_event(&mut pad, &[(ABSOLUTE, 1, 255)], true), [News::Stick(0.0, 1.0, false)]);
         assert_eq!(button(307, Brand::Xbox), Some(Button::Place(Place::Left)));
     }
 
-    /// A pipe says everything back that it is told, as a controller does.
+    /// A pipe returns every event written to it, as a controller does.
     fn piped() -> (Pad, UnixStream) {
         let (ours, game) = UnixStream::pair().unwrap();
         game.set_nonblocking(true).unwrap();
@@ -628,40 +628,40 @@ mod tests {
     }
 
     #[test]
-    fn the_game_hears_that_everything_was_let_go() {
+    fn the_game_gets_the_release_of_all_buttons() {
         let (mut pad, mut game) = piped();
         let held = [(ABSOLUTE, 1, 0), (ABSOLUTE, 5, 255), (ABSOLUTE, 16, 1), (ABSOLUTE, 0, 128), (KEY, 304, 1)];
-        hear(&mut pad, &held, false);
+        handle_event(&mut pad, &held, false);
         pad.take(true);
         assert!(pad.taken, "at once");
         let let_go = [(0, 0, 0), (KEY, 304, 0), (ABSOLUTE, 1, 128), (ABSOLUTE, 5, 0), (ABSOLUTE, 16, 0)];
         assert_eq!(told(&mut game), let_go);
 
-        // The same is heard here, and the controller goes on telling what is held. None of it is for the menu.
-        assert_eq!(hear(&mut pad, &let_go[1..], true), []);
-        assert!(matches!(hear(&mut pad, &held, true)[..], [News::Stick(across, 0.0, false)] if across < 0.1));
-        hear(&mut pad, &[(KEY, 304, 0), (ABSOLUTE, 1, 127), (ABSOLUTE, 16, 0)], true);
+        // The same events are read back here, and the controller still reports what is held. All of it is ignored.
+        assert_eq!(handle_event(&mut pad, &let_go[1..], true), []);
+        assert!(matches!(handle_event(&mut pad, &held, true)[..], [News::Stick(across, 0.0, false)] if across < 0.1));
+        handle_event(&mut pad, &[(KEY, 304, 0), (ABSOLUTE, 1, 127), (ABSOLUTE, 16, 0)], true);
         let brand = Brand::PlayStation;
         assert_eq!(
-            hear(&mut pad, &[(KEY, 304, 1), (ABSOLUTE, 16, 1)], true),
+            handle_event(&mut pad, &[(KEY, 304, 1), (ABSOLUTE, 16, 1)], true),
             [News::Button(Button::Place(Place::Bottom), true, brand), News::Button(Button::Right, true, brand)]
         );
-        assert!(matches!(hear(&mut pad, &[(ABSOLUTE, 1, 255)], true)[..], [News::Stick(_, 1.0, false)]));
+        assert!(matches!(handle_event(&mut pad, &[(ABSOLUTE, 1, 255)], true)[..], [News::Stick(_, 1.0, false)]));
     }
 
     #[test]
     fn waits_for_the_sticks_where_the_game_can_not_be_told() {
-        // Nothing can be written to this one.
+        // This one can't be written to.
         let held = || {
             let mut pad = Pad { ranges: HashMap::from([(1, (0.0, 255.0))]), ..pad() };
-            hear(&mut pad, &[(ABSOLUTE, 1, 0)], false);
+            handle_event(&mut pad, &[(ABSOLUTE, 1, 0)], false);
             pad.take(true);
             pad.settle();
             assert!(!pad.taken && pad.waiting.is_some());
             pad
         };
         let mut pad = held();
-        hear(&mut pad, &[(ABSOLUTE, 1, 126)], true);
+        handle_event(&mut pad, &[(ABSOLUTE, 1, 126)], true);
         pad.settle();
         assert!(pad.taken);
         let mut pad = held();
@@ -671,12 +671,12 @@ mod tests {
     }
 
     #[test]
-    fn an_unplugged_controller_lets_go() {
-        // The other end is closed, as when the cable is pulled.
+    fn an_unplugged_controller_releases_its_buttons() {
+        // The other end is closed, as when the cable is unplugged.
         let (pad, _) = piped();
         let mut table = Table { pads: HashMap::from([("pad".into(), pad)]), taken: true, ..Table::default() };
         let pad = table.pads.values_mut().next().unwrap();
-        hear(pad, &[(KEY, 304, 1), (ABSOLUTE, 17, 1), (ABSOLUTE, 3, 255)], true);
+        handle_event(pad, &[(KEY, 304, 1), (ABSOLUTE, 17, 1), (ABSOLUTE, 3, 255)], true);
         let brand = Brand::PlayStation;
         assert_eq!(
             table.read(Path::new("pad"), libc::POLLHUP),

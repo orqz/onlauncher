@@ -1,42 +1,40 @@
-//! What shops ask for a key, key shops as well as official ones, from AllKeyShop
-//! (<https://www.allkeyshop.com/blog/>).
+//! Prices of keys, in key shops and official ones, from AllKeyShop (<https://www.allkeyshop.com/blog/>).
 //!
-//! Its terms forbid taking its prices in bulk. So one page is read when the user opens the prices of
-//! that game, never for a list, never ahead of time and never by the background look. The answer is
-//! kept for hours, and a shop is opened with the link the page gives, as the site asks.
+//! Its terms forbid taking its prices in bulk. So one page is read when the user opens the prices of that game, never
+//! for a list, never ahead of time and never in the background. The answer is kept for hours, and a shop is opened with
+//! the link the page gives, as the site asks.
 //!
-//! The cheapest offers there are often accounts that other people used. Those are left out.
+//! The cheapest offers there are often used accounts. Those are left out.
 use super::*;
 use crate::files::{hash, read, write_atomic};
 
 const SITE: &str = "https://www.allkeyshop.com";
 const PAGE_LIMIT: u64 = 4 << 20;
 const FRESH: u64 = 3 * 60 * 60;
-/// When the site can't be asked, prices up to this age still help. Older ones mislead.
+/// When the site can't be asked, prices up to this age still help.
 const USABLE: u64 = 24 * 60 * 60;
-/// How long to believe that a game is not there.
+/// How long to remember that a game is not there.
 const ABSENT: u64 = 7 * 24 * 60 * 60;
 
 const CHANGED: &str = "AllKeyShop's page has changed, so its prices can't be read right now.";
 const SILENT: &str = "AllKeyShop does not answer right now.";
 
-/// Everything a page offers that works in the user's country, cheapest first and once per shop.
+/// The offers of a page that work in the user's country, cheapest first and once per shop.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shops {
-    /// Keys for the plain game.
     pub keys: Vec<Offer>,
     /// The plain game as a gift from a stranger on Steam.
     pub gifts: Vec<Offer>,
     /// The cheapest key for each larger edition.
     pub editions: Vec<Offer>,
     pub seen: u64,
-    /// The lowest price of a key that onlauncher saw itself, and since when it has looked.
+    /// The lowest price of a key that onlauncher has seen, and since when it has looked.
     #[serde(skip)]
     pub lowest: Option<(Money, u64)>,
 }
 
 impl Shops {
-    /// Says nothing on the first day, when the lowest price is the only one it saw.
+    /// None on the first day, when it has seen only one price.
     pub fn lowest_words(&self) -> Option<String> {
         const DAY: u64 = 24 * 60 * 60;
         let (price, since) = self.lowest.as_ref().filter(|(_, since)| self.seen.saturating_sub(*since) >= DAY)?;
@@ -47,21 +45,20 @@ impl Shops {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Offer {
     pub shop: String,
-    /// What people give the shop, out of 5.
+    /// Rating of the shop, out of 5.
     pub score: Option<f32>,
     /// Gets its keys from the publisher.
     pub official: bool,
-    /// What is really paid, with the code and all fees.
+    /// What is paid, with the code and all fees.
     pub price: Money,
-    /// About the same in the user's own currency, where the site doesn't have that.
+    /// About the same in the user's own currency, when the site does not have that.
     pub about: Option<Money>,
-    /// The way to pay that has this price, when another costs more or there is no other.
+    /// The way to pay that has this price, when others cost more.
     pub by: Option<By>,
-    /// To be entered in the shop.
+    /// To enter in the shop.
     pub code: Option<String>,
     /// None for the plain game.
     pub edition: Option<String>,
-    /// Where the game is played.
     pub platform: String,
     pub works: Works,
     pub url: String,
@@ -78,11 +75,11 @@ pub enum Works {
     #[default]
     Everywhere,
     Europe,
-    /// The name the site has for it. The user's country is part of it.
+    /// The site's name for the region, which includes the user's country.
     In(String),
 }
 
-/// A page that was read, or that there is none.
+/// A page that was read, or the fact that there is none.
 #[derive(Serialize, Deserialize)]
 struct Kept {
     seen: u64,
@@ -156,7 +153,7 @@ fn look_up(
     currency: &str,
     wanted: impl Fn() -> bool,
 ) -> Result<Found, String> {
-    // Other currencies than these three are not there.
+    // The site has only these three currencies.
     let (part, currency) = match currency {
         "USD" => ("en-us/", "USD"),
         "GBP" => ("en-gb/", "GBP"),
@@ -184,9 +181,7 @@ fn look_up(
     Ok(None)
 }
 
-// ---- Finding the page ----
-
-/// "III" and "3" are the same number. The site has most of them as digits.
+/// "III" and "3" are the same number. The site mostly uses digits.
 fn digits(word: &str) -> &str {
     const ROMAN: [&str; 15] =
         ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv"];
@@ -194,7 +189,7 @@ fn digits(word: &str) -> &str {
     ROMAN.iter().position(|roman| *roman == word).map_or(word, |at| DIGITS[at])
 }
 
-/// Lowercase letters and digits, with `other` deciding what becomes of the rest.
+/// Lowercase letters and digits. `other` decides what happens to the rest.
 fn words(title: &str, other: impl Fn(char) -> Option<char>) -> Vec<String> {
     let plain: String = title
         .chars()
@@ -210,7 +205,7 @@ fn name_key(title: &str) -> String {
     words.iter().map(|word| digits(word)).collect()
 }
 
-/// What a title may be in the address, likeliest first.
+/// Possible names in the address, most likely first.
 fn slugs(title: &str) -> Vec<String> {
     let spaced = words(title, |c| if matches!(c, '\'' | '’') { None } else { Some(' ') });
     let joined = words(title, |c| if c.is_whitespace() || c == '-' { Some(' ') } else { None });
@@ -243,8 +238,6 @@ fn product(page: &str) -> Option<Product> {
     Some(Product { name: text(&product["name"]), currency }).filter(|product| !product.name.is_empty())
 }
 
-// ---- Reading the offers ----
-
 fn parse(page: &str, country: &str, currency: &str) -> Result<Shops, String> {
     let (_, data) = page.split_once("gamePageTrans = ").ok_or(CHANGED)?;
     let data = serde_json::Deserializer::from_str(data).into_iter::<Value>().next();
@@ -275,7 +268,7 @@ fn parse(page: &str, country: &str, currency: &str) -> Result<Shops, String> {
     Ok(shops)
 }
 
-/// What is paid in the end, by the cheapest way. `price` itself leaves the fees out.
+/// The final price by the cheapest way to pay. `price` itself leaves the fees out.
 fn total(raw: &Value, currency: &str) -> Option<(Money, Option<By>)> {
     let way = |allowed: &str, price: &str| {
         let price = number(&raw[price]).and_then(|price| Money::from_units(price, currency));
@@ -353,7 +346,7 @@ fn platform(name: &str) -> Option<String> {
         "steam" => "Steam",
         "gog" => "GOG",
         "epic-store" => "Epic Games",
-        // Nothing on Linux can run what such a key is for.
+        // Nothing on Linux runs these games.
         "xbox-play-anywhere" | "microsoft-windows" if !cfg!(target_os = "linux") => "Microsoft",
         "uplay" | "ubisoft-connect" => "Ubisoft",
         "ea-app" | "origin" => "EA",
@@ -366,7 +359,7 @@ fn platform(name: &str) -> Option<String> {
 
 const REDIRECT: &str = "https://www.allkeyshop.com/redirection/offer/";
 
-/// The links that stand in the page, by the number of the offer. It has them for the first ones only.
+/// The links in the page, by the number of the offer. Only the first offers have one.
 fn links(page: &str) -> HashMap<u64, String> {
     let mut links = HashMap::new();
     for rest in page.split(&format!("href=\"{REDIRECT}")).skip(1) {
@@ -380,7 +373,7 @@ fn links(page: &str) -> HashMap<u64, String> {
     links
 }
 
-/// The same link as the page makes for the offers further down.
+/// The link that the page itself builds for the other offers.
 fn link_to(offer: u64, merchant: &str, code: Option<&str>, currency: &str) -> String {
     let (currency, locale) = match currency {
         "USD" => ("usd", "en_US"),
@@ -480,7 +473,7 @@ mod tests {
         let [first, second] = &shops.keys[..] else { panic!("{shops:?}") };
         assert_eq!((&first.price, first.by, first.code.as_deref()), (&eur(300), Some(By::Card), Some("CAKE")));
         assert_eq!((&second.price, second.by, &second.code), (&eur(310), Some(By::PayPal), &None));
-        // As it stands in the page, or made the same way.
+        // From the page, or made the same way.
         assert_eq!(first.url, format!("{REDIRECT}eur/1?locale=en&merchant=1&coupon=CAKE"));
         assert_eq!(first.url, link_to(1, "1", Some("CAKE"), "EUR"));
         assert_eq!(second.url, format!("{REDIRECT}eur/2?locale=en&merchant=2"));

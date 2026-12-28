@@ -9,7 +9,6 @@ use crate::model::*;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// The library as it is shown.
 #[derive(Clone, Debug, Default)]
 pub struct Entries {
     pub games: Vec<Game>,
@@ -65,7 +64,7 @@ pub fn join(games: Vec<Game>, config: &mut Config) -> (Entries, bool) {
     for (at, copies) in order.into_iter().enumerate() {
         let id = ids.get(&at).map_or_else(|| copies[0].id.clone(), |id| (*id).to_owned());
         changed |= adopt(&id, &copies, config);
-        let game = dress(merge(&id, &copies, config), config);
+        let game = apply_own_look(merge(&id, &copies, config), config);
         if copies.len() > 1 || copies[0].id != id || copies[0].title != game.title {
             entries.copies.insert(id, copies);
         }
@@ -74,10 +73,10 @@ pub fn join(games: Vec<Game>, config: &mut Config) -> (Entries, bool) {
     (entries, changed)
 }
 
-/// The id of each entry that is not simply one game, and the ids of its copies.
+/// The id of each entry with more than one copy, and the ids of its copies.
 fn group(games: &[Game], config: &Config) -> BTreeMap<String, Vec<String>> {
     let library = &config.library;
-    // Entries that games were joined to before.
+    // Entries that other games were joined to before.
     let kept: HashSet<&str> = library.merged.values().map(String::as_str).collect();
     let mut groups: BTreeMap<String, Vec<&Game>> = BTreeMap::new();
     let mut loose: BTreeMap<String, Vec<&Game>> = BTreeMap::new();
@@ -100,7 +99,7 @@ fn group(games: &[Game], config: &Config) -> BTreeMap<String, Vec<String>> {
         let known = titled.get(&title);
         let joined = known.and_then(|ids| groups.get(ids.first()?)).map(Vec::as_slice).unwrap_or_default();
         let stores: HashSet<Source> = same.iter().chain(joined).map(|game| game.source).collect();
-        // A store with two games of one title means them to be different, and then nobody can tell which is which.
+        // A store with two games of one title means different games, and nothing tells which one the copy is.
         let clear =
             !title.is_empty() && stores.len() == same.len() + joined.len() && known.is_none_or(|ids| ids.len() == 1);
         if !clear {
@@ -115,12 +114,12 @@ fn group(games: &[Game], config: &Config) -> BTreeMap<String, Vec<String>> {
     groups.into_iter().map(|(id, copies)| (id, copies.into_iter().map(|copy| copy.id.clone()).collect())).collect()
 }
 
-/// Joined by title without asking, unlike games on this PC and for consoles.
+/// Only these are joined by title without asking.
 fn from_store(game: &Game) -> bool {
     !matches!(game.source, Source::Local | Source::Emulated | Source::Minecraft | Source::Roblox)
 }
 
-/// Which copy gives the entry its id: the one the user has done most with, and the same one every time.
+/// Which copy gives the entry its id: the one the user has done most with. Always gives the same answer.
 fn claim<'a>(game: &'a Game, config: &Config) -> (usize, bool, bool, Reverse<&'a str>) {
     let id = &game.id;
     let kept = [
@@ -187,7 +186,7 @@ fn take_over(id: &str, from: &str, config: &mut Config) {
     if config.favourites.contains(from) {
         config.favourites.insert(id.to_owned());
     }
-    // Whichever copy is started, friends see no more than they were meant to.
+    // Friends see no more than they were meant to, whichever copy is started.
     share(&mut config.discord.games, id, from);
     let library = &mut config.library;
     fill(&mut library.names, id, from);
@@ -207,8 +206,7 @@ fn take_over(id: &str, from: &str, config: &mut Config) {
     }
 }
 
-/// Gives a game the user's own name and pictures.
-pub fn dress(mut game: Game, config: &Config) -> Game {
+pub fn apply_own_look(mut game: Game, config: &Config) -> Game {
     if let Some(name) = config.library.names.get(&game.id) {
         game.original = Some(std::mem::replace(&mut game.title, name.clone()));
     }
@@ -348,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn what_was_taken_back_stays_away() {
+    fn a_removed_rating_stays_removed() {
         let mut config = Config::default();
         config.rate("gog:1", Rating::from_halves(8));
         config.shelves.insert("steam:1".into(), Shelf::Playing);
@@ -361,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_outlives_its_copy() {
+    fn an_entry_stays_when_its_copy_is_removed() {
         let mut config = Config::default();
         join(quails(), &mut config);
         config.rate("steam:1", Rating::from_halves(8));
@@ -370,7 +368,7 @@ mod tests {
         assert_eq!(ids(&entries), ["steam:1", "steam:9", "rom:q"]);
         assert_eq!(entries.to_start(&entries.games[0], &config).id, "gog:1");
         assert!(entries.copies("steam:1").is_empty());
-        // A third store joins the entry that is there.
+        // A third store joins the entry that exists.
         let more = [left(), vec![copy("epic:q", "Quail Quest", Source::Epic, 1)]].concat();
         let (entries, _) = join(more, &mut config);
         assert_eq!((ids(&entries)[0], entries.copies("steam:1").len()), ("steam:1", 2));

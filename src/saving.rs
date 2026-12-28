@@ -1,4 +1,4 @@
-//! Writes the settings on a thread of its own, as that takes longer than a frame with a large library.
+//! Writes the settings on a thread, as that takes longer than a frame with a large library.
 use crate::state::App;
 use bevy::prelude::{AppExit, MessageReader, ResMut};
 use onlauncher_core::Config;
@@ -12,7 +12,7 @@ type Write = fn(&Config) -> std::io::Result<()>;
 pub struct Saver {
     write: Write,
     thread: Option<(mpsc::Sender<Config>, JoinHandle<()>)>,
-    /// What went wrong.
+    /// Error messages.
     told: mpsc::Sender<String>,
     news: Mutex<mpsc::Receiver<String>>,
 }
@@ -29,8 +29,8 @@ impl Saver {
         Self { write, thread: None, told, news: Mutex::new(news) }
     }
 
-    /// Never waits for the disk. The settings are written in the order they were given, and only the last of those
-    /// that came in meanwhile.
+    /// Never waits for the disk. The settings are written in the order they were given. Versions that were replaced
+    /// while waiting are skipped.
     pub fn save(&mut self, config: &Config) {
         let config = match &self.thread {
             Some((sender, _)) => match sender.send(config.clone()) {
@@ -67,23 +67,23 @@ impl Saver {
     /// Waits until everything is written.
     pub fn finish(&mut self) {
         if let Some((sender, thread)) = self.thread.take() {
-            // The thread ends once it has written what is left.
+            // The thread ends once it has written the rest.
             drop(sender);
             let _ = thread.join();
         }
     }
 
-    /// Why the settings could not be written.
+    /// The reason why the settings could not be written.
     pub fn problem(&mut self) -> Option<String> {
         self.news.get_mut().ok()?.try_iter().last()
     }
 }
 
-/// Everything is written while no other onlauncher can start yet, as that one would read the settings from before.
+/// Writes everything while no other onlauncher can start yet, as that one would read the old settings.
 pub fn finish(mut ends: MessageReader<AppExit>, mut app: ResMut<App>) {
     if ends.read().next().is_some() {
         let app = &mut *app;
-        // Closing the window doesn't wait for the last change of a slider.
+        // Includes the last change of a slider, which is saved with a delay.
         if app.settings.take_unsaved() {
             app.saver.save(&app.config);
         }
@@ -120,14 +120,14 @@ mod tests {
         saver.finish();
         let written = std::mem::take(&mut *WRITTEN.lock().unwrap());
         assert!(written.is_sorted() && written.last() == Some(&49), "{written:?}");
-        // It goes on after that, and closing the app waits as well.
+        // It continues after that, and closing the app waits as well.
         saver.save(&named(50));
         drop(saver);
         assert_eq!(*WRITTEN.lock().unwrap(), [50]);
     }
 
     fn last_written(app: &App, name: usize) -> bool {
-        // Only a thread that is done lets go of the last settings it was given.
+        // Only a finished thread releases the last settings it was given.
         app.saver.thread.is_none() && LAST.lock().unwrap().contains(&name)
     }
 
@@ -151,7 +151,7 @@ mod tests {
         app.add_message::<AppExit>().insert_resource(state).add_systems(Last, finish);
         app.update();
         assert!(app.world().resource::<crate::state::App>().saver.thread.is_some(), "only at the end");
-        // A change that waits for the next one, as with sliders.
+        // A delayed change, as with sliders.
         let mut state = app.world_mut().resource_mut::<crate::state::App>();
         state.config = named(103);
         state.settings.save_soon(0.4);
@@ -164,13 +164,13 @@ mod tests {
     fn pictures_are_only_tidied_after_the_last_settings() {
         let mut app = slow();
         app.saver.save(&named(200));
-        // There is no such picture, so nothing is changed.
+        // There is no such picture, so nothing changes.
         app.use_picture("cake", onlauncher_core::library::own_art::Slot::Cover, Some("/none/cover.png".as_ref()));
         assert!(last_written(&app, 200));
     }
 
     #[test]
-    fn problems_are_told_and_a_panic_ends_nothing() {
+    fn problems_are_shown_and_a_panic_stops_nothing() {
         let mut saver = Saver::new(|config| match config.country.as_deref() {
             Some("1") => panic!("on purpose"),
             _ => Err(std::io::Error::other("The disk is full.")),
@@ -184,47 +184,5 @@ mod tests {
         saver.finish();
         assert_eq!(saver.problem().as_deref(), Some("The disk is full."));
         assert_eq!(saver.problem(), None);
-    }
-
-    /// Run alone with `--ignored --nocapture`, as it writes the settings that other tests read.
-    #[test]
-    #[ignore]
-    fn how_long_saving_takes() {
-        use onlauncher_core::{Rating, Shelf};
-        let mut config = Config::default();
-        for number in 0..2000 {
-            let id = format!("steam:{}", 100_000 + number * 37);
-            config.put_on(&id, if number % 3 == 0 { Shelf::Finished } else { Shelf::Playing }, 1_700_000_000);
-            config.rate(&id, Rating::from_halves(1 + (number % 10) as u8));
-            if number % 5 == 0 {
-                config.favourites.insert(id);
-            }
-        }
-        let time = |job: &mut dyn FnMut()| {
-            let mut times: Vec<_> = (0..40)
-                .map(|_| {
-                    let begun = Instant::now();
-                    job();
-                    begun.elapsed()
-                })
-                .collect();
-            times.sort();
-            (times[20], times[38])
-        };
-        let mut turn = 0;
-        let whole = time(&mut || {
-            turn += 1;
-            config.country = Some(turn.to_string());
-            config.save().unwrap();
-        });
-        let mut saver = Saver::default();
-        let handed = time(&mut || {
-            saver.save(&config);
-        });
-        println!(
-            "saving: median {:?}, slow {:?}; handing over: median {:?}, slow {:?}",
-            whole.0, whole.1, handed.0, handed.1
-        );
-        assert!(handed.0 < whole.0);
     }
 }
