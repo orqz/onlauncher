@@ -40,6 +40,7 @@ fn everything(dir: &TempDir) -> StartOptions {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
 fn wraps_in_the_right_order() {
     let dir = TempDir::new("options-order");
     let host = test_host(&dir.0);

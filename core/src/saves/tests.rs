@@ -46,6 +46,7 @@ fn save(home: &Path, dir: &TempDir, reason: Reason, at: u64) -> Option<Backup> {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
 fn finds_saves_inside_proton_and_the_game() {
     let (dir, saves, _) = setup("saves-find");
     let root = dir.0.canonicalize().unwrap();
@@ -101,7 +102,9 @@ fn a_damaged_or_foreign_backup_changes_nothing() {
     };
     let text = fs::read_to_string(backup.folder.join("about.json")).unwrap();
     let elsewhere = dir.0.join("elsewhere");
-    let changed = text.replace(saves.to_str().unwrap(), elsewhere.to_str().unwrap());
+    let written = |path: &Path| serde_json::to_string(path).unwrap();
+    // Windows does not mind capital letters, so the place can be written differently than in `saves`.
+    let changed = text.replace(&written(finder(&dir).places().last().unwrap()), &written(&elsewhere));
     fs::write(backup.folder.join("about.json"), changed).unwrap();
     assert!(refused(&backup).contains("somewhere else") && !elsewhere.exists());
     fs::write(backup.folder.join("about.json"), text).unwrap();

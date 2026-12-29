@@ -234,6 +234,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn finds_the_autostart_folder() {
         let home = || Some(PathBuf::from("/home/me"));
         let default = Some(PathBuf::from("/home/me/.config/autostart/onlauncher.desktop"));
@@ -245,6 +246,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn starts_the_appimage_and_not_its_mount() {
         let vars = |name: &str| match name {
             "APPIMAGE" => Some("/apps/onlauncher.AppImage".into()),

@@ -154,7 +154,7 @@ pub fn test_host(root: &Path) -> Host {
     Host {
         os: Os::Linux,
         home: root.join("home"),
-        config: root.join("home/.config"),
+        config: root.join("home").join(".config"),
         path: vec![root.join("bin")],
         programs: vec![root.join("home/Applications")],
         flatpaks: vec![root.join("flatpak")],

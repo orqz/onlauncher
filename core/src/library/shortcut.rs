@@ -63,6 +63,7 @@ mod tests {
     use crate::model::{LaunchTarget, Source};
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn nothing_in_a_name_becomes_a_command() {
         let mut game = Game::new(
             "local:/games/a \"b\" $HOME %f",

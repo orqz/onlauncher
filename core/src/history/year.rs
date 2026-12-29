@@ -130,7 +130,7 @@ fn keep(folder: &Path, year: i32, png: &[u8]) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{Part, PlaySession};
+    use crate::history::{Part, PlaySession, time_of_day};
     use crate::testing::TempDir;
 
     const DAY: u64 = 24 * 60 * 60;
@@ -139,6 +139,8 @@ mod tests {
 
     fn session(id: &str, day: i64, minutes: u64) -> PlaySession {
         let start = NEW_YEAR.saturating_add_signed(day * DAY as i64);
+        // Noon wherever this runs, so no session goes on into the next day.
+        let start = (start - 12 * 3600..).step_by(900).find(|&time| time_of_day(time) == (12, 0)).unwrap();
         PlaySession { id: id.into(), title: id.into(), parts: vec![Part { start, seconds: minutes * 60 }] }
     }
 

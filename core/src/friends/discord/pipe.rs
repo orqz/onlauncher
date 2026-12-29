@@ -2,6 +2,7 @@
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::time::Duration;
 
 const FRAME_LIMIT: u32 = 1 << 20;

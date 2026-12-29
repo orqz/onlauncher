@@ -583,6 +583,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn every_state_says_what_to_do() {
         for (news, extras, said) in [
             (Ok(5), 3, vec!["Post 4", "Runs well here", "Verified", "12,345", "ProtonDB", "Extras", "Icing 2"]),

@@ -2,7 +2,7 @@
 
 cat.png holds distances to the edges of flat shapes, so that the shader can move them and draw them sharp at any size.
 Left: fur, inside of the ears, closed eyes, mouth. Right: controller, its buttons.
-icon.png is for the window.
+icon.png is for the window, and icon.ico for the program in Windows.
 """
 import io, os, subprocess
 import numpy as np
@@ -65,3 +65,6 @@ cat = (f'{hole}<g transform="rotate(-6 200 200)"><g mask="url(#m)">{fur(FUR)}{ea
        f'{pad(ORANGE)}{buttons(FUR)}</g>{paws(FUR, -5)}</g>')
 tile = f'<rect x="-40" y="-40" width="480" height="480" rx="108" fill="{TILE}"/>'
 draw(tile + cat, "-40 -40 480 480", 128).save("icon.png", optimize=True)
+sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+icons = [draw(tile + cat, "-40 -40 480 480", size) for size in sizes]
+icons[-1].save("icon.ico", sizes=[(size, size) for size in sizes], append_images=icons[:-1])

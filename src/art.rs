@@ -214,6 +214,7 @@ impl Art {
     }
 
     /// Loads pictures again from now on, but none that were requested before.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn wake(&mut self) {
         self.asleep = false;
     }

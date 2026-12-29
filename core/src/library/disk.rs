@@ -379,6 +379,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn a_folder_of_downloads_is_no_game() {
         let mut own = at("a", Path::new("/home/me/Downloads"));
         own.source = Source::Local;

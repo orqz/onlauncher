@@ -1,6 +1,7 @@
 use super::options;
 use crate::emulators::host::{Host, Os, extension, may_run, name_of};
 use crate::emulators::{Invocation, rom_command};
+use crate::files::resolve;
 use crate::model::*;
 use crate::overlay::anticheat;
 use crate::play::{Before, Session, collect};
@@ -64,16 +65,14 @@ pub fn open_steam_options(game: &Game) -> Result<(), String> {
 }
 
 pub fn open_folder(folder: &Path) -> Result<(), String> {
-    let folder = folder.canonicalize().map_err(|_| missing(folder))?;
+    let folder = resolve(folder).map_err(|_| missing(folder))?;
     if !folder.is_dir() {
         return Err(missing(&folder));
     }
     let host = Host::current();
     let folder = folder.to_string_lossy();
     if host.os == Os::Windows {
-        // Explorer does not understand the form that resolved paths have on Windows.
-        let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder);
-        return open(Invocation { program: "explorer.exe".into(), args: vec![folder.into()], dir: None });
+        return open(Invocation { program: "explorer.exe".into(), args: vec![folder.into_owned().into()], dir: None });
     }
     open(opener(&folder, &host)?)
 }

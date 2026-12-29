@@ -408,6 +408,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn another_section_brings_its_rows_and_then_everything_rests() {
         let mut app = screen(own());
         let shown = words(&mut app);

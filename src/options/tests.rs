@@ -46,6 +46,7 @@ fn the_time_is_only_said_when_somebody_wants_that() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
 fn a_program_has_everything_and_x_puts_it_back() {
     use Action::{Accept, Back, Down, Left, Right, Shelf};
     let mut app = own();
@@ -83,6 +84,7 @@ fn words_are_written_and_checked() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
 fn stores_and_anticheat_have_their_limits() {
     let steam = LaunchTarget::Uri("steam://rungameid/7".into());
     let mut app = open(steam.clone(), Source::Steam, None);

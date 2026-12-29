@@ -187,7 +187,8 @@ mod tests {
         assert!(claim_in(&dir, Some("steam:8")).is_none());
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(Some("steam:8".into())));
         assert!(rx.try_recv().is_err());
-        std::fs::remove_dir_all(dir).unwrap();
+        // Windows keeps files that are still open.
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -203,6 +204,7 @@ mod tests {
         let mut said = String::new();
         listener.accept().unwrap().0.read_to_string(&mut said).unwrap();
         assert_eq!(said, "onlauncher: play steam:7");
-        std::fs::remove_dir_all(dir).unwrap();
+        // Windows keeps files that are still open.
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -11,6 +11,7 @@ pub fn plugin(app: &mut bevy::app::App) {
     app.add_systems(PostUpdate, draw.before(bevy::ui::UiSystems::Prepare));
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
     Home,

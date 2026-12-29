@@ -14,6 +14,7 @@ impl Charge {
 }
 
 /// Reads the folder where Linux lists power supplies. Mice, headsets and controllers have batteries there too.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn read(supplies: &Path) -> Option<Charge> {
     let supplies = fs::read_dir(supplies).ok()?.flatten().map(|entry| entry.path());
     let batteries: Vec<_> = supplies

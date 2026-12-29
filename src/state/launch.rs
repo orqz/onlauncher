@@ -2,6 +2,7 @@
 use super::*;
 
 /// Ending a game that is still starting.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
     Ask,

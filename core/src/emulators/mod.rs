@@ -311,6 +311,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn one_game_can_have_its_own_emulator() {
         let dir = TempDir::new("own-emulator");
         let host = test_host(&dir.0);

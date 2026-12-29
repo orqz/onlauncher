@@ -248,7 +248,12 @@ fn spawn(commands: &mut Commands, screen: Entity, shown: Shown, count: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use onlauncher_core::history::{Date, History, Part, PlaySession};
+    use onlauncher_core::history::{Date, History, Part, PlaySession, time_of_day};
+
+    /// Noon on the 15th of January 2027, wherever this runs.
+    fn noon() -> u64 {
+        (1_800_014_400 - 12 * 3600..).step_by(900).find(|&time| time_of_day(time) == (12, 0)).unwrap()
+    }
 
     fn report(sessions: &[(&str, u64, u64)], today: Date) -> Report {
         let played = sessions.iter().map(|&(id, start, minutes)| PlaySession {
@@ -269,8 +274,7 @@ mod tests {
 
     #[test]
     fn the_first_days_have_their_own_text() {
-        // Noon in UTC on the 15th of January 2027.
-        let start = 1_800_014_400;
+        let start = noon();
         let today = Date::of_play(start);
         let first = Report { steam: Some(142), ..report(&[("a", start, 100)], today) };
         assert_eq!(title(&first, View::Month), "Since today");
@@ -286,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_month_is_compared_where_there_is_room() {
-        let start = 1_800_014_400;
+        let start = noon();
         let today = Date::of_play(start);
         let report =
             report(&[("a", start - 70 * 86_400, 60), ("a", start - 31 * 86_400, 120), ("a", start, 600)], today);

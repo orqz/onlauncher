@@ -1,6 +1,7 @@
 //! Tells the programs of a game apart from everything else that runs.
 use super::processes::Process;
 use crate::emulators::host::name_of;
+use crate::files::resolve;
 use crate::model::*;
 use std::collections::HashMap;
 use std::path::Path;
@@ -170,7 +171,7 @@ impl Signs {
 
     /// The path within the folder of the game, for a path that leads there over a link.
     pub(super) fn linked(&self, path: &str) -> Option<String> {
-        let real = plain(&Path::new(path).canonicalize().ok()?.to_string_lossy());
+        let real = plain(&resolve(Path::new(path)).ok()?.to_string_lossy());
         let home = self.homes().find(|home| is_inside(&real, home))?;
         let name = plain(path).strip_suffix(real.get(home.len()..)?)?.to_owned();
         (!name.is_empty() && !is_shared(&name)).then_some(name)
@@ -243,7 +244,7 @@ fn narrow(dir: &Path) -> Option<String> {
 /// The folder with links resolved, if that is a different path.
 pub(super) fn real(dir: Option<&Path>) -> Option<String> {
     let dir = dir?;
-    let real = narrow(&dir.canonicalize().ok()?)?;
+    let real = narrow(&resolve(dir).ok()?)?;
     (Some(&real) != narrow(dir).as_ref()).then_some(real)
 }
 

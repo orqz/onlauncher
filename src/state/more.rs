@@ -533,6 +533,7 @@ pub mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn directions_follow_the_picture() {
         use Action::{Down, Left, Right, Up};
         let mut app = page(Ok(5), 3);
@@ -593,6 +594,7 @@ pub mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn a_post_takes_every_button_until_it_closes() {
         let mut app = page(Ok(2), 0);
         go(&mut app, &[Action::Accept]);

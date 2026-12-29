@@ -138,6 +138,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "about Linux")]
     fn reads_the_song() {
         let playing = song("Playing", "file:///tmp/a%20b.png").unwrap();
         assert_eq!((&*playing.title, &*playing.artist), ("Midnight Drive", "Kite Club, Someone"));

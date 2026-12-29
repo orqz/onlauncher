@@ -1,6 +1,7 @@
 use super::registry::{self, Hive};
 use super::vdf::{self, Value};
 use super::{appinfo, env_dir, home, is_extra};
+use crate::files::resolve;
 use crate::library::facts::Facts;
 use crate::model::*;
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,7 @@ fn installs() -> Vec<PathBuf> {
 /// Those that exist, without duplicates and in the same order.
 fn distinct(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
-    dirs.into_iter().filter_map(|dir| dir.canonicalize().ok()).filter(|dir| seen.insert(dir.clone())).collect()
+    dirs.into_iter().filter_map(|dir| resolve(&dir).ok()).filter(|dir| seen.insert(dir.clone())).collect()
 }
 
 fn install_dirs() -> Vec<PathBuf> {

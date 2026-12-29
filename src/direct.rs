@@ -11,7 +11,7 @@ use bevy::{
         render_phase::ViewSortedRenderPhases,
         render_resource::RenderPassDescriptor,
         renderer::{RenderContext, ViewQuery},
-        view::{ExtractedView, ViewTarget},
+        view::{ExtractedView, ViewTarget, create_surfaces},
     },
     ui_render::{TransparentUi, UiCameraView},
 };
@@ -30,7 +30,16 @@ pub fn plugin(app: &mut App) {
     render
         .init_schedule(Direct)
         .add_systems(Direct, draw)
+        .add_systems(Render, let_go.in_set(RenderSystems::PrepareViews).before(create_surfaces))
         .add_systems(Render, match_screen.after(RenderSystems::PrepareViews).before(RenderSystems::Queue));
+}
+
+/// A minimised window has no size, so its camera rests, but still holds the last picture of the screen. DirectX refuses
+/// to change the size of the screen for as long as anything does.
+fn let_go(resting: Query<Entity, (With<ViewTarget>, Without<ExtractedCamera>)>, mut commands: Commands) {
+    for camera in &resting {
+        commands.entity(camera).remove::<ViewTarget>();
+    }
 }
 
 /// Uses the colour format of the screen, not of the skipped texture.
