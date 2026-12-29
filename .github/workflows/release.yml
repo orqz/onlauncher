@@ -1,0 +1,29 @@
+# Builds the files of a release and puts them in a draft, to be tried and published by hand.
+name: Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked
+      - name: Pack
+        run: |
+          version=v$(cargo pkgid | sed 's/.*[#@]//')
+          echo "version=$version" >> "$GITHUB_ENV"
+          mkdir onlauncher && cp target/release/onlauncher.exe onlauncher/
+          7z a "onlauncher-$version-windows.zip" onlauncher
+          sha256sum "onlauncher-$version-windows.zip" > SHA256SUMS.txt
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$version" --draft --prerelease --target "$GITHUB_SHA" --title "onlauncher $version" --notes "" "onlauncher-$version-windows.zip" SHA256SUMS.txt

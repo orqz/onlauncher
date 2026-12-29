@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-linux-ff6a3d?style=flat-square&labelColor=2a0f18&color=ff6a3d" alt="Platform: Linux">
+  <img src="https://img.shields.io/badge/platform-linux%20%7C%20windows-ff6a3d?style=flat-square&labelColor=2a0f18&color=ff6a3d" alt="Platforms: Linux and Windows">
   <img src="https://img.shields.io/badge/made%20with-rust-ff6a3d?style=flat-square&labelColor=2a0f18&color=ff6a3d" alt="Made with Rust">
 </p>
 
@@ -25,14 +25,15 @@ A controller-first home for your PC games, from the sofa or the desk.
 
 ## Where it works
 
-onlauncher is at an early stage, and there are no downloads yet.
+onlauncher is at an early stage. The [releases](https://github.com/orqz/onlauncher/releases) have a download for Windows.
 
 - **Linux:** this is where it is made and used, on one PC with Hyprland and an NVIDIA card. It finds games from Steam, Heroic, Lutris, itch, Prism Launcher and Sober, and games installed as packages or from Flathub. Other desktops have not been tried. The menu over a game needs a Wayland desktop with layer shell, which GNOME does not have.
-- **Windows and macOS:** the code has parts for both, but it has never been built or started there. Expect it not to work yet.
+- **Windows:** new. It was tried on Windows 11 in a virtual machine, without a controller or a real graphics card. It finds games from Steam, Epic, GOG and others. The numbers over a game and the menu over a game are not there yet. The program is not signed, so Windows warns about it.
+- **macOS:** the code has parts for it, but it has never been built or started there. Expect it not to work yet.
 
 ## Build it
 
-You need [Rust](https://rustup.rs), a C compiler, `pkg-config`, and the development packages of ALSA, udev, Wayland and xkbcommon. On Ubuntu and Debian:
+On Windows you need [Rust](https://rustup.rs) and the C++ build tools that its installer offers. On Linux you need Rust, a C compiler, `pkg-config`, and the development packages of ALSA, udev, Wayland and xkbcommon. On Ubuntu and Debian:
 
 ```sh
 sudo apt install build-essential pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
